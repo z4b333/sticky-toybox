@@ -301,13 +301,15 @@ enum LockRow : int {
 // d18: SLEEP and WAKING moved to their own page (Settings > DEVICE > Sleep &
 // wake), so their rows sit at the top of that page; the lock screen page keeps
 // the faces and the picture.
-inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 352, 210, 282, 900, 900, 900};
-inline constexpr int LOCK_ROW_H[LR_COUNT] = {56, 250, 56, 56, 62, 0, 0, 0};
+// d39 (owner: "widen"): the six faces as tall, panel-shaped tiles filling the
+// page, the picture's row under them.
+inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 632, 210, 282, 900, 900, 900};
+inline constexpr int LOCK_ROW_H[LR_COUNT] = {56, 516, 56, 56, 62, 0, 0, 0};
 inline TRect lockRect(int i) { return TRect{LOCK_X, LOCK_ROW_Y[i], LOCK_W, LOCK_ROW_H[i]}; }
 
 inline constexpr int CHIP_GAP = 6;
 // The empty-panel tiles: two rows of three (v2, six faces).
-inline constexpr int LOCK_TILE_COLS = 3, LOCK_TILE_H = 120, LOCK_TILE_GAP = 10;
+inline constexpr int LOCK_TILE_COLS = 3, LOCK_TILE_H = 252, LOCK_TILE_GAP = 12;
 inline TRect chipRect(int i) {
   const TRect r = lockRect(LR_EMPTY);
   const int w = (r.w - (LOCK_TILE_COLS - 1) * LOCK_TILE_GAP) / LOCK_TILE_COLS;
