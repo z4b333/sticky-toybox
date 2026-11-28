@@ -2407,4 +2407,62 @@ bool takeBmp(const char* name, const char* destPath, int levels) {
   return ok;
 }
 
+bool thumbByName(const char* name, uint8_t* out, int w, int h) {
+  if (w <= 0 || h <= 0) return false;
+#ifdef TOYBOX_HOST
+  static uint8_t grayBuf[(size_t)bmpg::OUT_W * bmpg::OUT_H];
+  uint8_t* gray = grayBuf;
+#else
+  uint8_t* gray = (uint8_t*)ps_malloc((size_t)bmpg::OUT_W * bmpg::OUT_H);
+  if (!gray) return false;
+#endif
+  bool ok = false;
+  const char* dot = strrchr(name, '.');
+  if (dot && (strcasecmp(dot, ".bmp") == 0)) {
+    ok = readBmpByName(name, gray);
+  } else {
+    // A .tbi: 1 bit a pixel after its header, 1 = white. Read into the grey
+    // buffer's tail, then spread it to one byte a pixel.
+    static const char* kTbiDirs[4] = {"", "/wallpapers", "/sleep", "/.sleep"};
+    uint8_t* raw = gray + (size_t)bmpg::OUT_W * bmpg::OUT_H - tbimg::FILE_SIZE;
+    for (const char* dir : kTbiDirs) {
+      char p[96];
+      snprintf(p, sizeof(p), "%s/%s", dir, name);
+      if (readFileAt(p, raw, tbimg::FILE_SIZE) != (int)tbimg::FILE_SIZE) continue;
+      // Copy the bits out first: spreading them runs over the same bytes.
+      static uint8_t bits[tbimg::BITS];
+      memcpy(bits, raw + tbimg::HEADER, tbimg::BITS);
+      for (int i = 0; i < bmpg::OUT_W * bmpg::OUT_H; i++)
+        gray[i] = (bits[i >> 3] & (0x80 >> (i & 7))) ? 255 : 0;
+      ok = true;
+      break;
+    }
+  }
+  if (ok) {
+    // Box-average each thumbnail pixel, then a 4x4 ordered dither: the greys
+    // read as greys at this size, where a threshold makes a photo a blot.
+    static const uint8_t kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    const int stride = (w + 7) / 8;
+    memset(out, 0, (size_t)stride * h);
+    for (int y = 0; y < h; y++) {
+      const int y0 = y * bmpg::OUT_H / h, y1 = (y + 1) * bmpg::OUT_H / h;
+      for (int x = 0; x < w; x++) {
+        const int x0 = x * bmpg::OUT_W / w, x1 = (x + 1) * bmpg::OUT_W / w;
+        uint32_t sum = 0, n = 0;
+        for (int yy = y0; yy < y1; yy += 2)
+          for (int xx = x0; xx < x1; xx += 2) {
+            sum += gray[yy * bmpg::OUT_W + xx];
+            n++;
+          }
+        const int v = n ? (int)(sum / n) : 255;
+        if (v < kBayer[(y & 3) * 4 + (x & 3)] * 16 + 8) out[y * stride + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+  }
+#ifndef TOYBOX_HOST
+  free(gray);
+#endif
+  return ok;
+}
+
 }  // namespace sdcard

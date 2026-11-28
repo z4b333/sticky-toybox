@@ -518,6 +518,15 @@ class ToolsHost {
     (void)name;
     return false;
   }
+  // d30: a w x h 1-bit miniature of a card picture for the wallpaper grid
+  // (rows MSB first, a set bit black). False when it could not be read.
+  virtual bool sdPictureThumb(const char* name, uint8_t* out, int w, int h) {
+    (void)name;
+    (void)out;
+    (void)w;
+    (void)h;
+    return false;
+  }
 
   // Recipe files on the SD card: bare names of the .json files in /recipes
   // (schema.org Recipe JSON-LD, saved from a website). -1 when no card

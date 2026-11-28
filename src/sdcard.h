@@ -130,6 +130,10 @@ bool readBmpGray(const char* path, uint8_t* gray);
 // writes a 1-bit .tbi file at destPath, levels 4 the 2bpp grey file the lock
 // screen paints. Same claim-per-call bus rule as takeTbi.
 bool takeBmp(const char* name, const char* destPath, int levels);
+// d30: a small 1-bit picture of a card wallpaper (.bmp or .tbi) for the
+// wallpaper grid -- w x h, rows MSB first, a set bit is black, greys
+// dithered. False when the file could not be read.
+bool thumbByName(const char* name, uint8_t* out, int w, int h);
 // The sleeping panel's picture, the way matcha does it: /sleep.bmp if it
 // exists, else a RANDOM .bmp out of /.sleep (or /sleep), into `gray` as
 // above. One bus claim for the whole pick-and-parse. False when the card is

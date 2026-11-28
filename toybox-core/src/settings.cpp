@@ -288,6 +288,10 @@ bool SettingsScreen::back() {
   // there rather than all the way out; every other page came from the top.
   // The font page held the preview's face resident: let it go.
   if (_page == 8 && _fontHost) _fontHost->fontLeave();
+  if (_page == 2 && _thumbs) {  // the grid's miniatures go with the page
+    free(_thumbs);
+    _thumbs = nullptr;
+  }
   _page = _page == 5 ? 1 : 0;
   _note = nullptr;
   return true;
@@ -360,6 +364,18 @@ bool SettingsScreen::tick(ToolsHost& host) {
 void SettingsScreen::enterWall(ToolsHost& host) {
   _wallN = (int8_t)host.sdWallpapers(_wallNames, setui::WALL_MAX);
   _wallPage = 0;
+}
+
+void SettingsScreen::loadThumbs(ToolsHost& host) {
+  using namespace setui;
+  _thumbOk = 0;
+  if (_wallN <= 0) return;
+  if (!_thumbs) _thumbs = (uint8_t*)malloc((size_t)THUMB_BYTES * WALL_PER);
+  if (!_thumbs) return;
+  const int first = _wallPage * WALL_PER;
+  for (int i = 0; i < WALL_PER && first + i < _wallN; i++)
+    if (host.sdPictureThumb(_wallNames[first + i], _thumbs + (size_t)i * THUMB_BYTES, THUMB_W, THUMB_H))
+      _thumbOk |= (uint8_t)(1 << i);
 }
 
 namespace {
@@ -459,14 +475,54 @@ void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
     c.textCentered(SCREEN_W / 2, WALL_Y0 + 104, "put .bmp pictures in the card's", TS_SMALL, true);
     c.textCentered(SCREEN_W / 2, WALL_Y0 + 132, "root or /wallpapers", TS_SMALL, true);
   } else {
+    // d30 (kit): the pictures themselves, three by two, the one in use
+    // marked "on"; < and > beside the grid, the page under it.
     const int pages = (_wallN + WALL_PER - 1) / WALL_PER;
     const int first = _wallPage * WALL_PER;
+    char cnt[16];
+    snprintf(cnt, sizeof(cnt), "%d", _wallN);
+    c.text(SCREEN_W - 16 - c.textWidth(cnt, TS_SMALL), WALL_Y0 - 46, cnt, TS_SMALL, true, true);
     for (int i = 0; first + i < _wallN && i < WALL_PER; i++) {
-      const TRect r = wallRect(i);
-      c.listRow(r.x, r.y, r.w, r.h, _wallNames[first + i]);
-      if (wallimg::have() && strcmp(_wallNames[first + i], src) == 0) drawRowTick(c, r);
+      const TRect r = wallThumbRect(i);
+      if (_thumbs && (_thumbOk & (1 << i))) {
+        const uint8_t* b = _thumbs + (size_t)i * THUMB_BYTES;
+        for (int y = 0; y < THUMB_H; y++) {
+          int run = -1;
+          for (int x = 0; x <= THUMB_W; x++) {
+            const bool ink = x < THUMB_W && (b[y * THUMB_STRIDE + (x >> 3)] & (0x80 >> (x & 7)));
+            if (ink && run < 0) run = x;
+            if (!ink && run >= 0) {
+              c.fillRect(r.x + run, r.y + y, x - run, 1, true);
+              run = -1;
+            }
+          }
+        }
+      } else {
+        // Unreadable: its name, so it can still be told apart.
+        c.textClipped(r.x + 6, r.y + r.h / 2 - 12, r.w - 12, _wallNames[first + i], TS_SMALL, true);
+      }
+      c.drawRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 2, true);
+      if (wallimg::have() && strcmp(_wallNames[first + i], src) == 0) {
+        c.drawRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 2, true);
+        c.fillRect(r.x + r.w - 40, r.y + r.h - 28, 40, 28, true);
+        c.textInBox(r.x + r.w - 40, r.y + r.h - 28, 40, 28, "on", TS_SMALL, false, true);
+      }
     }
-    drawWallPager(c, false, _wallPage, pages);
+    if (pages > 1) {
+      const TRect pv = wallPagerPrev(false), nx = wallPagerNext(false);
+      const int my = pv.y + pv.h / 2;
+      if (_wallPage > 0) {
+        c.drawLine(pv.x + pv.w / 2 + 6, my - 14, pv.x + pv.w / 2 - 6, my, 3, true);
+        c.drawLine(pv.x + pv.w / 2 - 6, my, pv.x + pv.w / 2 + 6, my + 14, 3, true);
+      }
+      if (_wallPage < pages - 1) {
+        c.drawLine(nx.x + nx.w / 2 - 6, my - 14, nx.x + nx.w / 2 + 6, my, 3, true);
+        c.drawLine(nx.x + nx.w / 2 + 6, my, nx.x + nx.w / 2 - 6, my + 14, 3, true);
+      }
+      char b[16];
+      snprintf(b, sizeof(b), "%d / %d", _wallPage + 1, pages);
+      c.textCentered(SCREEN_W / 2, THUMB_Y0 + 2 * THUMB_ROW - 8, b, TS_SMALL, true);
+    }
   }
 
   if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
@@ -484,21 +540,20 @@ bool SettingsScreen::tapWall(ToolsHost& host, int x, int y) {
   }
   const int pages = _wallN > 0 ? (_wallN + WALL_PER - 1) / WALL_PER : 1;
   if (pages > 1) {
-    if (_wallPage > 0 && wallPagerPrev(false).hit(x, y)) {
-      _wallPage--;
+    const bool prev = _wallPage > 0 && wallPagerPrev(false).hit(x, y);
+    const bool next = _wallPage < pages - 1 && wallPagerNext(false).hit(x, y);
+    if (prev || next) {
+      _wallPage += prev ? -1 : 1;
       host.beep(1);
-      return true;
-    }
-    if (_wallPage < pages - 1 && wallPagerNext(false).hit(x, y)) {
-      _wallPage++;
-      host.beep(1);
-      return true;
+      loadThumbs(host);  // the card's turn of the bus: repaint in full
+      host.refresh(true);
+      return false;
     }
   }
   const int first = _wallPage * WALL_PER;
   for (int row = 0; row < WALL_PER && first + row < _wallN; row++) {
     const int i = first + row;
-    if (!wallRect(row).hit(x, y)) continue;
+    if (!wallThumbRect(row).hit(x, y)) continue;
     if (host.sdWallpaperTake(_wallNames[i])) {
       host.prefs().putString("wp_src", _wallNames[i]);
       _note = "wallpaper set";
@@ -1753,6 +1808,7 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
   if (rowHit(ACT_WALL)) {
     host.beep(1);
     enterWall(host);  // powers the card once; the page then repaints from RAM
+    loadThumbs(host);
     _page = 2;
     // The list read borrowed the display's bus and re-initialised the panel,
     // so the repaint has to be full. Done here rather than by the shell,

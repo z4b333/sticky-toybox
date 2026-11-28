@@ -224,8 +224,25 @@ inline TRect wallRect(int i) { return TRect{16, WALL_Y0 + i * WALL_ROW_STEP, SCR
 // The pager sits where the rows stop: after six on the wallpaper page, after
 // five on the lock page.
 inline int wallPagerY(bool lockPage) { return WALL_Y0 + (lockPage ? LOCK_PER : WALL_PER) * WALL_ROW_STEP + 6; }
-inline TRect wallPagerPrev(bool lockPage) { return TRect{16, wallPagerY(lockPage), 130, 44}; }
-inline TRect wallPagerNext(bool lockPage) { return TRect{SCREEN_W - 16 - 130, wallPagerY(lockPage), 130, 44}; }
+// d30 (kit "Wallpaper"): the wallpaper page shows the card's pictures as a
+// grid of miniatures, three across and two down, with < and > at its sides.
+// The lock picture page keeps its list.
+inline constexpr int THUMB_W = 112, THUMB_H = 186, THUMB_GAP = 16, THUMB_COLS = 3;
+inline constexpr int THUMB_X0 = (SCREEN_W - THUMB_COLS * THUMB_W - (THUMB_COLS - 1) * THUMB_GAP) / 2;
+inline constexpr int THUMB_Y0 = 318, THUMB_ROW = THUMB_H + 20;
+inline constexpr int THUMB_STRIDE = (THUMB_W + 7) / 8, THUMB_BYTES = THUMB_STRIDE * THUMB_H;
+inline TRect wallThumbRect(int i) {
+  return TRect{THUMB_X0 + (i % THUMB_COLS) * (THUMB_W + THUMB_GAP), THUMB_Y0 + (i / THUMB_COLS) * THUMB_ROW,
+               THUMB_W, THUMB_H};
+}
+inline TRect wallPagerPrev(bool lockPage) {
+  if (!lockPage) return TRect{0, THUMB_Y0, THUMB_X0 - 4, 2 * THUMB_ROW - 20};
+  return TRect{16, wallPagerY(lockPage), 130, 44};
+}
+inline TRect wallPagerNext(bool lockPage) {
+  if (!lockPage) return TRect{SCREEN_W - THUMB_X0 + 4, THUMB_Y0, THUMB_X0 - 4, 2 * THUMB_ROW - 20};
+  return TRect{SCREEN_W - 16 - 130, wallPagerY(lockPage), 130, 44};
+}
 
 // The lock screen page, in four sections a person can name -- WHEN IT
 // SLEEPS, WHAT IT SHOWS, THE FOOTER LINE, WAKING -- instead of one column of
@@ -417,6 +434,11 @@ class SettingsScreen {
   // are never open at the same time, so they share the one buffer.
   int8_t _wallN = -1;
   int8_t _wallPage = 0;  // which page of card pictures is up
+  // d30: the wallpaper grid's miniatures for the page that is up, read from
+  // the card on entering the page and on turning it (never while drawing).
+  uint8_t* _thumbs = nullptr;
+  uint8_t _thumbOk = 0;  // a bit per cell
+  void loadThumbs(ToolsHost& host);
   char _wallNames[setui::WALL_MAX][ToolsHost::SD_NAME_LEN] = {};
   // The files page's access point. Held by value, started on entering the
   // page and stopped on every way out of it.

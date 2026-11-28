@@ -3336,7 +3336,7 @@ int main() {
       printf("WALLPAPER FAIL: a wallpaper existed before one was chosen\n");
       abort();
     }
-    tapRect(setui::wallRect(0));  // "mountains.tbi"
+    tapRect(setui::wallThumbRect(0));  // "mountains.tbi"
     if (!wallimg::have()) {
       printf("WALLPAPER FAIL: choosing a file did not store a wallpaper\n");
       abort();
@@ -6980,7 +6980,11 @@ int main() {
     toybox.openSettings();
     tapAct(setui::ACT_WALL);
     tapRect(setui::wallPagerNext(false));  // page two
-    tapRect(setui::wallRect(0));           // its first row
+    g_dumpEnabled = true;
+    setScreen("settings_wallpaper_grid");  // d30: the card's pictures as miniatures
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::wallThumbRect(0));      // its first picture
     char src[40] = "";
     stickyHost.prefs().getString("wp_src", src, sizeof(src));
     if (strcmp(src, names[setui::WALL_PER]) != 0) {
@@ -6991,7 +6995,7 @@ int main() {
     // PREV returns; a second PREV is off the end and must go nowhere.
     tapRect(setui::wallPagerPrev(false));
     tapRect(setui::wallPagerPrev(false));
-    tapRect(setui::wallRect(0));
+    tapRect(setui::wallThumbRect(0));
     stickyHost.prefs().getString("wp_src", src, sizeof(src));
     if (strcmp(src, names[0]) != 0) {
       printf("PAGING FAIL: back on page 1, row 0 chose '%s' not '%s'\n", src, names[0]);
