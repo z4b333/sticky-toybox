@@ -37,6 +37,7 @@ enum Action : int {
   ACT_SYNC,    // D: Reading sync (Readest account, highlights, auto sync)
   ACT_HOME,    // v2: the home screen's style (kit "Settings > Home screen")
   ACT_SLEEP,   // d18: Sleep & wake, moved off the lock screen page
+  ACT_DOWN,    // d32: what holding DOWN on Home opens (owner)
   ACT_COUNT
 };
 // Visual order groups the rows by what they are about (LOOK first -- the
@@ -58,9 +59,10 @@ inline constexpr int TAB_LOOK = 0, TAB_CONNECT = 1, TAB_DEVICE = 2, TAB_COUNT = 
 // the device looks like on the cable; CONNECT 3; DEVICE 6 -- Sound and Volume
 // are one row of Off / Low / Mid / High, and Sleep & wake has its own page.
 // VOLUME is in no tab (-1): the Sound row's segments do its work.
-//                                      APPS WALL LOCK FILES SOUND UPDATE CLOCK FONT VOLUME SETUP CARE DASH SYNC HOME SLEEP
-inline constexpr int TAB_OF[ACT_COUNT] = {2,   0,   0,   1,    2,    2,     1,    0,   -1,    2,    2,   0,   1,   0,   2};
-inline constexpr int TAB_POS[ACT_COUNT] = {3,  1,   2,   2,    0,    5,     0,    3,   0,     4,    1,   4,   1,   0,   2};
+// d32: DEVICE 7 -- Hold DOWN sits under Sleep & wake (both are about the buttons).
+//                                      APPS WALL LOCK FILES SOUND UPDATE CLOCK FONT VOLUME SETUP CARE DASH SYNC HOME SLEEP DOWN
+inline constexpr int TAB_OF[ACT_COUNT] = {2,   0,   0,   1,    2,    2,     1,    0,   -1,    2,    2,   0,   1,   0,   2,    2};
+inline constexpr int TAB_POS[ACT_COUNT] = {4,  1,   2,   2,    0,    6,     0,    3,   0,     5,    1,   4,   1,   0,   2,    3};
 inline constexpr int TAB_Y = TOPBAR_H + 12, TAB_H = 48, TAB_GAP = 8;
 inline constexpr int TAB_W = (SCREEN_W - 32 - 2 * TAB_GAP) / TAB_COUNT;
 inline constexpr int TAB_ROWS_Y = TAB_Y + TAB_H + 14;
@@ -174,6 +176,18 @@ inline TRect appsNextRect() { return TRect{SCREEN_W - 16 - 150, 612, 150, 76}; }
 // Where app i of group g is listed (applist order), and on which page.
 TRect appsItemRect(int group, int i);
 int appsPageOf(int group);
+// d32 Hold DOWN page: the two standing choices side by side under the bar,
+// then the app list as the apps page lays it out, one row lower; the same
+// page turn.
+inline constexpr int DOWN_OPT_Y = 92, DOWN_OPT_H = 56, DOWN_LIST_SHIFT = 72;
+inline TRect downOptRect(int k) {
+  return TRect{16 + k * ((SCREEN_W - 44) / 2 + 12), DOWN_OPT_Y, (SCREEN_W - 44) / 2, DOWN_OPT_H};
+}
+inline TRect downItemRect(int group, int i) {
+  TRect r = appsItemRect(group, i);
+  r.y += DOWN_LIST_SHIFT;
+  return r;
+}
 
 // The clock page: the same two pairing steps as the files page, at the same
 // coordinates, because it is the same act. What differs is the end -- the
@@ -426,6 +440,8 @@ class SettingsScreen {
   bool _setupWifi = false;  // the clock page was opened from setup's Wi-Fi step
   bool _setupPhone = false; // ...as "With my phone": leaving it ends the setup
   void renderHomeStyle(ToolsHost& host, ToolsCanvas& c);
+  void renderDown(ToolsHost& host, ToolsCanvas& c);
+  bool tapDown(ToolsHost& host, int x, int y);
   void clockInfo(ToolsHost& host);
   bool tapHomeStyle(ToolsHost& host, int x, int y);
   void renderSetup(ToolsHost& host, ToolsCanvas& c);

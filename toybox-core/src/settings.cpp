@@ -3,6 +3,7 @@
 #include "tools/sync_page.h"
 
 #include "applist.h"
+#include "quick_open.h"
 #include "appvis.h"
 #include "record.h"
 #include "tools/book_thumbs.h"
@@ -35,7 +36,7 @@ int columnOf(int g) { return g == 2 ? 1 : 0; }
 
 //   f(item, group, headTop, rowTop, col, firstOfColumn)
 template <typename F>
-void walkList(int page, F f) {
+void walkList(int page, F f, int top = LIST_TOP) {
   for (int g = 0; g < applist::NGROUPS; g++) {
     if (pageOf(g) != page) continue;
     const applist::Group& grp = applist::GROUPS[g];
@@ -43,7 +44,7 @@ void walkList(int page, F f) {
     const int perCol = grp.n > 8 ? (grp.n + 1) / 2 : grp.n;
     for (int i = 0; i < grp.n; i++) {
       const int col = columnOf(g) + i / perCol, k = i % perCol;
-      f(grp.items[i], grp, LIST_TOP, LIST_TOP + HEAD_H + k * ROW_H, col, k == 0);
+      f(grp.items[i], grp, top, top + HEAD_H + k * ROW_H, col, k == 0);
     }
   }
 }
@@ -184,6 +185,12 @@ inline void draw(ToolsCanvas& c, int act, int cx, int cy, bool dark) {
       c.drawLine(cx, cy - 1, cx + 5, cy + 2, 2, dark);
       c.fillRect(cx - 6, cy + 8, 3, 6, dark);
       c.fillRect(cx + 4, cy + 8, 3, 6, dark);
+      break;
+    case ACT_DOWN:  // a side button with an arrow pointing out of it
+      c.drawRect(cx + 8, cy - 13, 7, 26, 2, dark);
+      c.drawLine(cx - 14, cy, cx + 2, cy, 2, dark);
+      c.drawLine(cx - 14, cy, cx - 8, cy - 6, 2, dark);
+      c.drawLine(cx - 14, cy, cx - 8, cy + 6, 2, dark);
       break;
     case ACT_SLEEP:  // a crescent moon
       c.fillCircle(cx, cy, 12, dark);
@@ -1193,6 +1200,10 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
     renderHomeStyle(host, c);
     return;
   }
+  if (_page == 24) {
+    renderDown(host, c);
+    return;
+  }
   drawTopBar(c, "SETTINGS");
 
   using namespace setui;
@@ -1236,6 +1247,11 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
     if (m) snprintf(sleepV, sizeof(sleepV), "%d min", m);
     else snprintf(sleepV, sizeof(sleepV), "never");
   }
+  const int dnPick = qopen::get(host.prefs());
+  const char* dnV = dnPick == qopen::BOOK ? "last book"
+                    : dnPick == qopen::LAST ? "last app"
+                    : qopen::gameOf(dnPick) ? gicons::NAMES[qopen::idxOf(dnPick)]
+                                            : ticons::NAMES[qopen::idxOf(dnPick)];
   struct Row {
     int act;
     const char* name;
@@ -1262,6 +1278,7 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
       {ACT_UPDATE, "Update & about", upV, true},
       {ACT_CARE, "Battery care 80%", "", false},
       {ACT_SLEEP, "Sleep & wake", sleepV, true},
+      {ACT_DOWN, "Hold DOWN", dnV, true},
       {ACT_DASH, "Charging dashboard", host.chargeDash() ? dashPicShort(host.chargePic()) : "Off",
        true},
   };
@@ -1481,6 +1498,91 @@ bool SettingsScreen::tapApps(ToolsHost& host, int x, int y) {
   });
   if (!hit) return wasArmed;  // repaint only if a question came down
   appvis::save(host.prefs());
+  host.beep(0);
+  return true;
+}
+
+// --- Hold DOWN (d32) -----------------------------------------------------------
+// What holding DOWN on Home opens: the last book, the last app, or any one
+// app. A radio mark on each choice, the chosen one filled.
+namespace {
+void radio(ToolsCanvas& c, int cx, int cy, bool on) {
+  if (on) {
+    c.fillCircle(cx, cy, 13, true);
+    c.fillCircle(cx, cy, 5, false);
+  } else {
+    c.drawCircle(cx, cy, 13, 2, true);
+  }
+}
+}  // namespace
+
+void SettingsScreen::renderDown(ToolsHost& host, ToolsCanvas& c) {
+  using namespace setui;
+  drawTopBar(c, "HOLD DOWN");
+  c.textTracked(16, 58, "ON HOME, OPENS", TS_SMALL, true, true, 2);
+  const int pick = qopen::get(host.prefs());
+  static const char* kOpt[2] = {"Last book", "Last app"};
+  static const int kVal[2] = {qopen::BOOK, qopen::LAST};
+  for (int k = 0; k < 2; k++) {
+    const TRect r = downOptRect(k);
+    c.drawRect(r.x, r.y, r.w, r.h, pick == kVal[k] ? 3 : 2, true);
+    radio(c, r.x + 26, r.y + r.h / 2, pick == kVal[k]);
+    c.text(r.x + 50, r.y + (r.h - c.textHeight(TS_MED)) / 2, kOpt[k], TS_MED, true, true);
+  }
+  walkList(
+      g_appsPage,
+      [&](const applist::Item& it, const applist::Group& grp, int headTop, int rowTop, int col, bool first) {
+        const int x = COL_X[col];
+        if (first) {
+          c.textTracked(x, headTop, grp.name, TS_MED, true, false, 1);
+          c.fillRect(x, headTop + 20, COL_W, 1, true);
+        }
+        const bool on = qopen::isApp(pick) && qopen::gameOf(pick) == it.game && qopen::idxOf(pick) == it.idx;
+        radio(c, x + 14, rowTop + ROW_H / 2, on);
+        c.text(x + 38, rowTop + (ROW_H - c.textHeight(TS_MED)) / 2, nameOf(it), TS_MED, true, on);
+      },
+      LIST_TOP + DOWN_LIST_SHIFT);
+  const TRect pv = appsPrevRect(), nx = appsNextRect();
+  if (g_appsPage > 0) c.textInBox(pv.x, pv.y, pv.w, pv.h, "<<", TS_HUGE, true, true);
+  if (g_appsPage < APPS_PAGES - 1) c.textInBox(nx.x, nx.y, nx.w, nx.h, ">>", TS_HUGE, true, true);
+  char pg[8];
+  snprintf(pg, sizeof(pg), "%d / %d", g_appsPage + 1, APPS_PAGES);
+  c.textCentered(SCREEN_W / 2, pv.y + (pv.h - c.textHeight(TS_MED)) / 2, pg, TS_MED, true);
+  c.textCentered(SCREEN_W / 2, 712, _note ? _note : "hold DOWN on Home for a second", TS_SMALL, true);
+}
+
+bool SettingsScreen::tapDown(ToolsHost& host, int x, int y) {
+  using namespace setui;
+  _note = nullptr;
+  for (int k = 0; k < 2; k++) {
+    if (!downOptRect(k).hit(x, y)) continue;
+    qopen::set(host.prefs(), k == 0 ? qopen::BOOK : qopen::LAST);
+    host.beep(0);
+    return true;
+  }
+  if (g_appsPage > 0 && appsPrevRect().hit(x, y)) {
+    g_appsPage--;
+    host.beep(0);
+    return true;
+  }
+  if (g_appsPage < APPS_PAGES - 1 && appsNextRect().hit(x, y)) {
+    g_appsPage++;
+    host.beep(0);
+    return true;
+  }
+  bool hit = false;
+  walkList(
+      g_appsPage,
+      [&](const applist::Item& it, const applist::Group&, int, int rowTop, int col, bool) {
+        if (hit || !inRect(x, y, COL_X[col], rowTop, COL_W, ROW_H)) return;
+        hit = true;
+        qopen::set(host.prefs(), qopen::encode(it.game, it.idx));
+        // Picking an app the hub hides is allowed, but the hold would only
+        // give the low note -- say so now rather than then.
+        if (!appvis::visible(it.game, it.idx)) _note = "hidden on the hub: show it in Apps";
+      },
+      LIST_TOP + DOWN_LIST_SHIFT);
+  if (!hit) return false;
   host.beep(0);
   return true;
 }
@@ -1793,6 +1895,7 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
   if (_page == 20) return tapDash(host, x, y);
   if (_page == 21) return tapSync(host, x, y);
   if (_page == 22) return tapHomeStyle(host, x, y);
+  if (_page == 24) return tapDown(host, x, y);
   if (_page == 4) return tapFiles(host, x, y);
   if (_page == 6) return tapClock(host, x, y);
   if (_page == 8) return tapFont(host, x, y);
@@ -1913,6 +2016,20 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
     // C6: stop charging at 80 %, start again below 75 %. Only while awake;
     // the note says so, because a Sticky left off on the cable fills up.
     host.setBatteryCare(!host.batteryCare());
+    host.beep(1);
+    return true;
+  }
+  if (rowHit(ACT_DOWN)) {
+    _page = 24;
+    // Open on the page that holds the app already chosen, if one is.
+    g_appsPage = 0;
+    const int pick = qopen::get(host.prefs());
+    if (qopen::isApp(pick))
+      for (int g = 0; g < applist::NGROUPS; g++)
+        for (int i = 0; i < applist::GROUPS[g].n; i++)
+          if (applist::GROUPS[g].items[i].game == qopen::gameOf(pick) &&
+              applist::GROUPS[g].items[i].idx == qopen::idxOf(pick))
+            g_appsPage = pageOf(g);
     host.beep(1);
     return true;
   }

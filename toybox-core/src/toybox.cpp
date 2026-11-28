@@ -1,4 +1,5 @@
 #include "toybox.h"
+#include "quick_open.h"
 
 #include "tools/lock_image.h"
 
@@ -200,14 +201,29 @@ bool Toybox::resumeLast() {
 }
 
 bool Toybox::canCarryOn() const {
-  recents::Entry rec[recents::MAX];
-  if (recents::list(_host->prefs(), rec) > 0) return true;
   Preferences& p = _host->prefs();
+  // d32 (owner): hold DOWN opens what Settings > DEVICE > Hold DOWN says.
+  const int pick = qopen::get(p);
+  if (qopen::isApp(pick)) return appvis::visible(qopen::gameOf(pick), qopen::idxOf(pick));
+  if (pick == qopen::BOOK) {
+    recents::Entry rec[recents::MAX];
+    if (recents::list(p, rec) > 0) return true;
+  }
   if (!p.isKey("last_i") || !p.isKey("last_g")) return false;
   return appvis::visible(p.getBool("last_g"), (int)p.getInt("last_i"));
 }
 
 bool Toybox::carryOnReading() {
+  const int pick = qopen::get(_host->prefs());
+  if (pick == qopen::LAST) return resumeLast();
+  if (qopen::isApp(pick)) {
+    const bool game = qopen::gameOf(pick);
+    const int idx = qopen::idxOf(pick);
+    if (!appvis::visible(game, idx)) return false;
+    _hub.openFolder(folderOf(game, idx));
+    open(game, idx);
+    return true;
+  }
   recents::Entry rec[recents::MAX];
   const int n = recents::list(_host->prefs(), rec);
   if (n == 0) return resumeLast();  // nothing read yet: the old behaviour

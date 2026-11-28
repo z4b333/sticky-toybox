@@ -18,6 +18,7 @@
 #include "game2048.h"
 #include "service_ui.h"
 #include "tour.h"
+#include "quick_open.h"
 #include "welcome.h"
 #include "sticky_host.h"
 #include "toybox.h"
@@ -2379,6 +2380,36 @@ int main() {
     setScreen("settings_device");
     tapAct(setui::ACT_CARE);
     stickyHost.refresh(true);
+    g_dumpEnabled = wasDump;
+  }
+  {
+    // d32: Hold DOWN -- the row opens its page, each standing choice and an
+    // app take, and the page is shot with an app chosen.
+    const bool wasDump = g_dumpEnabled;
+    g_dumpEnabled = false;
+    tapAct(setui::ACT_DOWN);
+    tapRect(setui::downOptRect(1));
+    if (qopen::get(prefs) != qopen::LAST) {
+      printf("SETTINGS FAIL: Hold DOWN 'Last app' did not take\n");
+      abort();
+    }
+    tapRect(setui::appsNextRect());       // UTILITY is on the second page
+    tapRect(setui::downItemRect(1, 2));  // UTILITY's third: Timer
+    if (!qopen::isApp(qopen::get(prefs)) || qopen::gameOf(qopen::get(prefs)) ||
+        qopen::idxOf(qopen::get(prefs)) != applist::GROUPS[1].items[2].idx) {
+      printf("SETTINGS FAIL: Hold DOWN app pick did not take (%d)\n", qopen::get(prefs));
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("settings_hold_down");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::downOptRect(0));
+    if (qopen::get(prefs) != qopen::BOOK || prefs.isKey(qopen::KEY)) {
+      printf("SETTINGS FAIL: Hold DOWN 'Last book' did not go back to the default\n");
+      abort();
+    }
+    toybox.hostSettings().back();
     g_dumpEnabled = wasDump;
   }
   if (!stickyHost.batteryCare()) {
@@ -6202,6 +6233,19 @@ int main() {
     }
     toybox.onButton(SideBtn::Ok);
     toybox.goHub();
+    // d32: with an app picked in Settings, the hold opens that app instead.
+    {
+      toybox.hostHub().goHome();
+      qopen::set(prefs, qopen::encode(false, 2));
+      if (!toybox.canCarryOn() || !toybox.carryOnReading() || toybox.hostIdx() != 2 ||
+          toybox.hostIsGame()) {
+        printf("QUICK OPEN FAIL: the picked app did not open\n");
+        abort();
+      }
+      toybox.goHub();
+      toybox.hostHub().goHome();
+      qopen::set(prefs, qopen::BOOK);
+    }
 
   // Relocated below the recents guard: both of these open books, and the
   // strip above pins an exact order.
