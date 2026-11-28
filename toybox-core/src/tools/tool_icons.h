@@ -95,7 +95,7 @@ struct Pen {
 
 namespace ticons {
 
-inline constexpr int COUNT = 22;
+inline constexpr int COUNT = 23;
 inline const char* const NAMES[COUNT] = {"COIN",  "DICE",   "TIMER", "RANDOM",
                                          "PICKER", "FLASHCARDS", "NOTES",  "SHIPS",
                                          "SUDOKU", "MANGA", "BOOKS", "RECIPES",
@@ -104,7 +104,9 @@ inline const char* const NAMES[COUNT] = {"COIN",  "DICE",   "TIMER", "RANDOM",
                                          "FOUR IN A ROW", "BLACKJACK", "HIGHER LOWER",
                                          "CODEBREAKER", "HANOI", "MEMORY",
                                          // C5: UTILITY
-                                         "LEVEL", "CLIMATE"};
+                                         "LEVEL", "CLIMATE",
+                                         // d38: UTILITY
+                                         "WORLD CLOCK"};
 // Kept short: a hub tile is 140 px, which is about twelve characters.
 inline const char* const DESCS[COUNT] = {"heads/tails", "D4 - D20",   "countdown", "number/card",
                                          "from a list", "flashcards", "from phone", "battleship",
@@ -112,7 +114,7 @@ inline const char* const DESCS[COUNT] = {"heads/tails", "D4 - D20",   "countdown
                                          "the month", "no countdown", "drop four",
                                          "beat the dealer", "next card", "crack the code",
                                          "move the tower", "find pairs", "spirit level",
-                                         "room and outside"};
+                                         "room and outside", "other cities"};
 
 using icons::Pen;
 
@@ -326,6 +328,16 @@ inline void climate(ToolsCanvas& c, int cx, int cy, int s) {
   p.arc(19, 15, 3.5f, 0, 180);
 }
 
+// World clock (d38): a globe -- its rim, the equator, and a meridian drawn
+// as the lens two arcs make.
+inline void worldClock(ToolsCanvas& c, int cx, int cy, int s) {
+  Pen p(c, cx, cy, s, 26);
+  p.circle(13, 13, 10);
+  p.line(3, 13, 23, 13);
+  p.arc(22, 13, 12, 124, 236);
+  p.arc(4, 13, 12, -56, 56);
+}
+
 // A sprout (kit "Focus"), drawn in a 64-unit box.
 inline void focus(ToolsCanvas& c, int cx, int cy, int s) {
   Pen p(c, cx, cy, s, 64);
@@ -361,6 +373,7 @@ inline void draw(ToolsCanvas& c, int idx, int cx, int cy, int s) {
     case 19: memory(c, cx, cy, s); break;
     case 20: level(c, cx, cy, s); break;
     case 21: climate(c, cx, cy, s); break;
+    case 22: worldClock(c, cx, cy, s); break;
     default: break;  // 9, the removed manga reader: no icon
   }
 }

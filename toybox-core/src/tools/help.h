@@ -452,6 +452,22 @@ inline constexpr Text LEVEL{{
                            false,
                            20};
 
+inline constexpr Text WORLDCLOCK{{
+    "Your time at the top, four",
+    "cities under it: their time,",
+    "the day, and how far ahead",
+    "or behind they are.",
+    "",
+    "Tap a city to choose another.",
+    "Not on the list? The list's",
+    "More tab: + Custom city adds",
+    "one from your phone.",
+    "",
+    "Summer time is followed.",
+},
+                                false,
+                                22};
+
 inline constexpr Text CLIMATE{{
     "The room: temperature,",
     "humidity, dew point, how",

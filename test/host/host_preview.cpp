@@ -129,6 +129,7 @@ static FakeOta g_fakeOta;
 #include "tools/tool_hilo.h"
 #include "tools/tool_memory.h"
 #include "tools/tool_climate.h"
+#include "tools/tool_worldclock.h"
 #include "tools/charge_dash.h"
 #include "tools/tool_level.h"
 #include "touch.h"
@@ -426,8 +427,8 @@ static void checkHubRouting(const char* label) {
         {false, 1}},
        14},
       {{{false, 3}, {false, 4}, {false, 2}, {false, 11}, {false, 12}, {false, 13}, {false, 20},
-        {false, 21}},
-       8},
+        {false, 21}, {false, 22}},  // d38: World clock
+       9},
       {{{false, 10}, {false, 5}, {false, 6}}, 3},  // 9 was the manga reader (removed in v2)
   };
   // The Study drawer wears the recently-read strip once any book has been
@@ -544,9 +545,14 @@ static void checkHubRouting(const char* label) {
     }
     // A short last row leaves empty slices; nothing may open there.
     if (cells % hubui::COLS != 0) {
+      // d38: on the drawer's last page (UTILITY's nine and "+ add" make two).
+      toybox.goHub();
+      toybox.hostHub().openFolder(gi);
+      toybox.hostHub().folderPageStep((cells - 1) / PER);
       toybox.onTap(hubui::cellCx(cells % PER), hubui::cellTop(cells % PER) + hubui::ROW_STEP / 2);
       if (toybox.hostInApp() || toybox.hostInSettings()) {
-        printf("HUB ROUTING FAIL: empty cell in folder %d opened something\n", gi);
+        printf("HUB ROUTING FAIL: empty cell in folder %d opened something (shown %d, cells %d, page %d, app %d, settings %d)\n", gi,
+               G[gi].n, cells, toybox.hostHub().folderPage(), toybox.hostIdx(), toybox.hostInSettings());
         abort();
       }
     }
@@ -2394,7 +2400,7 @@ int main() {
       printf("SETTINGS FAIL: Hold DOWN 'Last app' did not take\n");
       abort();
     }
-    tapRect(setui::appsNextRect());       // UTILITY is on the second page
+    tapRect(setui::downNextRect());       // UTILITY is on the second page
     tapRect(setui::downItemRect(1, 2));  // UTILITY's third: Timer
     if (!qopen::isApp(qopen::get(prefs)) || qopen::gameOf(qopen::get(prefs)) ||
         qopen::idxOf(qopen::get(prefs)) != applist::GROUPS[1].items[2].idx) {
@@ -3248,22 +3254,18 @@ int main() {
       }
       tapRect(setui::sleepChipRect(wasIdx));
       const uint8_t wasWake = lock::config().wake;
-      tapRect(setui::wakeChipRect(2));
+      // d38: two chips -- Last app, Home; a pinned note always comes first.
+      tapRect(setui::wakeChipRect(1));
       if (lock::config().wake != lock::WAKE_HUB) {
         printf("LOCK FAIL: the hub wake chip did not take\n");
         abort();
       }
-      tapRect(setui::wakeChipRect(1));
+      tapRect(setui::wakeChipRect(0));
       if (lock::config().wake != lock::WAKE_APP) {
         printf("LOCK FAIL: the last-app wake chip did not take\n");
         abort();
       }
-      tapRect(setui::wakeChipRect(0));
-      if (lock::config().wake != lock::WAKE_NOTE) {
-        printf("LOCK FAIL: the note wake chip did not take\n");
-        abort();
-      }
-      tapRect(setui::wakeChipRect(wasWake == lock::WAKE_HUB ? 2 : wasWake == lock::WAKE_APP ? 1 : 0));
+      tapRect(setui::wakeChipRect(wasWake == lock::WAKE_APP ? 0 : 1));  // as it was
     }
     toybox.hostSettings().back();
     tapAct(setui::ACT_LOCK);
@@ -10764,6 +10766,93 @@ int main() {
     printf("climate ok (readings, graph points, no place, fetch kept, F, no sensor)\n");
   }
 
+  // --- World clock (d38) ---------------------------------------------------------
+  // Here is Bangkok (the phone's zone, ICT-7) at 09:41 on 10 Aug 2026. London
+  // is on summer time (03:41), New York the day before (22:41), Tokyo 11:41,
+  // Sydney 12:41 -- each by its own rule. Tap a row, pick a city; a custom
+  // city from the phone lands under More and in that row.
+  {
+    char hadTz[homenet::TZ_MAX];
+    homenet::tz(prefs, hadTz, sizeof(hadTz));
+    homenet::saveTz(prefs, "ICT-7");
+    for (const char* k : {"wc0", "wc1", "wc2", "wc3", "wcn0", "wcz0", "h_wc"}) prefs.remove(k);
+    setScreen("help_worldclock");
+    toybox.open(false, 22);
+    auto* wc = static_cast<WorldClockTool*>(toybox.hostActive());
+    g_dumpEnabled = false;
+    tapRect(help::OK_BTN);
+    {
+      const int64_t here = wclock::wallMs(2026, 8, 10, 9, 41);
+      const time_t utc = wclock::utcOf(here, "ICT-7");
+      struct { int city; int hh, mm; int dayDiff; } want[] = {
+          {17, 3, 41, 0}, {32, 22, 41, -1}, {10, 11, 41, 0}, {47, 12, 41, 0}};
+      for (const auto& w : want) {
+        const int64_t t = homenet::localEpochMs(utc, wclock::CITIES[w.city].tz);
+        const int m = (int)((t / 60000) % 1440);
+        const int dd = (int)(t / 86400000LL - here / 86400000LL);
+        if (m != w.hh * 60 + w.mm || dd != w.dayDiff) {
+          printf("WORLD CLOCK FAIL: %s shows %02d:%02d (day %+d), want %02d:%02d (%+d)\n",
+                 wclock::CITIES[w.city].name, m / 60, m % 60, dd, w.hh, w.mm, w.dayDiff);
+          abort();
+        }
+      }
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(wclock::rowRect(1));  // New York's row: the picker, on Americas
+    if (wc->hostPick() != 1) {
+      printf("WORLD CLOCK FAIL: a row tap did not open the city list\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock_pick");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(wclock::tabRect(3));  // More: the last row adds a custom city
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock_more");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(wclock::pickRect(10));  // after More's ten: "+ Custom city"
+    if (!wc->hostPhone()) {
+      printf("WORLD CLOCK FAIL: + Custom city did not open the phone page\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock_phone");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    if (wc->hostNet().hostSend("Bad", "LST-7;rm") || !wc->hostNet().hostSend("Chiang Mai", "LST-7")) {
+      printf("WORLD CLOCK FAIL: the phone page's checks\n");
+      abort();
+    }
+    toybox.tick();
+    if (wc->hostPhone() || wc->hostCity(1) != wclock::CUSTOM) {
+      printf("WORLD CLOCK FAIL: the custom city did not land in row 2 (%d)\n", wc->hostCity(1));
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock_custom");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    // An ordinary pick: row 4 -> Auckland.
+    tapRect(wclock::rowRect(3));
+    tapRect(wclock::tabRect(3));
+    tapRect(wclock::pickRect(4));
+    if (wc->hostCity(3) != 51 || prefs.getInt("wc3", -1) != 51) {
+      printf("WORLD CLOCK FAIL: picking Auckland kept %d\n", wc->hostCity(3));
+      abort();
+    }
+    g_dumpEnabled = true;
+    toybox.goHub();
+    for (const char* k : {"wc0", "wc1", "wc2", "wc3", "wcn0", "wcz0"}) prefs.remove(k);
+    if (hadTz[0]) homenet::saveTz(prefs, hadTz);
+    else prefs.remove(homenet::K_TZ);
+    printf("world clock ok (summer time, yesterday, picker, custom city from the phone)\n");
+  }
+
   // --- notes -------------------------------------------------------------
   {
     static const char kNote[] =
@@ -11272,8 +11361,8 @@ int main() {
     {
       ToolsCanvas& c = stickyHost.sharedCanvas();
       const int right = PINNED_UNPIN.x + PINNED_UNPIN.w;
-      for (const char* t : {"tap a line to tick", "power re-locks"}) {
-        const int left = c.width() - 34 - c.textWidth(t, TS_SMALL);
+      for (const char* t : {PINNED_HINT, PINNED_LOCK}) {
+        const int left = c.width() - 34 - c.textWidth(t, TS_SMALL, t == PINNED_HINT);
         if (left < right + 8) {
           printf("PINNED FAIL: \"%s\" starts at %d, over a button ending at %d\n", t, left,
                  right);

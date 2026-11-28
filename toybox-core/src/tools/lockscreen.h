@@ -135,7 +135,10 @@ inline Config load(Preferences& p) {
   c.showTime = false;
   c.showTemp = false;
   c.showBattery = p.getBool("ls_batt", true);
-  c.autoRotate = p.getBool("ls_rot", true);
+  // d38 (owner): "Turn with the device" is gone -- a pinned note rests at the
+  // angle chosen when it was pinned ("turn it, then tap to lock").
+  (void)p.getBool("ls_rot", true);
+  c.autoRotate = false;
   c.wake = (uint8_t)p.getInt("ls_wake", WAKE_NOTE);
   if (c.wake > WAKE_APP) c.wake = WAKE_NOTE;
   c.pageDim = (uint8_t)p.getInt("ls_pdim", PAGE_SOFT);

@@ -96,8 +96,12 @@ inline TRect delRect(int i) {
 // you are finished with a note. Sending someone to the notes list to find the
 // note they are already reading, to press a button that says the opposite of
 // what they want, is the kind of path that gets designed and never walked.
-inline constexpr TRect PINNED_HUB{20, 748, 110, 44};
-inline constexpr TRect PINNED_UNPIN{144, 748, 120, 44};
+inline constexpr TRect PINNED_HUB{20, 748, 96, 44};
+// d38 (owner): Unpin is a hold, so a stray tap on the lock screen cannot undo
+// the pin; the button says so.
+inline constexpr TRect PINNED_UNPIN{126, 748, 140, 44};
+inline constexpr const char* PINNED_HINT = "tap: tick or cross";
+inline constexpr const char* PINNED_LOCK = "power re-locks";
 
 // Paints the pinned note edge to edge, with no app chrome — this is what stays
 // on the panel after the device powers down, and also what you see the moment
@@ -126,16 +130,18 @@ inline bool drawPinnedFullScreen(ToolsCanvas& c, bool live = false) {
     // The note's own heading already names it, so the footer spends its width on
     // the two things a hand can do instead.
     c.button(PINNED_HUB.x, PINNED_HUB.y, PINNED_HUB.w, PINNED_HUB.h, "Hub", false, TS_MED);
-    c.button(PINNED_UNPIN.x, PINNED_UNPIN.y, PINNED_UNPIN.w, PINNED_UNPIN.h, "Unpin", false,
+    c.button(PINNED_UNPIN.x, PINNED_UNPIN.y, PINNED_UNPIN.w, PINNED_UNPIN.h, "Hold: unpin", false,
              TS_MED);
-    // Shorter than they were, because the buttons now take the left half of
-    // this band and text that ran under them was unreadable in both directions.
-    const char* hint = "tap a line to tick";
-    c.text(c.width() - 34 - c.textWidth(hint, TS_SMALL), c.height() - 46, hint, TS_SMALL,
-           true);
-    const char* lock = "power re-locks";  // d28: shorter, for wider faces
-    c.text(c.width() - 34 - c.textWidth(lock, TS_SMALL), c.height() - 26, lock, TS_SMALL,
-           true);
+    // d38 (owner): the footer says what a tap on a line does -- tick a box,
+    // cross out a line -- and that power locks it again. Right-aligned, and
+    // clipped short of the buttons in any face.
+    const int room = c.width() - 34 - (PINNED_UNPIN.x + PINNED_UNPIN.w + 10);
+    for (int k = 0; k < 2; k++) {
+      const char* t = k == 0 ? PINNED_HINT : PINNED_LOCK;
+      const int tw = c.textWidth(t, TS_SMALL, k == 0);
+      const int w = tw < room ? tw : room;
+      c.textClipped(c.width() - 34 - w, c.height() - (k == 0 ? 48 : 26), w, t, TS_SMALL, true, k == 0);
+    }
   } else {
     // The sleeping panel carries only what is still true hours later: how warm
     // the room is and how much charge is left. No clock -- see lock::footer --

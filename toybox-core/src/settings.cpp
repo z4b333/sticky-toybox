@@ -42,7 +42,7 @@ void walkList(int page, F f, int top = LIST_TOP) {
     if (pageOf(g) != page) continue;
     const applist::Group& grp = applist::GROUPS[g];
     // A group too long for one column (PLAY) carries on at the top of the next.
-    const int perCol = grp.n > 8 ? (grp.n + 1) / 2 : grp.n;
+    const int perCol = grp.n > 9 ? (grp.n + 1) / 2 : grp.n;  // d38: UTILITY is nine
     for (int i = 0; i < grp.n; i++) {
       const int col = columnOf(g) + i / perCol, k = i % perCol;
       f(grp.items[i], grp, top, top + HEAD_H + k * ROW_H, col, k == 0);
@@ -222,7 +222,7 @@ inline void draw(ToolsCanvas& c, int act, int cx, int cy, bool dark) {
 constexpr const char* HELP_KEYS[] = {"h_wrd", "h_mns", "h_g20", "h_xo", "h_sea", "h_sud",
                                      "h_fc",  "h_bk",  "h_ep",  "h_rcp", "h_c4", "h_bj",
                                      "h_hl",  "h_cb",  "h_hn",  "h_mp",  "h_lv", "h_cl",
-                                     "h_nt",  "h_fo"};
+                                     "h_nt",  "h_fo",  "h_wc"};
 
 void lightSwitch(ToolsCanvas& c, int x, int y, bool on) { syncpg::lightSwitch(c, x, y, on); }
 
@@ -1633,13 +1633,13 @@ void SettingsScreen::renderDown(ToolsHost& host, ToolsCanvas& c) {
         c.text(x + 38, rowTop + (ROW_H - c.textHeight(TS_MED)) / 2, nameOf(it), TS_MED, true, on);
       },
       LIST_TOP + DOWN_LIST_SHIFT);
-  const TRect pv = appsPrevRect(), nx = appsNextRect();
+  const TRect pv = downPrevRect(), nx = downNextRect();
   if (g_appsPage > 0) c.textInBox(pv.x, pv.y, pv.w, pv.h, "<<", TS_HUGE, true, true);
   if (g_appsPage < APPS_PAGES - 1) c.textInBox(nx.x, nx.y, nx.w, nx.h, ">>", TS_HUGE, true, true);
   char pg[8];
   snprintf(pg, sizeof(pg), "%d / %d", g_appsPage + 1, APPS_PAGES);
   c.textCentered(SCREEN_W / 2, pv.y + (pv.h - c.textHeight(TS_MED)) / 2, pg, TS_MED, true);
-  c.textCentered(SCREEN_W / 2, 712, _note ? _note : "hold for about a second", TS_SMALL, true);
+  c.textCentered(SCREEN_W / 2, 728, _note ? _note : "hold for about a second", TS_SMALL, true);
 }
 
 bool SettingsScreen::tapDown(ToolsHost& host, int x, int y) {
@@ -1651,12 +1651,12 @@ bool SettingsScreen::tapDown(ToolsHost& host, int x, int y) {
     host.beep(0);
     return true;
   }
-  if (g_appsPage > 0 && appsPrevRect().hit(x, y)) {
+  if (g_appsPage > 0 && downPrevRect().hit(x, y)) {
     g_appsPage--;
     host.beep(0);
     return true;
   }
-  if (g_appsPage < APPS_PAGES - 1 && appsNextRect().hit(x, y)) {
+  if (g_appsPage < APPS_PAGES - 1 && downNextRect().hit(x, y)) {
     g_appsPage++;
     host.beep(0);
     return true;
@@ -1837,7 +1837,8 @@ void SettingsScreen::renderSleep(ToolsCanvas& c) {
   {
     const TRect r = lockRect(LR_SLEEP);
     c.text(r.x + 4, r.y + 2, "Sleep after", TS_MED, true);
-    c.text(r.x + 4, r.y + 30, "minutes, no taps", TS_SMALL, true);
+    // d38: short, so a wider face stays clear of the chips.
+    c.textClipped(r.x + 4, r.y + 30, sleepChipRect(1).x - r.x - 12, "minutes idle", TS_SMALL, true);
     static const char* kSleep[lock::SLEEP_COUNT] = {"Never", "1", "5", "15", "30"};
     for (int k = 0; k < lock::SLEEP_COUNT; k++)
       segment(c, sleepChipRect(k), kSleep[k], _lock.sleepIdx == k, false);
@@ -1848,23 +1849,12 @@ void SettingsScreen::renderSleep(ToolsCanvas& c) {
   lockHead(c, 172, "WAKING", nullptr);
   {
     const TRect r = lockRect(LR_WAKE);
-    c.text(r.x + 4, r.y + (r.h - c.textHeight(TS_MED)) / 2, "Wake to", TS_MED, true);
-    segment(c, wakeChipRect(0), "Note", _lock.wake == lock::WAKE_NOTE, false);
-    segment(c, wakeChipRect(1), "Last app", _lock.wake == lock::WAKE_APP, false);
-    segment(c, wakeChipRect(2), "Home", _lock.wake == lock::WAKE_HUB, false);
-  }
-  {
-    const TRect r = lockRect(LR_ROTATE);
-    c.text(r.x + 4, r.y + 4, rowName(LR_ROTATE), TS_MED, true);
-    c.text(r.x + 4, r.y + 32,
-           _lock.autoRotate ? "the pinned note turns; apps stay portrait"
-                            : "the note rests at the angle it was pinned at",
-           TS_SMALL, true);
-    const bool on = _lock.autoRotate;
-    const int tw = 64, th = 32, tx = r.x + r.w - tw - 4, ty = r.y + (r.h - th) / 2;
-    if (on) c.fillRect(tx, ty, tw, th, true);
-    else c.drawRect(tx, ty, tw, th, 2, true);
-    c.fillCircle(on ? tx + tw - th / 2 : tx + th / 2, ty + th / 2, th / 2 - 6, !on);
+    // d38 (owner): a pinned note always opens on wake, ready to tick; this
+    // is where it goes when nothing is pinned. "Turn with the device" is gone.
+    c.text(r.x + 4, r.y + 2, "Wake to", TS_MED, true);
+    c.textClipped(r.x + 4, r.y + 30, wakeChipRect(0).x - r.x - 12, "a pinned note first", TS_SMALL, true);
+    segment(c, wakeChipRect(0), "Last app", _lock.wake == lock::WAKE_APP, false);
+    segment(c, wakeChipRect(1), "Home", _lock.wake != lock::WAKE_APP, false);
   }
 
   if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
@@ -1956,24 +1946,15 @@ bool SettingsScreen::tapSleep(ToolsHost& host, int x, int y) {
     host.beep(0);
     return true;
   }
-  for (int k = 0; k < 3; k++) {
+  for (int k = 0; k < 2; k++) {
     if (!wakeChipRect(k).hit(x, y)) continue;
-    _lock.wake = k == 0 ? lock::WAKE_NOTE : k == 1 ? lock::WAKE_APP : lock::WAKE_HUB;
+    _lock.wake = k == 0 ? lock::WAKE_APP : lock::WAKE_HUB;
     lock::save(host.prefs(), _lock);
     lock::setConfig(_lock);
     host.beep(0);
     return true;
   }
 
-  // The one on/off row left on the glass. (The footer toggles' rows sit off
-  // it; nothing can hit them.)
-  if (lockRect(LR_ROTATE).hit(x, y)) {
-    _lock.autoRotate = !_lock.autoRotate;
-    lock::save(host.prefs(), _lock);
-    lock::setConfig(_lock);  // takes effect on the next paint, not the next boot
-    host.beep(0);
-    return true;
-  }
   return false;
 }
 

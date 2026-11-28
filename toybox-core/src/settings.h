@@ -187,7 +187,11 @@ int appsPageOf(int group);
 // d32 Hold DOWN page: the two standing choices side by side under the bar,
 // then the app list as the apps page lays it out, one row lower; the same
 // page turn.
-inline constexpr int DOWN_OPT_Y = 92, DOWN_OPT_H = 56, DOWN_LIST_SHIFT = 72;
+// d38: UTILITY is nine rows now -- the choices a little tighter, the list one
+// row-step lower, and the page turn under it.
+inline constexpr int DOWN_OPT_Y = 88, DOWN_OPT_H = 52, DOWN_LIST_SHIFT = 60;
+inline TRect downPrevRect() { return TRect{16, 660, 150, 52}; }
+inline TRect downNextRect() { return TRect{SCREEN_W - 16 - 150, 660, 150, 52}; }
 inline TRect downOptRect(int k) {
   return TRect{16 + k * ((SCREEN_W - 44) / 2 + 12), DOWN_OPT_Y, (SCREEN_W - 44) / 2, DOWN_OPT_H};
 }
@@ -321,10 +325,10 @@ inline TRect sleepChipRect(int i) {
   return TRect{x0 + pos * SEG_W, r.y + (r.h - SEG_H) / 2, pos == 4 ? SEG_NEVER_W : SEG_W, SEG_H};
 }
 // Where the power button wakes to: the note, the last app (a reader: its book), or home.
-inline constexpr int WAKE_SEG_W = 96;
+inline constexpr int WAKE_SEG_W = 116;  // d38: two chips now, room for Prompt
 inline TRect wakeChipRect(int i) {
   const TRect r = lockRect(LR_WAKE);
-  const int x0 = r.x + r.w - 3 * WAKE_SEG_W;
+  const int x0 = r.x + r.w - 2 * WAKE_SEG_W;  // d38: Last app / Home (a pinned note always comes first)
   return TRect{x0 + i * WAKE_SEG_W, r.y + (r.h - SEG_H) / 2, WAKE_SEG_W, SEG_H};
 }
 

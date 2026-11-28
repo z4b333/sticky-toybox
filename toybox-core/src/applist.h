@@ -36,8 +36,8 @@ inline constexpr Group GROUPS[] = {
     // Climate (indexes 20, 21).
     {"UTILITY",
      {{false, 3}, {false, 4}, {false, 2}, {false, 11}, {false, 12}, {false, 13}, {false, 20},
-      {false, 21}},
-     8},
+      {false, 21}, {false, 22}},  // d38: World clock
+     9},
     // The reader first: the drawer was drawn around "the thing you were
     // reading on top". (Index 9 was the .tbk manga reader, removed in v2;
     // the number is not reused.) Few apps on top keeps the bottom of the

@@ -860,12 +860,14 @@ void setup() {
     TB_LOG("updated: opening the hub\n");
     toybox.offerSetup();
     stickyHost.refresh(true);
-  } else if (lock::config().wake == lock::WAKE_APP && toybox.openLastApp()) {
-    TB_LOG("woke to the last app\n");
-  } else if (note::getPinned(pinned) && lock::config().wake == lock::WAKE_NOTE) {
+  } else if (note::getPinned(pinned)) {
+    // d38 (owner): a pinned note always opens on wake, ready to tick or
+    // strike; "Wake to" is for when nothing is pinned.
     TB_LOG("opening the pinned note \"%s\"\n", pinned);
     g_pinnedMode = true;
     showPinned();
+  } else if (lock::config().wake == lock::WAKE_APP && toybox.openLastApp()) {
+    TB_LOG("woke to the last app\n");
   } else {
     TB_LOG("opening the hub\n");
     toybox.offerSetup();  // v2: "New: Setup" over home, until it has been opened
@@ -1118,13 +1120,23 @@ void loop() {
   }
 
   if (g_pinnedMode) {
-    if (ev.tapped) {
-      if (PINNED_HUB.hit(ev.x, ev.y) || PINNED_UNPIN.hit(ev.x, ev.y)) {
+    if (ev.held && PINNED_UNPIN.hit(ev.x, ev.y)) {
+      // d38 (owner): unpinning takes a hold, so a stray tap cannot do it.
+      note::setPinned("");
+      g_pinnedMode = false;
+      g_pinnedRotation = 0;
+      epd.setRotation(0);
+      touch.setRotation(0);
+      buzzer::confirm();
+      stickyHost.refresh(true);
+    } else if (ev.tapped && PINNED_UNPIN.hit(ev.x, ev.y)) {
+      buzzer::error();  // a tap is not enough: hold it
+    } else if (ev.tapped) {
+      if (PINNED_HUB.hit(ev.x, ev.y)) {
         // Unpinning from here rather than from the notes list, because this is
         // the screen you are looking at when you decide you are done with a
         // note. Either way the panel goes back to portrait first: apps are
         // portrait-only, and the hub is what both buttons end up at.
-        if (PINNED_UNPIN.hit(ev.x, ev.y)) note::setPinned("");
         g_pinnedMode = false;
         g_pinnedRotation = 0;
         epd.setRotation(0);

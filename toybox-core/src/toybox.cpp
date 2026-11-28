@@ -31,6 +31,7 @@
 #include "tools/tool_memory.h"
 // C5 (tool indexes 20, 21)
 #include "tools/tool_climate.h"
+#include "tools/tool_worldclock.h"
 #include "tools/tool_level.h"
 
 Toybox toybox;
@@ -71,6 +72,7 @@ bool Toybox::build(bool game, int idx) {
       case 19: _active = new MemoryTool(); break;
       case 20: _active = new LevelTool(); break;
       case 21: _active = new ClimateTool(); break;
+      case 22: _active = new WorldClockTool(); break;
       default: _active = new EpubTool(); break;
     }
   }
