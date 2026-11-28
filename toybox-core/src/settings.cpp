@@ -959,26 +959,51 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     c.textCentered(SCREEN_W / 2, CLOCK_BIG_Y, "it keeps time on its own from now on,", TS_SMALL,
                    true);
     c.textCentered(SCREEN_W / 2, CLOCK_BIG_Y + 28, "through reboots and reflashes", TS_SMALL, true);
-  } else if (!_clock.hasClient()) {
-    c.textCentered(SCREEN_W / 2, 64, "STEP 1 OF 2", TS_MED, true, true);
-    c.textCentered(SCREEN_W / 2, 96, "join the device's wifi", TS_MED, true);
-    const String wifi = _clock.wifiPayload();
-    fqr::draw(c, FILES_QR_X, FILES_QR_Y, FILES_QR, wifi.c_str());
-    c.textCentered(SCREEN_W / 2, 420, "Scan with your phone camera", TS_MED, true, true);
-    snprintf(buf, sizeof(buf), "%s   key %s", _clock.ssid(), _clock.password());
-    c.textCentered(SCREEN_W / 2, 456, buf, TS_MED, true);
-    c.textCentered(SCREEN_W / 2, CLOCK_BIG_Y, "the phone sends the time by itself", TS_SMALL, true);
-    if (netReady(host)) {
-      const TRect n = clockNetRect();
-      c.button(n.x, n.y, n.w, n.h, "From the internet", false, TS_MED);
-    }
   } else {
-    c.textCentered(SCREEN_W / 2, 64, "STEP 2 OF 2", TS_MED, true, true);
-    c.textCentered(SCREEN_W / 2, 96, "phone joined", TS_MED, true);
-    fqr::draw(c, FILES_QR_X, FILES_QR_Y, FILES_QR, _clock.url());
-    c.textCentered(SCREEN_W / 2, 420, "The page should have opened by itself", TS_MED, true);
-    c.textCentered(SCREEN_W / 2, 448, "and sent the time. If not, scan this:", TS_MED, true);
-    c.textCentered(SCREEN_W / 2, 484, _clock.url(), TS_MED, true, true);
+    // d29 (kit "Clock"): what the device believes now, one code, one line
+    // saying what scanning it does, and the two ways out at the foot.
+    static const char* kDay[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const char* kMon[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    c.textTrackedCentered(SCREEN_W / 2, 60, "NOW", TS_SMALL, true, true, 1);
+    int y = 0, mo = 0, d = 0, hh = 0, mm = 0;
+    if (host.clockDate(y, mo, d) && host.clockHHMM(hh, mm) && mo >= 1 && mo <= 12) {
+      // Day of the week, Sakamoto's way: no table of years needed.
+      static const int t[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+      const int yy = mo < 3 ? y - 1 : y;
+      const int wd = (yy + yy / 4 - yy / 100 + yy / 400 + t[mo - 1] + d) % 7;
+      snprintf(buf, sizeof(buf), "%s %d %s \xc2\xb7 %02d:%02d", kDay[wd], d, kMon[mo - 1], hh, mm);
+    } else {
+      snprintf(buf, sizeof(buf), "not set yet");
+    }
+    c.textCentered(SCREEN_W / 2, 86, buf, TS_MED, true, true);
+    const bool joined = _clock.hasClient();
+    const int qx = FILES_QR_X, qy = 132;
+    c.fillRect(qx - 8 + 5, qy - 8 + 5, FILES_QR + 16, FILES_QR + 16, true);  // the kit's shadow
+    c.fillRect(qx - 8, qy - 8, FILES_QR + 16, FILES_QR + 16, false);
+    c.drawRect(qx - 8, qy - 8, FILES_QR + 16, FILES_QR + 16, 2, true);
+    if (!joined) {
+      const String wifi = _clock.wifiPayload();
+      fqr::draw(c, qx, qy, FILES_QR, wifi.c_str());
+      c.textCentered(SCREEN_W / 2, 404, "Scan to send your phone's time", TS_MED, true, true);
+      snprintf(buf, sizeof(buf), "or join the Wi-Fi %s", _clock.ssid());
+      c.textCentered(SCREEN_W / 2, 444, buf, TS_SMALL, true);
+      snprintf(buf, sizeof(buf), "key %s", _clock.password());
+      c.textCentered(SCREEN_W / 2, 472, buf, TS_SMALL, true);
+    } else {
+      fqr::draw(c, qx, qy, FILES_QR, _clock.url());
+      c.textCentered(SCREEN_W / 2, 404, "Phone joined", TS_MED, true, true);
+      c.textCentered(SCREEN_W / 2, 444, "its page sends the time by itself;", TS_SMALL, true);
+      c.textCentered(SCREEN_W / 2, 472, "if it did not open, scan this", TS_SMALL, true);
+    }
+    const bool net = !joined && netReady(host);
+    if (net) {
+      const TRect n = clockNetRect();
+      c.button(n.x, n.y, n.w, n.h, "From the internet", false, TS_SMALL);
+    }
+    const TRect dn = net ? clockDoneHalf() : clockDoneRect();
+    c.button(dn.x, dn.y, dn.w, dn.h, "Done", true, TS_LARGE);
+    return;
   }
 
   const TRect d = clockDoneRect();
@@ -1000,7 +1025,7 @@ bool SettingsScreen::tapClock(ToolsHost& host, int x, int y) {
     return false;
   }
   if (_netStage == 1) return false;  // nothing to press while it connects
-  if (setui::clockDoneRect().hit(x, y)) {
+  if (setui::clockDoneRect().hit(x, y) && !setui::clockNetRect().hit(x, y)) {
     _netStage = 0;
     leaveClock();
     _page = 0;

@@ -178,10 +178,13 @@ int appsPageOf(int group);
 // phone sends one number by itself, and the device answers with the time it
 // now believes, in digits big enough to check from arm's length.
 inline constexpr int CLOCK_BIG_Y = 560;
+// d29 (kit "Clock"): Done and From the internet side by side at the foot;
+// Done takes the whole width when the internet is not an option.
 inline TRect clockDoneRect() { return filesDoneRect(); }
+inline TRect clockDoneHalf() { return TRect{SCREEN_W / 2 + 6, 700, SCREEN_W / 2 - 22, 60}; }
 // Shown only once a home Wi-Fi and a time zone are saved: the clock without a
 // phone. Above DONE, under the last line of the pairing text.
-inline TRect clockNetRect() { return TRect{16, 620, SCREEN_W - 32, 60}; }
+inline TRect clockNetRect() { return TRect{16, 700, SCREEN_W / 2 - 22, 60}; }
 
 // The update page (Settings > Update & about). The version at the top, two ways
 // to update, then "reset stats" -- which moved here from the main page to make
