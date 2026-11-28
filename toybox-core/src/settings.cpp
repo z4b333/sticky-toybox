@@ -90,6 +90,8 @@ const char* emptyLabelSmall(uint8_t e) {
     case lock::EMPTY_COVER_ON_PAGE: return "cover on page";
     case lock::EMPTY_COVER_INK: return "see-through";
     case lock::EMPTY_PAGE: return "last page";
+    case lock::EMPTY_READING: return "reading card";
+    case lock::EMPTY_COMING: return "coming up";
     default: return "goodbye";
   }
 }
@@ -1691,6 +1693,8 @@ const char* emptyLabel(uint8_t e) {
     case lock::EMPTY_COVER_ON_PAGE: return "COVER ON PAGE";
     case lock::EMPTY_COVER_INK: return "SEE-THROUGH";
     case lock::EMPTY_PAGE: return "LAST PAGE";
+    case lock::EMPTY_READING: return "READING";
+    case lock::EMPTY_COMING: return "COMING UP";
     default: return "GOODBYE";
   }
 }
@@ -1759,6 +1763,34 @@ void lockThumb(ToolsCanvas& c, uint8_t v, int x, int y, int w, int h) {
       for (int yy = y + 12, k = 0; yy < y + h - 10; yy += 9, k++)
         c.fillRect(ix, yy, iw - ((k * 7) % 4) * 6, 3, true);
       break;
+    case lock::EMPTY_READING: {  // a cover, two lines, a bar, the black streak band
+      const int cw = w * 2 / 5, ch = cw * 5 / 3, cx0 = x + (w - cw) / 2, cy0 = y + 12;
+      c.drawRect(cx0, cy0, cw, ch, 2, true);
+      for (int d = 4; d < cw + ch; d += 6)
+        c.drawLine(cx0 + (d < cw ? d : cw - 1), cy0 + (d < cw ? 0 : d - cw), cx0 + (d < ch ? 0 : d - ch),
+                   cy0 + (d < ch ? d : ch - 1), 1, true);
+      int ly = cy0 + ch + 10;
+      c.fillRect(x + w / 2 - iw / 3, ly, iw * 2 / 3, 3, true);
+      c.fillRect(x + w / 2 - iw / 4, ly + 8, iw / 2, 2, true);
+      c.drawRect(ix, ly + 18, iw, 7, 1, true);
+      c.fillRect(ix + 2, ly + 20, iw / 2, 3, true);
+      c.fillRect(x + 2, y + h - 24, w - 4, 16, true);
+      break;
+    }
+    case lock::EMPTY_COMING: {  // day headings and rows: time, title
+      c.fillRect(ix, y + 12, iw, 2, true);
+      int yy = y + 22;
+      for (int dday = 0; dday < 3 && yy < y + h - 20; dday++) {
+        c.fillRect(ix, yy, iw / 3, 3, true);
+        yy += 10;
+        for (int r = 0; r < 2 && yy < y + h - 12; r++, yy += 10) {
+          c.fillRect(ix, yy, 10, 4, true);
+          c.fillRect(ix + 14, yy, iw - 14 - ((dday + r) % 3) * 8, 2, true);
+        }
+        yy += 6;
+      }
+      break;
+    }
     default: {  // goodbye: the box with TB
       const int bw = 44, bh = 32, bx = x + (w - bw) / 2, by = y + h / 2 - 10;
       c.fillRect(bx, by, bw, bh, true);
@@ -1798,16 +1830,29 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
     const int th = t.h - 34;
     lockThumb(c, v, t.x, t.y, t.w, th);
     if (on) c.drawRect(t.x - 2, t.y - 2, t.w + 4, th + 4, 2, true);
-    const char* lab = emptyLabel(v);
-    char name[16];
-    // The chips spoke in caps; the tiles speak in words.
-    snprintf(name, sizeof(name), "%c%s", lab[0], lab + 1);
-    for (char* q = name + 1; *q; q++)
-      if (*q >= 'A' && *q <= 'Z') *q = (char)(*q + 32);
-    const int lw = c.textWidth(name, TS_SMALL, true);
+    // d40: four to a row, so the tiles wear short names.
+    const char* name = v == lock::EMPTY_PICTURE         ? "Picture"
+                       : v == lock::EMPTY_COVER         ? "Cover"
+                       : v == lock::EMPTY_COVER_ON_PAGE ? "On page"
+                       : v == lock::EMPTY_COVER_INK     ? "See-thru"
+                       : v == lock::EMPTY_READING       ? "Reading"
+                       : v == lock::EMPTY_COMING        ? "Coming up"
+                                                        : "Goodbye";
+    // d40: four to a row -- the name may use the gap, and is clipped there.
+    const int maxW = t.w + LOCK_TILE_GAP - 2;
+    int lw = c.textWidth(name, TS_SMALL, true);
+    if (lw > maxW) lw = maxW;
+    const int lx = t.x + (t.w - lw) / 2;
     const int ly = t.y + th + 8;
-    if (on) c.fillRect(t.x + (t.w - lw) / 2 - 6, ly - 2, lw + 12, c.textHeight(TS_SMALL) + 4, true);
-    c.text(t.x + (t.w - lw) / 2, ly, name, TS_SMALL, !on, true);
+    if (on) c.fillRect(lx - 4, ly - 2, lw + 8, c.textHeight(TS_SMALL) + 4, true);
+    c.textClipped(lx, ly, lw, name, TS_SMALL, !on, true);
+  }
+  if (lock::overPage(_lock.empty)) {
+    // d40 (owner): how strong the page's text stays behind the cover.
+    c.text(LOCK_X + 4, PAGE_TEXT_Y + 2, "Page text", TS_MED, true);
+    c.textClipped(LOCK_X + 4, PAGE_TEXT_Y + 30, pageTextChip(0).x - LOCK_X - 12, "how strong", TS_SMALL, true);
+    static const char* kDim[lock::PAGE_DIM_COUNT] = {"Full", "Soft", "Half", "Faint"};
+    for (int k = 0; k < lock::PAGE_DIM_COUNT; k++) segment(c, pageTextChip(k), kDim[k], _lock.pageDim == k, false);
   }
   {
     const TRect r = lockRect(LR_PICTURE);
@@ -1824,6 +1869,26 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
     }
   }
 
+  // d40 (owner): what the book faces do when there is no book to show.
+  {
+    const uint8_t e = _lock.empty;
+    const char* l1 = nullptr;
+    const char* l2 = nullptr;
+    if (lock::overPage(e)) {
+      l1 = "Over the page you are reading.";
+      l2 = "Not in a book when it sleeps? Your picture.";
+    } else if (e == lock::EMPTY_COVER || e == lock::EMPTY_READING) {
+      l1 = "The book you read last.";
+      l2 = "No book yet? Your picture shows instead.";
+    } else if (e == lock::EMPTY_COMING) {
+      l1 = "Today and the next six days,";
+      l2 = "from the Calendar app.";
+    }
+    if (l1) {
+      c.textClipped(LOCK_X + 4, 694, LOCK_W - 8, l1, TS_SMALL, true);
+      c.textClipped(LOCK_X + 4, 694 + c.textHeight(TS_SMALL) + 4, LOCK_W - 8, l2, TS_SMALL, true);
+    }
+  }
   if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
 }
 
@@ -1880,6 +1945,16 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
     _page = 5;
     host.refresh(true);
     return false;
+  }
+  if (lock::overPage(_lock.empty)) {
+    for (int k = 0; k < lock::PAGE_DIM_COUNT; k++) {
+      if (!pageTextChip(k).hit(x, y)) continue;
+      _lock.pageDim = (uint8_t)k;
+      lock::save(host.prefs(), _lock);
+      lock::setConfig(_lock);
+      host.beep(0);
+      return true;
+    }
   }
   for (int k = 0; k < lock::EMPTY_COUNT; k++) {
     if (!chipRect(k).hit(x, y)) continue;

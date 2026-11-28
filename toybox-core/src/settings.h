@@ -303,13 +303,19 @@ enum LockRow : int {
 // the faces and the picture.
 // d39 (owner: "widen"): the six faces as tall, panel-shaped tiles filling the
 // page, the picture's row under them.
-inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 632, 210, 282, 900, 900, 900};
-inline constexpr int LOCK_ROW_H[LR_COUNT] = {56, 516, 56, 56, 62, 0, 0, 0};
+// d40: seven faces, four to a row; the page-text row (for the two faces over
+// the page) under them, then the picture's row.
+inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 620, 210, 282, 900, 900, 900};
+inline constexpr int LOCK_ROW_H[LR_COUNT] = {56, 440, 56, 56, 62, 0, 0, 0};
+inline constexpr int PAGE_TEXT_Y = 548, PAGE_TEXT_H = 56, PAGE_SEG_W = 76;
+inline TRect pageTextChip(int k) {
+  return TRect{LOCK_X + LOCK_W - 4 * PAGE_SEG_W + k * PAGE_SEG_W, PAGE_TEXT_Y + 6, PAGE_SEG_W, 44};
+}
 inline TRect lockRect(int i) { return TRect{LOCK_X, LOCK_ROW_Y[i], LOCK_W, LOCK_ROW_H[i]}; }
 
 inline constexpr int CHIP_GAP = 6;
 // The empty-panel tiles: two rows of three (v2, six faces).
-inline constexpr int LOCK_TILE_COLS = 3, LOCK_TILE_H = 252, LOCK_TILE_GAP = 12;
+inline constexpr int LOCK_TILE_COLS = 4, LOCK_TILE_H = 212, LOCK_TILE_GAP = 10;
 inline TRect chipRect(int i) {
   const TRect r = lockRect(LR_EMPTY);
   const int w = (r.w - (LOCK_TILE_COLS - 1) * LOCK_TILE_GAP) / LOCK_TILE_COLS;

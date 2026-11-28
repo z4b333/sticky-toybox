@@ -54,6 +54,9 @@ enum Empty : uint8_t {
   // its white alone, so the page shows through.
   EMPTY_COVER_ON_PAGE = 6,
   EMPTY_COVER_INK = 7,
+  // d40 (owner): two faces drawn from what the device knows (lock_faces.h).
+  EMPTY_READING = 8,  // the book you are in: cover, title, chapter, % and streak
+  EMPTY_COMING = 9,   // the calendar for the next seven days
 };
 // What is actually offered, in the order the chips sit in. BLANK is gone
 // (owner's call): a panel showing nothing is what a flat battery looks like,
@@ -61,11 +64,15 @@ enum Empty : uint8_t {
 // VALUE stays where it is rather than the four being renumbered -- a stored
 // setting is a number in NVS, and shifting them would silently move somebody
 // from COVER to PAGE. A device still set to it is moved to GOODBYE on load.
-inline constexpr uint8_t kEmptyOffered[] = {EMPTY_PICTURE, EMPTY_GOODBYE, EMPTY_COVER,
-                                            EMPTY_COVER_ON_PAGE, EMPTY_COVER_INK, EMPTY_PAGE};
+// d40 (owner): Last page is no longer offered (a stored one becomes Cover on
+// page); Reading card and Coming up are new.
+inline constexpr uint8_t kEmptyOffered[] = {EMPTY_PICTURE, EMPTY_GOODBYE, EMPTY_COVER, EMPTY_COVER_ON_PAGE,
+                                            EMPTY_COVER_INK, EMPTY_READING, EMPTY_COMING};
 inline constexpr int EMPTY_COUNT = (int)(sizeof(kEmptyOffered) / sizeof(kEmptyOffered[0]));
 inline constexpr uint8_t EMPTY_FIRST = EMPTY_PICTURE;
-inline constexpr uint8_t EMPTY_LAST = EMPTY_COVER_INK;
+inline constexpr uint8_t EMPTY_LAST = EMPTY_COMING;
+// The faces drawn over the faded page, whose page text has a strength setting.
+inline bool overPage(uint8_t e) { return e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK; }
 // Every mode that shows the book's cover, and needs it copied for the lock.
 inline bool usesCover(uint8_t e) {
   return e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK;
@@ -126,6 +133,7 @@ inline Config load(Preferences& p) {
   c.empty = (uint8_t)p.getInt("ls_empty", EMPTY_GOODBYE);
   // Anything not on offer -- a value from a future build, or BLANK from a
   // device set before it was retired -- comes back as GOODBYE.
+  if (c.empty == EMPTY_PAGE) c.empty = EMPTY_COVER_ON_PAGE;  // d40: Last page retired
   if (emptyIndexOf(c.empty) == 1) c.empty = EMPTY_GOODBYE;
   c.pinRotation = (uint8_t)(p.getInt("ls_pinrot", 0) & 3);
   // v2: no clock or temperature on a sleeping panel -- they would be stale

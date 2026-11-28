@@ -31,6 +31,7 @@
 #include "tools/tool_note.h"
 #include "touch.h"
 #include "tour.h"
+#include "lock_faces.h"
 #include "welcome.h"
 
 Preferences prefs;
@@ -291,8 +292,9 @@ void powerOff(bool lowBattery = false, bool announce = false) {
     // white -- so it lays over the page instead of replacing it.
     // The small cover wants the page well back behind it; the page alone
     // and the cover's ink keep the owner's own setting.
-    const uint8_t dimLv = lock::config().empty == lock::EMPTY_COVER_ON_PAGE && lock::config().pageDim < 2
-                              ? 2 : lock::config().pageDim;
+    // d40 (owner): the page text's strength is the owner's setting (Settings
+    // > LOOK > Lock screen > Page text), for both faces over the page.
+    const uint8_t dimLv = lock::config().pageDim;
     epd.dim(dimLv);
     // A sideways page stays sideways; the cover and the picture are portrait
     // and go over it upright (owner, 27 Nov).
@@ -331,28 +333,24 @@ void powerOff(bool lowBattery = false, bool announce = false) {
     // "shopping list" the owner has no idea why it stopped responding.
     c.textTrackedCentered(EPD_W / 2, 300, "BATTERY EMPTY", TS_LARGE, true, true, 3);
     c.textCentered(EPD_W / 2, 350, "plug in the USB-C cable to wake it", TS_MED, true);
-  } else if (!drawPinnedFullScreen(c)) {
-    // Nothing pinned: whatever the lock screen settings asked for.
-    switch (lock::config().empty) {
-      // Asking for a picture that was never sent falls back to the card rather
-      // than to an empty panel that looks like a fault.
-      case lock::EMPTY_PICTURE:
-        if (lockimg::draw(c)) break;
-        // fall through
-      // The book you are in the middle of. Copied into flash when the book was
-      // opened, so this costs no card and no bus claim on the way to sleep.
-      // Asked to keep the page by somebody who was not reading one. The book
-      // they were last in is the honest next best thing.
-      case lock::EMPTY_PAGE:
-      case lock::EMPTY_COVER:
-      case lock::EMPTY_COVER_ON_PAGE:  // no page under it: the cover on its own
-      case lock::EMPTY_COVER_INK:
-        if (tbimg::draw(c, bthumb::LOCK_PATH)) break;
-        // fall through
-      default:
-        c.textTrackedCentered(EPD_W / 2, 200, "GOODBYE!", TS_HUGE, true, true, 4);
-        c.textCentered(EPD_W / 2, 260, "press the power button to play again", TS_MED, true);
-        break;
+  } else if (drawPinnedFullScreen(c)) {
+    // the pinned note is on the panel
+  } else {
+    // Nothing pinned: whatever the lock screen settings asked for, each with
+    // the same fall-backs (d40, owner): the book's faces fall back to your
+    // picture when there is no book page (or no book at all) to show, and
+    // everything ends at Goodbye rather than at an empty panel.
+    const uint8_t e = lock::config().empty;
+    bool done = false;
+    if (e == lock::EMPTY_READING) done = lockface::reading(c, stickyHost);
+    else if (e == lock::EMPTY_COMING) done = lockface::comingUp(c, stickyHost);
+    else if (e == lock::EMPTY_COVER) done = tbimg::draw(c, bthumb::LOCK_PATH);
+    // Not in a book when it sleeps: the page faces show your picture first.
+    if (!done && e != lock::EMPTY_GOODBYE) done = lockimg::draw(c);
+    if (!done && lock::usesCover(e)) done = tbimg::draw(c, bthumb::LOCK_PATH);
+    if (!done) {
+      c.textTrackedCentered(EPD_W / 2, 200, "GOODBYE!", TS_HUGE, true, true, 4);
+      c.textCentered(EPD_W / 2, 260, "press the power button to play again", TS_MED, true);
     }
   }
   if (!paintedGrey) epd.displayFull();

@@ -18,6 +18,7 @@
 #include "game2048.h"
 #include "service_ui.h"
 #include "tour.h"
+#include "lock_faces.h"
 #include "quick_open.h"
 #include "welcome.h"
 #include "sticky_host.h"
@@ -12198,6 +12199,67 @@ int main() {
     welcome::render(stickyHost.sharedCanvas(), false);
     epd.displayFull();
 
+    // d40: the two new lock faces, drawn as the device draws them going to sleep.
+    {
+      const bool wasDump = g_dumpEnabled;
+      g_dumpEnabled = true;
+      setScreen("lock_reading");
+      epd.clear();
+      if (!lockface::reading(stickyHost.sharedCanvas(), stickyHost)) {
+        printf("LOCK FAIL: the reading card had no book to show\n");
+        abort();
+      }
+      epd.displayFull();
+      // A few days of calendar, today's date from the host clock.
+      int cy = 0, cm = 0, cd = 0;
+      stickyHost.clockDate(cy, cm, cd);
+      cal::Store* was = new cal::Store;
+      cal::load(*was);
+      cal::Store* st = new cal::Store;
+      st->n = 0;
+      auto add = [&](int dayOff, int hh, int mm, bool allDay, const char* t) {
+        cal::Item it{};
+        int yy, mo, dd;
+        cal::fromDayNum(cal::dayNum(cy, cm, cd) + dayOff, yy, mo, dd);
+        it.year = (uint16_t)yy; it.month = (uint8_t)mo; it.day = (uint8_t)dd;
+        it.hour = (uint8_t)hh; it.minute = (uint8_t)mm; it.allDay = allDay ? 1 : 0;
+        snprintf(it.title, sizeof(it.title), "%s", t);
+        cal::add(*st, it);
+      };
+      add(0, 0, 0, true, "Mum's birthday");
+      add(0, 18, 30, false, "Pick up the dry cleaning");
+      add(1, 9, 0, false, "Dentist");
+      add(3, 14, 0, false, "Team review");
+      add(3, 19, 30, false, "Dinner with Ploy");
+      add(6, 7, 0, false, "Flight to Chiang Mai");
+      cal::save(*st);
+      setScreen("lock_coming");
+      epd.clear();
+      if (!lockface::comingUp(stickyHost.sharedCanvas(), stickyHost)) {
+        printf("LOCK FAIL: coming up had no date\n");
+        abort();
+      }
+      epd.displayFull();
+      cal::save(*was);
+      delete st;
+      delete was;
+      // The page-text row shows with a face over the page.
+      lock::Config lc = lock::config();
+      const uint8_t wasEmpty = lc.empty;
+      toybox.openSettings();
+      tapAct(setui::ACT_LOCK);
+      tapRect(setui::chipRect(lock::emptyIndexOf(lock::EMPTY_COVER_ON_PAGE)));
+      tapRect(setui::pageTextChip(2));
+      if (lock::config().pageDim != 2) {
+        printf("LOCK FAIL: the Half page-text chip did not take\n");
+        abort();
+      }
+      setScreen("settings_lock_page_text");
+      stickyHost.refresh(true);
+      tapRect(setui::chipRect(lock::emptyIndexOf(wasEmpty)));
+      toybox.goHub();
+      g_dumpEnabled = wasDump;
+    }
     setScreen("welcome_updated");
     epd.clear();
     welcome::render(stickyHost.sharedCanvas(), true, "d-test34");
