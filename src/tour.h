@@ -134,13 +134,13 @@ inline void card1(ToolsCanvas& c) {
 // Card 2: the three buttons on the case, and what a held one does on Home.
 inline void card2(ToolsCanvas& c) {
   header(c, 1, "Buttons");
-  const int dx0 = 36, dy0 = 126, dw = 124, dh = 440;
+  const int dx0 = 36, dy0 = 120, dw = 124, dh = 384;
   tdraw::roundRect(c, dx0, dy0, dw, dh, 14, 3, true);
   c.drawRect(dx0 + 12, dy0 + 12, dw - 24, dh - 24, 2, true);
   struct Row { int cy; const char* bold; const char* q1; const char* q2; };
-  static const Row R[3] = {{dy0 + 70, "Wake / sleep", "press to wake", "hold 2 s to sleep"},
-                           {dy0 + 220, "Settings", "hold 3 s on Home", nullptr},
-                           {dy0 + 350, "Carry on", "hold on Home:", "back to your book"}};
+  static const Row R[3] = {{dy0 + 60, "Wake / sleep", "press to wake", "hold 2 s to sleep"},
+                           {dy0 + 190, "Settings", "hold 3 s on Home", nullptr},
+                           {dy0 + 310, "Carry on", "hold on Home:", "back to your book"}};
   for (int i = 0; i < 3; i++) {
     const int cy = R[i].cy;
     c.fillRect(dx0 + dw, cy - 28, 12, 56, true);
@@ -154,10 +154,19 @@ inline void card2(ToolsCanvas& c) {
       hubmarks::resume(c, ix, cy, 16, true);
     callout(c, ix + 28, cy - 30, R[i].bold, R[i].q1, R[i].q2);
   }
+  // d31 (owner): the charging light -- the panel has no colour, so the two
+  // colours are named. The firmware cannot drive this LED; the charger does.
+  const int ly = 550;
+  c.fillCircle(56, ly, 11, true);
+  c.drawCircle(56, ly, 17, 2, true);
+  for (int k = 0; k < 8; k++) {
+    static const int8_t DX[8] = {0, 17, 24, 17, 0, -17, -24, -17}, DY[8] = {-24, -17, 0, 17, 24, 17, 0, -17};
+    c.drawLine(56 + DX[k] * 23 / 24, ly + DY[k] * 23 / 24, 56 + DX[k] * 29 / 24, ly + DY[k] * 29 / 24, 2, true);
+  }
+  callout(c, 100, ly - 26, "Charging light", "red: charging  \xC2\xB7  green: full");
   // E-paper's one surprise: off is not blank.
-  c.drawRect(28, 590, c.width() - 56, 70, 2, true);
-  c.textCentered(c.width() / 2, 600, "Asleep, the screen keeps", TS_SMALL, true);
-  c.textCentered(c.width() / 2, 628, "its last picture.", TS_SMALL, true);
+  c.drawRect(28, 606, c.width() - 56, 54, 2, true);
+  c.textCentered(c.width() / 2, 621, "Asleep, the screen keeps its picture.", TS_SMALL, true);
 }
 
 // Card 3: four home styles, each a miniature with a word on what it shows.
