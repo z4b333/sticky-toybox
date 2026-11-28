@@ -323,7 +323,7 @@ class RecipeTool : public ToolApp {
       const bool armed = flash && idx == _delArm;
       if (armed) c.fillRect(8, y + 4, c.width() - 16, LIST_ROW - 8, true);
       c.textClipped(24, y + 10, c.width() - 72 - (armed ? DEL_W : 0), nm, scriptFloor(nm, TS_MED), !armed, true);
-      c.text(24, y + 44, flash ? "from the phone" : "on the card", TS_MED, !armed);
+      c.text(24, y + 46, flash ? "from the phone" : "on the card", TS_SMALL, !armed);  // d30: kit
       if (armed) {
         const TRect d = delRect(k);
         c.fillRect(d.x, d.y, d.w, d.h, false);
@@ -544,13 +544,14 @@ class RecipeTool : public ToolApp {
         p = e;
         while (*p == ' ') p++;
       }
-      c.textCentered(c.width() / 2, land ? 58 : 70, line, TS_LARGE, true, true);
-      if (rest && !land) c.textClipped(24, 112, c.width() - 48, rest, TS_LARGE, true, true);
+      // d30 (kit "Recipe"): the name at the left, like a heading on a page.
+      c.textClipped(20, land ? 58 : 66, c.width() - 40, line, TS_LARGE, true, true);
+      if (rest && !land) c.textClipped(20, 108, c.width() - 40, rest, TS_LARGE, true, true);
     }
     if (!land) {
       char head[48];
       rcp::headline(_r, head, sizeof(head));
-      if (head[0]) c.textCentered(c.width() / 2, 158, head, TS_MED, true);
+      if (head[0]) c.text(20, 156, head, TS_SMALL, true);
     }
     c.textTracked(16, top - 34, "INGREDIENTS", TS_MED, true, false, 1);
     c.fillRect(16, top - 8, c.width() - 32, 1, true);

@@ -10665,7 +10665,7 @@ int main() {
   }
 
   setScreen("tool_note_view");
-  toybox.onTap(20 + 180, 56 + 46 + 20);  // open the richer note
+  tapRect(nui::rowRect(1));  // open the richer note
 
   // Aim at the lines the tool itself laid out rather than at remembered
   // coordinates: the bands move with the text metrics, and this same guard runs
@@ -10827,7 +10827,7 @@ int main() {
     // The last guard left the tool on the pairing screen; walk to a note's
     // view and pin from there, which is the other door into this step.
     toybox.onTap(nui::DONE_BTN.x + 10, nui::DONE_BTN.y + 10);  // out of pairing
-    toybox.onTap(20 + 180, 56 + 46 + 20);                      // open the richer note
+    tapRect(nui::rowRect(1));                                  // open the richer note
     NoteTool* ntool = static_cast<NoteTool*>(toybox.hostActive());
     toybox.onTap(nui::PIN_BTN.x + 10, nui::PIN_BTN.y + 10);  // PIN -- or UNPIN if it was pinned
     if (stickyHost.canvasRotation() != 1)
@@ -11655,7 +11655,7 @@ int main() {
     toybox.open(false, 6);
     // Open the intl note by its list row: the list is alphabetical, and
     // "intl" sits between "house" and "shopping".
-    toybox.onTap(20 + 180, 56 + 46 + 20);
+    tapRect(nui::rowRect(1));
     NoteTool* nt = static_cast<NoteTool*>(toybox.hostActive());
     if (strcmp(toybox.activeTitle(), "intl") != 0) {
       printf("INTL FAIL: opened \"%s\" instead of the intl note\n", toybox.activeTitle());

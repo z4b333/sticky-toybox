@@ -674,7 +674,7 @@ bool SettingsScreen::tapLockPic(ToolsHost& host, int x, int y) {
 void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
   (void)host;
   using namespace setui;
-  drawTopBar(c, "FILES");
+  drawTopBar(c, "ADD OVER WI-FI");
   char buf[72];
 
   if (!_filesOk) {
@@ -684,46 +684,76 @@ void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
     return;
   }
 
-  if (!_files.hasClient()) {
-    c.textCentered(SCREEN_W / 2, 64, "STEP 1 OF 2", TS_MED, true, true);
-    c.textCentered(SCREEN_W / 2, 96, "join the device's wifi", TS_MED, true);
+  // d30 (kit "Add over Wi-Fi"): the code small at the top left with what it
+  // joins beside it, then what can be sent, then what has arrived.
+  const int qs = 150, qx = 16, qy = 60;
+  const bool joined = _files.hasClient();
+  if (!joined) {
     const String wifi = _files.wifiPayload();
-    fqr::draw(c, FILES_QR_X, FILES_QR_Y, FILES_QR, wifi.c_str());
-    c.textCentered(SCREEN_W / 2, 420, "Scan with your phone camera", TS_MED, true, true);
-    snprintf(buf, sizeof(buf), "%s   key %s", _files.ssid(), _files.password());
-    c.textCentered(SCREEN_W / 2, 456, buf, TS_MED, true);
+    fqr::draw(c, qx, qy, qs, wifi.c_str());
+    c.text(qx + qs + 16, qy + 4, "SCAN TO JOIN", TS_SMALL, true, true);
+    c.textClipped(qx + qs + 16, qy + 36, SCREEN_W - qx - qs - 32, _files.ssid(), TS_MED, true, true);
+    snprintf(buf, sizeof(buf), "key %s", _files.password());
+    c.text(qx + qs + 16, qy + 72, buf, TS_SMALL, true);
+    c.text(qx + qs + 16, qy + 104, "then the page opens", TS_SMALL, true);
   } else {
-    c.textCentered(SCREEN_W / 2, 64, "STEP 2 OF 2", TS_MED, true, true);
-    c.textCentered(SCREEN_W / 2, 96, "phone joined", TS_MED, true);
-    fqr::draw(c, FILES_QR_X, FILES_QR_Y, FILES_QR, _files.url());
-    c.textCentered(SCREEN_W / 2, 420, "The file list should have opened.", TS_MED, true);
-    c.textCentered(SCREEN_W / 2, 448, "If not, scan this or type it in:", TS_MED, true);
-    c.textCentered(SCREEN_W / 2, 484, _files.url(), TS_MED, true, true);
+    fqr::draw(c, qx, qy, qs, _files.url());
+    c.text(qx + qs + 16, qy + 4, "PHONE JOINED", TS_SMALL, true, true);
+    c.textClipped(qx + qs + 16, qy + 36, SCREEN_W - qx - qs - 32, _files.url(), TS_SMALL, true, true);
+    c.text(qx + qs + 16, qy + 72, "the page should be open;", TS_SMALL, true);
+    c.text(qx + qs + 16, qy + 100, "if not, scan this", TS_SMALL, true);
+  }
+
+  c.textTracked(16, 232, "WHAT YOU CAN SEND", TS_SMALL, true, true, 1);
+  c.fillRect(16, 256, SCREEN_W - 32, 1, true);
+  struct Kind { int icon; const char* name; const char* ext; };
+  static const Kind kKinds[6] = {{10, "Books", ".epub"},     {6, "Notes", ".md .txt"},
+                                 {11, "Recipes", ".json"},  {5, "Flashcards", ".csv"},
+                                 {-1, "Pictures", ".bmp"},   {-2, "Fonts", ".cpfont"}};
+  for (int i = 0; i < 6; i++) {
+    const int tw = (SCREEN_W - 32 - 2 * 8) / 3, th = 96;
+    const int tx = 16 + (i % 3) * (tw + 8), ty = 268 + (i / 3) * (th + 8);
+    c.drawRect(tx, ty, tw, th, 2, true);
+    const int ix = tx + 22, iy = ty + 24;
+    if (kKinds[i].icon >= 0) {
+      ticons::draw(c, kKinds[i].icon, ix, iy, 30);
+    } else if (kKinds[i].icon == -1) {  // a picture: a frame and a hill
+      c.drawRect(ix - 13, iy - 11, 26, 22, 2, true);
+      c.drawLine(ix - 11, iy + 9, ix - 2, iy - 2, 2, true);
+      c.drawLine(ix - 2, iy - 2, ix + 11, iy + 9, 2, true);
+    } else {
+      c.text(ix - 14, iy - 14, "Aa", TS_SMALL, true, true);
+    }
+    c.text(tx + 8, ty + 44, kKinds[i].name, TS_SMALL, true, true);
+    c.text(tx + 8, ty + 68, kKinds[i].ext, TS_SMALL, true);
   }
 
   // What the phone has done so far. Written after the fact, because while it
   // was happening the card had the wire this screen draws on.
+  c.textTracked(16, 488, "SO FAR", TS_SMALL, true, true, 1);
+  c.fillRect(16, 512, SCREEN_W - 32, 1, true);
   const fweb::Counts& n = _files.counts();
   if (_files.touched()) {
-    c.fillRect(16, 546, SCREEN_W - 32, 1, true);
-    int y = 562;
+    int y = 524;
     if (n.added) {
-      snprintf(buf, sizeof(buf), "%u added   %u MB", (unsigned)n.added,
-               (unsigned)(n.bytes / 1024));
-      c.textCentered(SCREEN_W / 2, y, buf, TS_MED, true, true);
-      y += 32;
+      if (n.bytes >= 1024)  // counted in KB
+        snprintf(buf, sizeof(buf), "%u added \xc2\xb7 %u MB", (unsigned)n.added, (unsigned)(n.bytes / 1024));
+      else
+        snprintf(buf, sizeof(buf), "%u added \xc2\xb7 %u KB", (unsigned)n.added, (unsigned)n.bytes);
+      c.text(16, y, buf, TS_MED, true, true);
+      y += 34;
     }
     if (n.removed) {
       snprintf(buf, sizeof(buf), "%u deleted", (unsigned)n.removed);
-      c.textCentered(SCREEN_W / 2, y, buf, TS_MED, true);
-      y += 32;
+      c.text(16, y, buf, TS_MED, true);
+      y += 34;
     }
     if (n.renamed) {
       snprintf(buf, sizeof(buf), "%u renamed", (unsigned)n.renamed);
-      c.textCentered(SCREEN_W / 2, y, buf, TS_MED, true);
+      c.text(16, y, buf, TS_MED, true);
     }
   } else {
-    c.textCentered(SCREEN_W / 2, 578, "nothing sent yet", TS_SMALL, true);
+    c.text(16, 524, "nothing sent yet", TS_SMALL, true);
   }
 
   const TRect d = filesDoneRect();

@@ -79,9 +79,12 @@ inline constexpr int QR_X = 110, QR_Y = 140, QR_SIZE = 260;
 inline constexpr TRect ALT_BTN = importui::ALT_BTN;  // v2: the shared phone page (kit "NotesPair")
 inline constexpr TRect DONE_BTN = importui::DONE_BTN;
 
-inline TRect rowRect(int i) { return TRect{LIST_X, LIST_Y + i * ROW_H, LIST_W, ROW_H - 6}; }
+// d30 (kit "Notes, list"): two lines a note -- its name, and how far along
+// it is -- so the rows are taller than the card list's.
+inline constexpr int NOTE_ROW_H = 72;
+inline TRect rowRect(int i) { return TRect{LIST_X, LIST_Y + i * NOTE_ROW_H, LIST_W, NOTE_ROW_H - 6}; }
 inline TRect delRect(int i) {
-  return TRect{LIST_X + LIST_W - DEL_W - 4, LIST_Y + i * ROW_H + 3, DEL_W, ROW_H - 12};
+  return TRect{LIST_X + LIST_W - DEL_W - 4, LIST_Y + i * NOTE_ROW_H + 12, DEL_W, NOTE_ROW_H - 30};
 }
 }  // namespace nui
 
@@ -372,16 +375,15 @@ class NoteTool : public ToolApp {
         nameX = r.x + 32;
       }
       const TSize nsz = scriptFloor(_infos[i].name, TS_MED);
-      c.text(nameX, r.y + (r.h - c.textHeight(nsz)) / 2, _infos[i].name, nsz, true);
+      c.textClipped(nameX, r.y + 6, r.w - DEL_W - 24 - (nameX - r.x), _infos[i].name, nsz, true, true);
 
+      // Under the name: how far along it is, and whether it is the pinned one.
       const int tasks = _infos[i].todo + _infos[i].done;
       if (tasks > 0)
-        snprintf(buf, sizeof(buf), "%d/%d done", _infos[i].done, tasks);
+        snprintf(buf, sizeof(buf), "%d of %d left%s", _infos[i].todo, tasks, pinned ? " \xc2\xb7 pinned" : "");
       else
-        snprintf(buf, sizeof(buf), "%d chars", _infos[i].bytes);
-      const int tw = c.textWidth(buf, TS_SMALL);
-      c.text(r.x + r.w - DEL_W - 16 - tw, r.y + (r.h - c.textHeight(TS_SMALL)) / 2, buf,
-             TS_SMALL, true);
+        snprintf(buf, sizeof(buf), "%d chars%s", _infos[i].bytes, pinned ? " \xc2\xb7 pinned" : "");
+      c.text(nameX, r.y + 40, buf, TS_SMALL, true);
 
       // The x stands alone. It is still the whole delRect to a finger; the
       // frame around it was decoration, and eight frames a page was a wall.
