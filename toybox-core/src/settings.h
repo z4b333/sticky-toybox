@@ -123,6 +123,11 @@ inline TRect homeStyleTile(int i) {
 inline constexpr int SU_TITLE_Y = TOPBAR_H + 22, SU_ROW_Y = 168, SU_ROW_H = 76, SU_ROW_STEP = 88;
 inline TRect setupRow(int i) { return TRect{16, SU_ROW_Y + i * SU_ROW_STEP, SCREEN_W - 32, SU_ROW_H}; }
 inline TRect setupNext() { return TRect{16, SCREEN_H - 84, SCREEN_W - 32, 64}; }
+// d34 (owner): the How step's four rows -- the device tour first, so it can
+// be taken before anything is set.
+inline constexpr int HOW_TOUR = 0, HOW_DEVICE = 1, HOW_PHONE = 2, HOW_SKIP = 3;
+// The tour's four cards, played inside settings from the How step.
+inline constexpr int TOUR_PAGE0 = 30;
 inline TRect setupLater() { return TRect{16, SCREEN_H - 84, (SCREEN_W - 40) / 2, 64}; }
 inline TRect setupDone() {
   return TRect{24 + (SCREEN_W - 40) / 2, SCREEN_H - 84, (SCREEN_W - 40) / 2, 64};
@@ -372,6 +377,7 @@ class SettingsScreen {
     return f;
   }
   bool inSetup() const { return _page >= 10 && _page < 10 + setui::SETUP_STEPS; }
+  bool inTour() const { return _page >= setui::TOUR_PAGE0 && _page < setui::TOUR_PAGE0 + 4; }
   bool tick(ToolsHost& host);
 
 #ifdef TOYBOX_HOST

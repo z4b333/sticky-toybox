@@ -4,6 +4,7 @@
 
 #include "applist.h"
 #include "quick_open.h"
+#include "tour.h"
 #include "appvis.h"
 #include "record.h"
 #include "tools/book_thumbs.h"
@@ -248,6 +249,10 @@ void SettingsScreen::enter() {
 
 bool SettingsScreen::back() {
   if (_page == 0) return false;
+  if (inTour()) {  // the tour came from the How step and goes back there
+    _page = 10 + setui::SU_HOW;
+    return true;
+  }
   if (inSetup()) {
     if (_page > 10 + setui::SETUP_FIRST) {
       _page--;
@@ -1152,6 +1157,10 @@ bool SettingsScreen::tapFiles(ToolsHost& host, int x, int y) {
 }
 
 void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
+  if (inTour()) {
+    tour::render(c, _page - setui::TOUR_PAGE0);
+    return;
+  }
   if (inSetup()) {
     renderSetup(host, c);
     return;
@@ -1886,6 +1895,15 @@ bool SettingsScreen::tapSleep(ToolsHost& host, int x, int y) {
 }
 
 bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
+  if (inTour()) {
+    // Any tap turns the card, as at first boot; Start goes back to How.
+    (void)x;
+    (void)y;
+    host.beep(0);
+    _page = _page < setui::TOUR_PAGE0 + tour::CARDS - 1 ? _page + 1 : 10 + setui::SU_HOW;
+    host.refresh(true);
+    return false;
+  }
   if (inSetup()) return tapSetup(host, x, y);
   if (_page == 1 || _page == 23) return tapLock(host, x, y);
   if (_page == 2) return tapWall(host, x, y);
@@ -2711,6 +2729,10 @@ void setupChoiceDraw(ToolsCanvas& c, const TRect& r, int icon, const char* label
       c.fillRect(ix + 4, iy + 4, 5, 5, ink);
       c.fillRect(ix + 10, iy + 10, 5, 5, ink);
       break;
+    case 3:  // the tour: a card with a play mark
+      c.drawRect(ix - 16, iy - 13, 32, 26, 2, ink);
+      decor::triangle(c, ix - 5, iy - 7, ix - 5, iy + 7, ix + 7, iy, ink);
+      break;
     default:  // an arrow on
       c.drawLine(ix - 14, iy, ix + 12, iy, 3, ink);
       c.drawLine(ix + 4, iy - 8, ix + 12, iy, 3, ink);
@@ -2747,9 +2769,10 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
 
   const char* hint = nullptr;
   if (step == SU_HOW) {
-    setupChoiceDraw(c, setupRow(0), 0, "On this device", "One step at a time. About a minute.", true);
-    setupChoiceDraw(c, setupRow(1), 1, "With my phone", "Scan a code; Wi-Fi and the clock there.", false);
-    setupChoiceDraw(c, setupRow(2), 2, "Skip", "Start with the defaults.", false);
+    setupChoiceDraw(c, setupRow(HOW_TOUR), 3, "Device tour", "Buttons, home and phone in 4 pictures.", false);
+    setupChoiceDraw(c, setupRow(HOW_DEVICE), 0, "On this device", "One step at a time. About a minute.", true);
+    setupChoiceDraw(c, setupRow(HOW_PHONE), 1, "With my phone", "Scan a code; Wi-Fi and the clock there.", false);
+    setupChoiceDraw(c, setupRow(HOW_SKIP), 2, "Skip", "Start with the defaults.", false);
     hint = "tap a choice";
   } else if (step == SU_FONT) {
     const char* cur = host.fontFor(ToolsHost::FONT_DEVICE);
@@ -2840,16 +2863,22 @@ bool SettingsScreen::tapSetup(ToolsHost& host, int x, int y) {
     return false;
   }
   if (step == SU_HOW) {
-    if (setupRow(0).hit(x, y)) {
+    if (setupRow(HOW_TOUR).hit(x, y)) {
+      host.beep(1);
+      _page = TOUR_PAGE0;
+      host.refresh(true);  // four pictures: each a clean paint
+      return false;
+    }
+    if (setupRow(HOW_DEVICE).hit(x, y)) {
       host.beep(1);
       _page++;
       return true;
     }
-    if (setupRow(1).hit(x, y)) {
+    if (setupRow(HOW_PHONE).hit(x, y)) {
       _setupPhone = true;  // the phone page is the whole setup
       return openPhone();
     }
-    if (setupRow(2).hit(x, y)) return finish();
+    if (setupRow(HOW_SKIP).hit(x, y)) return finish();
     return false;
   }
   if (setupNext().hit(x, y)) {

@@ -801,7 +801,9 @@ void setup() {
     // The tour rides the same once-per-version gate. Each card waits for a tap
     // or a side button, bounded like the welcome was: a card that could not be
     // got past would be a worse bug than an unlabelled icon.
-    for (int card = 0; card < tour::CARDS; card++) {
+    // d34 (owner): a new device is offered the tour as the first choice of
+    // its setup instead; an updated one sees it here, once per version.
+    for (int card = 0; card < (updated ? tour::CARDS : 0); card++) {
       epd.clear();
       tour::render(c, card);
       epd.displayFull();

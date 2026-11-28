@@ -2506,7 +2506,26 @@ int main() {
     tapAct(setui::ACT_SETUP);  // d30: no language step -- How is first
     setScreen("setup_how");
     stickyHost.refresh(true);
-    tapRect(setui::setupRow(0));  // On this device
+    // d34: the How step's Device tour plays the four cards and comes back.
+    g_dumpEnabled = false;
+    tapRect(setui::setupRow(setui::HOW_TOUR));
+    if (!toybox.hostSettings().inTour()) {
+      printf("SETUP FAIL: Device tour did not open the tour\n");
+      abort();
+    }
+    for (int k = 0; k < tour::CARDS; k++) toybox.onTap(240, 740);
+    if (toybox.hostSettings().inTour() || !toybox.hostSettings().inSetup()) {
+      printf("SETUP FAIL: the tour's Start did not come back to the How step\n");
+      abort();
+    }
+    tapRect(setui::setupRow(setui::HOW_TOUR));
+    back();
+    if (!toybox.hostSettings().inSetup()) {
+      printf("SETUP FAIL: back from the tour did not come back to the How step\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    tapRect(setui::setupRow(setui::HOW_DEVICE));  // On this device
     setScreen("setup_font");
     stickyHost.refresh(true);
     tapRect(setui::setupNext());
@@ -2548,7 +2567,7 @@ int main() {
     // A new device: Done on the last step goes to the hub.
     auto walk = [] {
       tapRect(setui::setupNext());  // language
-      tapRect(setui::setupRow(0));  // how: on this device
+      tapRect(setui::setupRow(setui::HOW_DEVICE));  // how: on this device
       for (int i = setui::SU_FONT; i < setui::SU_WIFI; i++) tapRect(setui::setupNext());
     };
     auto atHub = [] { return !toybox.hostInSettings() && !toybox.hostInApp(); };
@@ -2562,7 +2581,7 @@ int main() {
     // Skip ends it at once.
     toybox.openSetup(true);
     tapRect(setui::setupNext());
-    tapRect(setui::setupRow(2));
+    tapRect(setui::setupRow(setui::HOW_SKIP));
     if (!atHub()) {
       printf("SETUP FAIL: Skip did not end the setup at the hub\n");
       abort();
@@ -2570,7 +2589,7 @@ int main() {
     // With my phone: the clock page, and back from it ends the setup.
     toybox.openSetup(true);
     tapRect(setui::setupNext());
-    tapRect(setui::setupRow(1));
+    tapRect(setui::setupRow(setui::HOW_PHONE));
     if (!toybox.hostInSettings() || toybox.hostSettings().inSetup()) {
       printf("SETUP FAIL: With my phone did not open the clock page\n");
       abort();
