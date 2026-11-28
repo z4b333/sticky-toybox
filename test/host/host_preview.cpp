@@ -10980,17 +10980,8 @@ int main() {
       printf("ORIENT IMU FAIL: the note did not follow the device to 2\n");
       abort();
     }
-    // The size button rides this screen too: three taps cycle back to where
-    // they started, and none of them disturb the angle being chosen.
-    for (int i = 0; i < 3; i++) {
-      const int w = stickyHost.canvas().width(), h = stickyHost.canvas().height();
-      tapRect(nui::orientSizeRect(w, h));
-    }
-    if (stickyHost.prefs().getUInt("nt_size", 99) != 0 || stickyHost.canvasRotation() != 2) {
-      printf("ORIENT IMU FAIL: the size button cycled to %u and rotation %d\n",
-             stickyHost.prefs().getUInt("nt_size", 99), stickyHost.canvasRotation());
-      abort();
-    }
+    // d37 (owner): no size button while the note follows the device -- the
+    // plate is the only thing on it; a tap anywhere locks (checked below).
     // TAP TO LOCK (owner, 27 Nov): the plate at the top, and a tap anywhere on
     // the note keeps the angle it follows.
     g_dumpEnabled = true;

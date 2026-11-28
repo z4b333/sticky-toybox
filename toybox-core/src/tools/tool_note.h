@@ -603,8 +603,7 @@ class NoteTool : public ToolApp {
              pinned, TS_MED);
     c.button(EDIT_BTN.x, EDIT_BTN.y, EDIT_BTN.w, EDIT_BTN.h, "Edit", false, TS_MED);
     // The label is the state: one A at each size the body can be.
-    c.button(SIZE_BTN.x, SIZE_BTN.y, SIZE_BTN.w, SIZE_BTN.h, "A",
-             false, nmd::g_body == TS_MED ? TS_SMALL : nmd::g_body == TS_LARGE ? TS_MED : TS_LARGE);
+    sizeButton(c, SIZE_BTN);
   }
 
   void tapView(int x, int y) {
@@ -852,6 +851,22 @@ class NoteTool : public ToolApp {
     host().refresh(true);
   }
 
+  // The text-size button: an A at the size the body is, and (d37, owner) an
+  // up-and-down arrow beside it, so it reads as "size" before it is pressed.
+  static void sizeButton(ToolsCanvas& c, const TRect& r) {
+    const TSize sz = nmd::g_body == TS_MED ? TS_SMALL : nmd::g_body == TS_LARGE ? TS_MED : TS_LARGE;
+    c.button(r.x, r.y, r.w, r.h, "", false, sz);
+    const int aw = c.textWidth("A", sz), gap = 10, arw = 12;
+    const int x0 = r.x + (r.w - (aw + gap + arw)) / 2;
+    c.text(x0, r.y + (r.h - c.textHeight(sz)) / 2, "A", sz, true);
+    const int ax = x0 + aw + gap + arw / 2, top = r.y + 12, bot = r.y + r.h - 12;
+    c.drawLine(ax, top, ax, bot, 2, true);
+    c.drawLine(ax, top, ax - 5, top + 6, 2, true);
+    c.drawLine(ax, top, ax + 5, top + 6, 2, true);
+    c.drawLine(ax, bot, ax - 5, bot - 6, 2, true);
+    c.drawLine(ax, bot, ax + 5, bot - 6, 2, true);
+  }
+
   void renderOrient(ToolsCanvas& c) {
     using namespace nui;
     // The note itself, edge to edge, exactly as it will be with the power off.
@@ -859,20 +874,17 @@ class NoteTool : public ToolApp {
     if (!drawPinnedFullScreen(c)) {
       c.textCentered(c.width() / 2, c.height() / 2, "nothing pinned", TS_LARGE, true);
     }
-    const TRect a = orientSizeRect(c.width(), c.height());
-    c.fillRect(a.x - 4, a.y - 4, a.w + 8, a.h + 8, false);
-    c.button(a.x, a.y, a.w, a.h, "A", false,
-             nmd::g_body == TS_MED ? TS_SMALL : nmd::g_body == TS_LARGE ? TS_MED : TS_LARGE);
     if (_gyro) {
       // Owner, 27 Nov: the reader's way. The note turns with the device by
-      // itself; a black plate at the top says TAP TO LOCK, and a tap anywhere
-      // (but the size button) keeps the angle it is at.
-      const TRect r = rmenu::lockPlate(c.width());
-      c.fillRect(r.x, r.y, r.w, r.h, true);
-      c.textTracked(r.x + (r.w - c.textTrackedWidth("TAP TO LOCK", TS_SMALL, true, 2)) / 2,
-                    r.y + (r.h - c.textHeight(TS_SMALL)) / 2, "TAP TO LOCK", TS_SMALL, false, true, 2);
+      // itself; a black plate at the top says turn it, then tap to lock, and a
+      // tap anywhere keeps the angle it is at. d37 (owner): no size button
+      // here -- nothing on the note but the plate.
+      rmenu::drawLockPlate(c);
       return;
     }
+    const TRect a = orientSizeRect(c.width(), c.height());
+    c.fillRect(a.x - 4, a.y - 4, a.w + 8, a.h + 8, false);
+    sizeButton(c, a);
     const TRect t = turnRect(c.width(), c.height());
     const TRect k = keepRect(c.width(), c.height());
     // Painted over the note rather than beside it: there is no beside. White
@@ -891,6 +903,7 @@ class NoteTool : public ToolApp {
 
   void tapOrient(int x, int y) {
     using namespace nui;
+    if (_gyro) return closeOrient(true);  // TAP TO LOCK: anywhere on the note
     if (orientSizeRect(canvas().width(), canvas().height()).hit(x, y)) {
       const TSize next = nmd::g_body == TS_MED    ? TS_LARGE
                          : nmd::g_body == TS_LARGE ? TS_HUGE
@@ -901,7 +914,6 @@ class NoteTool : public ToolApp {
       host().refreshUi();  // the note reflows; every pixel may change
       return;
     }
-    if (_gyro) return closeOrient(true);  // TAP TO LOCK: anywhere on the note
     if (turnRect(canvas().width(), canvas().height()).hit(x, y)) {
       _orient = (_orient + 1) & 3;
       host().setCanvasRotation(_orient);

@@ -82,6 +82,29 @@ inline void study(ToolsCanvas& c, int cx, int cy, int s, bool black) {
       py = y;
     }
   };
+  // d37 (owner): the pages are paper, not holes -- filled white on the ink
+  // pass, so a wallpaper does not show through the book. Column by column
+  // from the top edge down to the bottom edge (the halo pass draws round it).
+  if (black) {
+    auto bez = [](float a, float b, float c2, float d, float t) {
+      const float u = 1.0f - t;
+      return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c2 + t * t * t * d;
+    };
+    for (int sgn = -1; sgn <= 1; sgn += 2) {
+      const float m = (float)sgn;
+      for (int i = 0; i <= 24; i++) {
+        const float t = (float)i / 24.0f;
+        // top: spine (22,14) -> outer (22-15m,10.5); bottom: outer (22-15m,32) -> spine (22,35.5)
+        const float tx = bez(22, 22 + m * -4, 22 + m * -9, 22 + m * -15, t);
+        const float ty = bez(14, 11, 10, 10.5f, t);
+        const float by = bez(32, 31.5f, 32.5f, 35.5f, 1.0f - t);
+        int x0, y0, x1, y1;
+        P(tx, ty, x0, y0);
+        P(tx, by, x1, y1);
+        c.drawLine(x0, y0, x1, y1, 3, false);
+      }
+    }
+  }
   for (int sgn = -1; sgn <= 1; sgn += 2) {
     const float m = (float)sgn;
     cubic(22, 14, 22 + m * -4, 11, 22 + m * -9, 10, 22 + m * -15, 10.5f);  // top edge

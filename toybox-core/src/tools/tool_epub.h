@@ -4989,12 +4989,7 @@ class EpubTool : public ToolApp {
   }
 
   // While the page follows the device: a plate at the top that locks it.
-  void drawLockPlate(ToolsCanvas& c) {
-    const TRect r = rmenu::lockPlate(c.width());
-    c.fillRect(r.x, r.y, r.w, r.h, true);
-    c.textTracked(r.x + (r.w - c.textTrackedWidth("TAP TO LOCK", TS_SMALL, true, 2)) / 2,
-                  r.y + (r.h - c.textHeight(TS_SMALL)) / 2, "TAP TO LOCK", TS_SMALL, false, true, 2);
-  }
+  void drawLockPlate(ToolsCanvas& c) { rmenu::drawLockPlate(c); }
 
   void renderFooter(ToolsCanvas& c) {
     // The footer: where you are, on a plate the page shows through around.

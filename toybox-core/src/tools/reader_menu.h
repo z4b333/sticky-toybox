@@ -18,6 +18,7 @@
 // rather than shouting, and no filled slabs. The hub is the calmest screen in
 // this firmware and it got that way by taking frames off.
 #pragma once
+#include <math.h>
 #include "shelf.h"
 #include "tools_ui.h"
 
@@ -358,6 +359,30 @@ inline TRect startGo(int w, int h) {
 // Where the page answers "More": its top-right corner (the top-left closes).
 inline TRect moreCorner(int w) { return {w - 110, 0, 110, 60}; }
 // The "TAP TO LOCK" plate a page wears while it follows the device's angle.
-inline TRect lockPlate(int w) { return {w / 2 - 96, 0, 192, 40}; }
+// d37 (owner): it says the first half too -- turn it the way you like -- with
+// a turning arrow, so the plate explains itself. Notes and the reader share it.
+inline TRect lockPlate(int w) { return {w / 2 - 190, 0, 380, 44}; }
+inline void drawLockPlate(ToolsCanvas& c) {
+  const TRect r = lockPlate(c.width());
+  c.fillRect(r.x, r.y, r.w, r.h, true);
+  static const char* kWords = "TURN IT, THEN TAP TO LOCK";
+  const int tw = c.textTrackedWidth(kWords, TS_SMALL, true, 1), iw = 24, gap = 10;
+  const int x0 = r.x + (r.w - (iw + gap + tw)) / 2, cy = r.y + r.h / 2;
+  // The turning arrow: most of a circle, its head on the open end, in white.
+  const int ix = x0 + iw / 2, rad = 9;
+  int px = 0, py = 0;
+  for (int i = 0; i <= 16; i++) {
+    const float a = (-60.0f + 270.0f * (float)i / 16.0f) * 0.0174533f;
+    const int x = ix + (int)lroundf(cosf(a) * rad), y = cy + (int)lroundf(sinf(a) * rad);
+    if (i) c.drawLine(px, py, x, y, 2, false);
+    px = x;
+    py = y;
+  }
+  const int hx = ix + (int)lroundf(cosf(-60.0f * 0.0174533f) * rad);
+  const int hy = cy + (int)lroundf(sinf(-60.0f * 0.0174533f) * rad);
+  c.drawLine(hx, hy, hx - 7, hy - 1, 2, false);
+  c.drawLine(hx, hy, hx + 1, hy + 7, 2, false);
+  c.textTracked(x0 + iw + gap, cy - c.textHeight(TS_SMALL) / 2, kWords, TS_SMALL, false, true, 1);
+}
 
 }  // namespace rmenu
