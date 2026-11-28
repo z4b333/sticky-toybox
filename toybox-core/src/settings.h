@@ -305,12 +305,12 @@ enum LockRow : int {
 // page, the picture's row under them.
 // d40: seven faces, four to a row; the page-text row (for the two faces over
 // the page) under them, then the picture's row.
-// d41: five styles in one row; under them the Cover style's own rows (Size,
-// what See-thru shows, Page text), then the picture's row, then a note.
-inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 480, 210, 282, 900, 900, 900};
+// d41: five styles in one row; under them the picture's row (owner: first),
+// then the Cover style's own rows (Size, what See-thru shows, Page text), then a note.
+inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 290, 210, 282, 900, 900, 900};
 inline constexpr int LOCK_ROW_H[LR_COUNT] = {56, 180, 56, 56, 62, 0, 0, 0};
-inline constexpr int COVER_SIZE_Y = 296, INK_SRC_Y = 356, PAGE_TEXT_Y = 416, PAGE_TEXT_H = 56, PAGE_SEG_W = 76;
-inline constexpr int LOCK_NOTE_Y = 556;
+inline constexpr int COVER_SIZE_Y = 356, INK_SRC_Y = 416, PAGE_TEXT_Y = 476, PAGE_TEXT_H = 56, PAGE_SEG_W = 76;
+inline constexpr int LOCK_NOTE_Y = 552;
 inline TRect pageTextChip(int k) {
   return TRect{LOCK_X + LOCK_W - 4 * PAGE_SEG_W + k * PAGE_SEG_W, PAGE_TEXT_Y + 6, PAGE_SEG_W, 44};
 }
