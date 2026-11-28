@@ -700,6 +700,7 @@ class NoteTool : public ToolApp {
       }
     }
     if (!_netOk) _netOk = _net.start();
+    importui::setWifiPopup(prefs(), _netNote != nullptr);
     host().beep(_netOk ? 1 : 2);
     host().refresh(true);
   }
@@ -764,6 +765,7 @@ class NoteTool : public ToolApp {
       c.button(ALT_BTN.x, ALT_BTN.y, ALT_BTN.w, ALT_BTN.h, "Show the link", false, TS_MED);
     }
     c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "Done", true, TS_LARGE);
+    importui::drawWifiPopup(c);
   }
 
   void renderPairDone(ToolsCanvas& c) {
@@ -912,6 +914,7 @@ class NoteTool : public ToolApp {
   }
 
   void tapPair(int x, int y) {
+    if (importui::wifiPopupTap(host())) return;
     using namespace nui;
     if (_got && !_answered) {  // the prompt owns the screen until it is answered
       if (PINNOW_BTN.hit(x, y)) {

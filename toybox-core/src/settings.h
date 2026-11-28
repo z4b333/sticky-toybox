@@ -209,6 +209,10 @@ inline TRect clockDoneHalf() { return TRect{SCREEN_W / 2 + 6, 700, SCREEN_W / 2 
 // Shown only once a home Wi-Fi and a time zone are saved: the clock without a
 // phone. Above DONE, under the last line of the pairing text.
 inline TRect clockNetRect() { return TRect{16, 700, SCREEN_W / 2 - 22, 60}; }
+// d37: on the home Wi-Fi, the way back to the Sticky's own (Files beside the
+// code, Clock under its lines), and the popup when home is not there.
+inline TRect filesOwnRect() { return TRect{182, 180, SCREEN_W - 182 - 16, 40}; }
+inline TRect clockOwnRect() { return TRect{60, 516, SCREEN_W - 120, 48}; }
 
 // The update page (Settings > Update & about). The version at the top, two ways
 // to update, then "reset stats" -- which moved here from the main page to make
@@ -380,6 +384,7 @@ class SettingsScreen {
     return f;
   }
   bool inSetup() const { return _page >= 10 && _page < 10 + setui::SETUP_STEPS; }
+  bool hostWifiPrompt() const { return _wifiPromptTitle != nullptr; }
   bool inTour() const { return _page >= setui::TOUR_PAGE0 && _page < setui::TOUR_PAGE0 + 4; }
   bool tick(ToolsHost& host);
 
@@ -471,6 +476,12 @@ class SettingsScreen {
   // page and stopped on every way out of it.
   fweb::FilesServer _files;
   bool _filesOk = false;
+  // d37: the Wi-Fi popup (no home Wi-Fi saved / it did not connect); any tap
+  // takes it down.
+  const char* _wifiPromptTitle = nullptr;
+  const char* _wifiPromptSub = nullptr;
+  void wifiPrompt(ToolsHost& host, bool homeFailed, bool clockPage);
+  void drawWifiPrompt(ToolsCanvas& c);
   bool _filesSawClient = false;
   // The clock page's access point, on the same terms. Two access points are
   // never up at once: both pages are reached from the root and every way out

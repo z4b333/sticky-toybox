@@ -789,6 +789,7 @@ class FlashTool : public ToolApp {
       if (!_netOk) _netNote = "the home Wi-Fi did not answer";
     }
     if (!_netOk) _netOk = _net.start();
+    importui::setWifiPopup(prefs(), _netNote != nullptr);
     host().beep(_netOk ? 1 : 2);
     host().refresh(true);
   }
@@ -834,6 +835,7 @@ class FlashTool : public ToolApp {
   }
 
   void tapImport(int x, int y) {
+    if (importui::wifiPopupTap(host())) return;
     if (fcui::DONE_BTN.hit(x, y)) return closeImport();
     if (!_net.received() && _netOk && fcui::ALT_BTN.hit(x, y)) {
     if (_net.home()) {

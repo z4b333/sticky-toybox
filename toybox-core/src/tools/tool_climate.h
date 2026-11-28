@@ -233,6 +233,7 @@ class ClimateTool : public KitGame {
       if (!_netOk) _netNote = "the home Wi-Fi did not answer";
     }
     if (!_netOk) _netOk = _net.start(prefs());
+    importui::setWifiPopup(prefs(), _netNote != nullptr);
     host().beep(_netOk ? 1 : 2);
     host().refresh(true);
   }
@@ -271,6 +272,7 @@ class ClimateTool : public KitGame {
     draw(c, _net, _altQr, W, _netNote);
   }
   void tapPhone(int x, int y) {
+    if (importui::wifiPopupTap(host())) return;
     using namespace importui;
     if (DONE_BTN.hit(x, y)) return closePhone();
     if (!_netOk || _gotPlace || !ALT_BTN.hit(x, y)) return;

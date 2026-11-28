@@ -46,12 +46,17 @@ inline void infoJson(char* out, size_t n, const char* fw, int battery, const cha
 // the first poll and its page sends the time a couple of polls later.
 class ClockServer {
  public:
-  bool start(Preferences& prefs) {
+  bool start(Preferences& prefs, bool tryHome = false) {
     _prefs = &prefs;
     _ticks = 0;
     _set = false;
     _refused = false;
     _wifiSaved = false;
+    _homeFailed = false;
+    if (tryHome && homenet::haveWifi(prefs)) {
+      if (_portal.beginHome(prefs, "/")) return true;
+      _homeFailed = true;
+    }
     return _portal.begin();
   }
   void setInfo(const char* fw, int battery, const char* font, const char* wifi) {
@@ -87,6 +92,10 @@ class ClockServer {
   bool wasRefused() const { return _refused; }
   bool wifiSaved() const { return _wifiSaved; }
   bool hasClient() const { return _portal.hasClient(); }
+  bool home() const { return _portal.home(); }
+  const char* homeUrl() const { return _portal.homeUrl(); }
+  const char* ipUrl() const { return _portal.ipUrl(); }
+  bool homeFailed() const { return _homeFailed; }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
@@ -94,6 +103,7 @@ class ClockServer {
 
  private:
   portal::Portal _portal;
+  bool _homeFailed = false;
   Preferences* _prefs = nullptr;
   bool _set = false, _refused = false, _wifiSaved = false;
   int _ticks = 0;
@@ -104,13 +114,21 @@ class ClockServer {
 
 class ClockServer {
  public:
-  bool start(Preferences& prefs) {
+  // d37 (owner): from Settings, the home Wi-Fi first; setup's phone step
+  // keeps the Sticky's own access point (there may be no home Wi-Fi yet).
+  bool start(Preferences& prefs, bool tryHome = false) {
     if (_portal.running()) return true;
     _prefs = &prefs;
     _set = false;
     _refused = false;
     _wifiSaved = false;
-    if (!_portal.begin()) return false;
+    _homeFailed = false;
+    bool up = false;
+    if (tryHome && homenet::haveWifi(prefs)) {
+      up = _portal.beginHome(prefs, "/");
+      _homeFailed = !up;
+    }
+    if (!up && !_portal.begin()) return false;
     _portal.serveIndex([this] { sendPage(); });
     _portal.on("/t", HTTP_POST, [this] { takeTime(); });
     _portal.on("/w", HTTP_POST, [this] { takeWifi(); });
@@ -121,7 +139,7 @@ class ClockServer {
     // The networks around, for the page's pick list: the station half of the
     // radio scans while the access point keeps serving. Started now, so the
     // list is usually ready by the time the page asks.
-    WiFi.mode(WIFI_AP_STA);
+    if (!_portal.home()) WiFi.mode(WIFI_AP_STA);  // on the home Wi-Fi the station is up already
     WiFi.scanNetworks(true);
     return true;
   }
@@ -137,6 +155,10 @@ class ClockServer {
   bool wasRefused() const { return _refused; }
   bool wifiSaved() const { return _wifiSaved; }
   bool hasClient() const { return _portal.hasClient(); }
+  bool home() const { return _portal.home(); }
+  const char* homeUrl() const { return _portal.homeUrl(); }
+  const char* ipUrl() const { return _portal.ipUrl(); }
+  bool homeFailed() const { return _homeFailed; }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
@@ -252,6 +274,7 @@ class ClockServer {
   void sendPage();
 
   portal::Portal _portal;
+  bool _homeFailed = false;
   Preferences* _prefs = nullptr;
   bool _set = false, _refused = false, _wifiSaved = false;
   char _info[256] = "{}";

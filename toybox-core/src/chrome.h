@@ -122,6 +122,20 @@ inline int banner(ToolsCanvas& c, int cy, BannerIcon icon, const char* label, co
 // for what is happening, a bar for how much, and a quiet line for the step
 // ("Drawing covers 3 of 5"). total <= 0 draws no bar. Returns the strip's
 // bottom edge.
+// d37 (owner): the Wi-Fi popup over a phone page -- no home Wi-Fi saved, or
+// it did not connect -- with two quiet lines and OK. Any tap takes it down.
+inline void wifiPopup(ToolsCanvas& c, const char* title, const char* l1, const char* l2) {
+  const int sh = c.textHeight(TS_SMALL);
+  const int extra = 2 * (sh + 6) + 16 + 52;
+  const int bottom = banner(c, c.height() / 2, BI_NONE, "WI-FI", title, nullptr, extra);
+  int y = bottom - 28 - extra + 6;
+  c.text(28, y, l1, TS_SMALL, true);
+  y += sh + 6;
+  c.text(28, y, l2, TS_SMALL, true);
+  y += sh + 16;
+  c.button(c.width() / 2 - 80, y, 160, 52, "OK", true, TS_MED);
+}
+
 inline int working(ToolsCanvas& c, int cy, const char* title, const char* detail, long done,
                    long total, const char* label = "WORKING") {
   const int w = c.width();

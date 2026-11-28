@@ -50,7 +50,7 @@ class Portal {
   }
   void loop() {}
   bool running() const { return _running; }
-  bool hasClient() const { return _fakeClient; }
+  bool hasClient() const { return _fakeClient && !_home; }  // as the real one: no AP, no count
   void hostSetClient(bool on) { _fakeClient = on; }
   const char* ssid() const { return _ssid; }
   const char* password() const { return _pass; }

@@ -35,12 +35,17 @@ struct Counts {
 // deletes something, which is the order a real session tends to go in.
 class FilesServer {
  public:
-  bool start(ToolsHost& h) {
+  bool start(ToolsHost& h, bool tryHome = false) {
     _host = &h;
     _counts = Counts{};
     _ticks = 0;
     _busy = false;
     _dirty = false;
+    _homeFailed = false;
+    if (tryHome && homenet::haveWifi(h.prefs())) {
+      if (_portal.beginHome(h.prefs(), "/")) return true;
+      _homeFailed = true;
+    }
     return _portal.begin();
   }
   void stop() {
@@ -93,6 +98,10 @@ class FilesServer {
   const char* url() const { return _portal.url(); }
   String wifiPayload() const { return _portal.wifiPayload(); }
   bool hasClient() const { return _portal.hasClient(); }
+  bool home() const { return _portal.home(); }
+  const char* homeUrl() const { return _portal.homeUrl(); }
+  const char* ipUrl() const { return _portal.ipUrl(); }
+  bool homeFailed() const { return _homeFailed; }
 
  private:
   bool claim() {
@@ -109,6 +118,7 @@ class FilesServer {
   }
 
   portal::Portal _portal;
+  bool _homeFailed = false;
   ToolsHost* _host = nullptr;
   Counts _counts;
   int _ticks = 0;
@@ -119,13 +129,21 @@ class FilesServer {
 
 class FilesServer {
  public:
-  bool start(ToolsHost& h) {
+  // d37 (owner): the home Wi-Fi first, as every phone page but setup's; the
+  // Sticky's own access point when none is saved or it does not answer.
+  bool start(ToolsHost& h, bool tryHome = false) {
     _host = &h;
     _counts = Counts{};
     _busy = false;
     _dirty = false;
+    _homeFailed = false;
     if (_portal.running()) return true;
-    if (!_portal.begin()) return false;
+    bool up = false;
+    if (tryHome && homenet::haveWifi(h.prefs())) {
+      up = _portal.beginHome(h.prefs(), "/");
+      _homeFailed = !up;
+    }
+    if (!up && !_portal.begin()) return false;
 
     _portal.serveIndex([this] { sendPage(); });
     _portal.on("/ls", HTTP_GET, [this] { listFiles(); });
@@ -167,6 +185,10 @@ class FilesServer {
   const char* url() const { return _portal.url(); }
   String wifiPayload() const { return _portal.wifiPayload(); }
   bool hasClient() const { return _portal.hasClient(); }
+  bool home() const { return _portal.home(); }
+  const char* homeUrl() const { return _portal.homeUrl(); }
+  const char* ipUrl() const { return _portal.ipUrl(); }
+  bool homeFailed() const { return _homeFailed; }
 
  private:
   // Every handler goes through this: the bus is taken on demand and the idle
@@ -277,6 +299,7 @@ class FilesServer {
   void sendPage();
 
   portal::Portal _portal;
+  bool _homeFailed = false;
   ToolsHost* _host = nullptr;
   Counts _counts;
   uint32_t _lastOp = 0, _upBytes = 0;

@@ -186,6 +186,7 @@ static bool g_dumpEnabled = true;
 // reports the wrong screen rather than a failure.
 static void tapRect(const TRect& r);
 static void tapAct(int act);
+static bool g_keepWifiPrompt = false;  // d37: a shot of the popup wants it left up
 
 #ifdef TOYBOX_CP_FONTS
 // The CrossPoint pass renders every screen with the reader's own faces, which
@@ -3530,6 +3531,52 @@ int main() {
       printf("FILES FAIL: the access point outlived settings\n");
       abort();
     }
+    // d37: home Wi-Fi first. Saved and answering: the page's own address, no
+    // popup; "Use the Sticky's Wi-Fi" goes back to the access point. None
+    // saved: the popup says so, and a tap takes it down.
+    {
+      const bool hadWifi = homenet::haveWifi(prefs);
+      homenet::saveWifi(prefs, "Home-2.4", "secret123");
+      toybox.openSettings();
+      g_keepWifiPrompt = true;
+      tapAct(setui::ACT_FILES);
+      auto& hf = toybox.hostSettings().hostFiles();
+      if (!hf.home() || toybox.hostSettings().hostWifiPrompt()) {
+        printf("FILES FAIL: a saved home Wi-Fi was not used first (home %d popup %d)\n", hf.home(),
+               toybox.hostSettings().hostWifiPrompt());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("settings_files_home");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(setui::filesOwnRect());
+      if (hf.home()) {
+        printf("FILES FAIL: Use the Sticky's Wi-Fi stayed on the home network\n");
+        abort();
+      }
+      tapRect(setui::filesDoneRect());
+      homenet::forgetWifi(prefs);
+      toybox.openSettings();
+      tapAct(setui::ACT_FILES);
+      if (!toybox.hostSettings().hostWifiPrompt()) {
+        printf("FILES FAIL: no popup with no home Wi-Fi saved\n");
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("settings_files_nowifi");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, 400);
+      if (toybox.hostSettings().hostWifiPrompt() || toybox.hostSettings().hostPage() != 4) {
+        printf("FILES FAIL: a tap did not take the popup down\n");
+        abort();
+      }
+      tapRect(setui::filesDoneRect());
+      g_keepWifiPrompt = false;
+      if (hadWifi) homenet::saveWifi(prefs, "\xe0\xb8\x9a\xe0\xb9\x89\xe0\xb8\xb2\xe0\xb8\x99 5G", "password1");
+      toybox.goHub();
+    }
     toybox.hostHub().goHome();
     g_dumpEnabled = true;
     printf("files over wifi ok (one claim per burst, handed back, paths refused)\n");
@@ -3733,6 +3780,8 @@ int main() {
       g_clockSetMs = 0;
       if (r.net == homenet::Result::Ok) g_dumpEnabled = true;
       if (r.net == homenet::Result::Ok) setScreen("settings_clock_net_busy");
+      // d37: the page may be on the home Wi-Fi; leaving it is one more radio off.
+      const int offsBefore = cs.home() ? 1 : 0;
       tapRect(setui::clockNetRect());
       g_dumpEnabled = false;
       if (toybox.hostSettings().hostNetStage() != 1 || cs.hasClient()) {
@@ -3742,7 +3791,7 @@ int main() {
       }
       toybox.tick();
       if (toybox.hostSettings().hostNetStage() != 2 || homenet::g_hostJoins != 1 ||
-          homenet::g_hostOffs != 1) {
+          homenet::g_hostOffs != 1 + offsBefore) {
         printf("NET FAIL (%s): stage %d, joins %d, radio offs %d\n", r.shot,
                toybox.hostSettings().hostNetStage(), homenet::g_hostJoins, homenet::g_hostOffs);
         abort();
@@ -8307,7 +8356,26 @@ int main() {
     }
 
     // The phone route, through the same store the real page posts to.
+    // d37: first with the Wi-Fi popup on -- no home Wi-Fi saved here -- shot,
+    // then a tap takes it down and leaves the pairing page as it was.
+    importui::g_hostWifiPopups = true;
     toybox.onTap(240, rcpui::PHONE_BTN.y + 20);
+    importui::g_hostWifiPopups = false;
+    if (!homenet::haveWifi(prefs) && importui::g_wifiPopup != 1) {
+      printf("RECIPE FAIL: no Wi-Fi popup with no home Wi-Fi saved\n");
+      abort();
+    }
+    if (importui::g_wifiPopup) {
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_phone_nowifi");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, 400);
+      if (importui::g_wifiPopup || rt->hostScreen() != 3) {
+        printf("RECIPE FAIL: a tap did not take the Wi-Fi popup down\n");
+        abort();
+      }
+    }
     if (rt->hostScreen() != 3) {
       printf("RECIPE FAIL: the phone button did not open pairing\n");
       abort();
@@ -12302,4 +12370,8 @@ static void tapRect(const TRect& r) { toybox.onTap(r.x + r.w / 2, r.y + r.h / 2)
 static void tapAct(int act) {
   tapRect(setui::tabRect(setui::TAB_OF[act]));
   tapRect(setui::actionRect(act));
+  // d37: Files and Clock may open under the Wi-Fi popup (no home Wi-Fi, or it
+  // did not connect); the checks below are about the page, so take it down.
+  if (!g_keepWifiPrompt && toybox.hostInSettings() && toybox.hostSettings().hostWifiPrompt())
+    toybox.onTap(240, 400);
 }

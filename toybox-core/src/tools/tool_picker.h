@@ -629,6 +629,7 @@ class PickerTool : public ToolApp {
       if (!_netOk) _netNote = "the home Wi-Fi did not answer";
     }
     if (!_netOk) _netOk = _net.start(provider(), lister(), receiver());
+    importui::setWifiPopup(prefs(), _netNote != nullptr);
 
     host().beep(_netOk ? 1 : 2);
     host().refresh(true);
@@ -736,6 +737,7 @@ class PickerTool : public ToolApp {
   }
 
   void tapPair(int x, int y) {
+    if (importui::wifiPopupTap(host())) return;
     using namespace pickui;
     if (DONE_BTN.hit(x, y)) return closePair();
     if (_netOk && _gotCount == 0 && ALT_BTN.hit(x, y)) {

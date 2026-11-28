@@ -7,12 +7,44 @@
 // button under the steps switches to the backup.
 #pragma once
 #include "flash_qr.h"
+#include "home_net.h"
 #include "tools_draw.h"
+#include "../chrome.h"
 
 namespace importui {
 inline constexpr int QR_X = 110, QR_Y = 76, QR_SIZE = 260;
 inline constexpr TRect ALT_BTN{24, 620, 432, 56};
 inline constexpr TRect DONE_BTN{24, 700, 432, 72};
+
+// d37 (owner): a popup when a phone page could not use the home Wi-Fi --
+// none saved, or it did not connect -- so the person knows why the phone has
+// to join the Sticky's own network. One page is open at a time, so one flag.
+inline uint8_t g_wifiPopup = 0;  // 0 none, 1 no home Wi-Fi saved, 2 it did not connect
+#ifdef TOYBOX_HOST
+inline bool g_hostWifiPopups = false;  // the harness turns it on for the one test that shoots it
+#endif
+inline void setWifiPopup(Preferences& p, bool homeFailed) {
+  g_wifiPopup = !homenet::haveWifi(p) ? 1 : homeFailed ? 2 : 0;
+#ifdef TOYBOX_HOST
+  if (!g_hostWifiPopups) g_wifiPopup = 0;
+#endif
+}
+inline void drawWifiPopup(ToolsCanvas& c) {
+  if (g_wifiPopup == 1)
+    chrome2::wifiPopup(c, "No home Wi-Fi saved", "Using the Sticky's own Wi-Fi.",
+                       "Save yours: Settings > CONNECT > Clock");
+  else if (g_wifiPopup == 2)
+    chrome2::wifiPopup(c, "Home Wi-Fi didn't connect", "Using the Sticky's own Wi-Fi.",
+                       "Check the router, or try again later.");
+}
+// True when the tap only took the popup down.
+inline bool wifiPopupTap(ToolsHost& h) {
+  if (!g_wifiPopup) return false;
+  g_wifiPopup = 0;
+  h.beep(0);
+  h.refreshUi();
+  return true;
+}
 
 struct Words {
   const char* scanHome;      // "Scan to paste a recipe"
@@ -95,5 +127,6 @@ inline void draw(ToolsCanvas& c, Net& net, bool altQr, const Words& w, const cha
              false, TS_MED);
   }
   c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "Done", true, TS_LARGE);
+  drawWifiPopup(c);
 }
 }  // namespace importui

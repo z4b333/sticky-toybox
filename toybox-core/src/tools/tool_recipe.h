@@ -834,6 +834,7 @@ class RecipeTool : public ToolApp {
       if (!_netOk) _netNote = "the home Wi-Fi did not answer";
     }
     if (!_netOk) _netOk = _net.start();
+    importui::setWifiPopup(prefs(), _netNote != nullptr);
     host().beep(_netOk ? 1 : 2);
     host().refresh(true);  // a clean panel under a QR a camera has to read
   }
@@ -875,6 +876,7 @@ class RecipeTool : public ToolApp {
 
   void tapImport(int x, int y) {
     using namespace rcpui;
+    if (importui::wifiPopupTap(host())) return;
     if (DONE_BTN.hit(x, y) || host().isBackTap(x, y)) return closeImport();
     if (!_net.received() && _netOk && ALT_BTN.hit(x, y)) {
     if (_net.home()) {

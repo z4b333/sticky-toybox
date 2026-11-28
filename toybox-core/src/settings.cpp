@@ -249,6 +249,7 @@ void SettingsScreen::enter() {
 
 bool SettingsScreen::back() {
   if (_page == 0) return false;
+  _wifiPromptTitle = nullptr;
   if (inTour()) {  // the tour came from the How step and goes back there
     _page = 10 + setui::SU_HOW;
     return true;
@@ -388,6 +389,25 @@ void busy(ToolsHost& host, const char* title, const char* detail) {
   host.showAsIs();
 }
 }  // namespace
+
+// d37 (owner): say so when a phone page could not use the home Wi-Fi, rather
+// than quietly raising the Sticky's own -- the phone then needs to change
+// networks, and it should know why.
+void SettingsScreen::wifiPrompt(ToolsHost& host, bool homeFailed, bool clockPage) {
+  _wifiPromptTitle = _wifiPromptSub = nullptr;
+  if (!homenet::haveWifi(host.prefs())) {
+    _wifiPromptTitle = "No home Wi-Fi saved";
+    _wifiPromptSub = clockPage ? "You can save yours on the phone page." : "Save yours: Settings > CONNECT > Clock";
+  } else if (homeFailed) {
+    _wifiPromptTitle = "Home Wi-Fi didn't connect";
+    _wifiPromptSub = "Check the router, or try again later.";
+  }
+}
+
+void SettingsScreen::drawWifiPrompt(ToolsCanvas& c) {
+  if (!_wifiPromptTitle) return;
+  chrome2::wifiPopup(c, _wifiPromptTitle, "Using the Sticky's own Wi-Fi.", _wifiPromptSub);
+}
 
 void SettingsScreen::loadThumbs(ToolsHost& host) {
   using namespace setui;
@@ -697,7 +717,6 @@ bool SettingsScreen::tapLockPic(ToolsHost& host, int x, int y) {
 // where the person is looking -- and because while the card is being written
 // to, this panel physically cannot be redrawn.
 void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
-  (void)host;
   using namespace setui;
   drawTopBar(c, "ADD OVER WI-FI");
   char buf[72];
@@ -713,7 +732,19 @@ void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
   // joins beside it, then what can be sent, then what has arrived.
   const int qs = 150, qx = 16, qy = 60;
   const bool joined = _files.hasClient();
-  if (!joined) {
+  if (_files.home()) {
+    // d37: on the home Wi-Fi the code is the page's address; the phone stays
+    // on its own network, with its internet.
+    char nm[homenet::SSID_MAX];
+    homenet::wifiName(host.prefs(), nm, sizeof(nm));
+    fqr::draw(c, qx, qy, qs, _files.homeUrl());
+    c.text(qx + qs + 16, qy + 4, "ON YOUR WI-FI", TS_SMALL, true, true);
+    c.textClipped(qx + qs + 16, qy + 32, SCREEN_W - qx - qs - 32, nm, TS_MED, true, true);
+    c.text(qx + qs + 16, qy + 66, "scan, or open", TS_SMALL, true);
+    c.textClipped(qx + qs + 16, qy + 88, SCREEN_W - qx - qs - 32, "toybox.local", TS_SMALL, true, true);
+    const TRect o = filesOwnRect();
+    c.button(o.x, o.y, o.w, o.h, "Use the Sticky's Wi-Fi", false, TS_SMALL);
+  } else if (!joined) {
     const String wifi = _files.wifiPayload();
     fqr::draw(c, qx, qy, qs, wifi.c_str());
     c.text(qx + qs + 16, qy + 4, "SCAN TO JOIN", TS_SMALL, true, true);
@@ -783,6 +814,7 @@ void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
 
   const TRect d = filesDoneRect();
   c.button(d.x, d.y, d.w, d.h, "Done", true, TS_LARGE);
+  drawWifiPrompt(c);
 }
 
 // --- the font page ------------------------------------------------------------
@@ -1092,7 +1124,18 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     c.fillRect(qx - 8 + 5, qy - 8 + 5, FILES_QR + 16, FILES_QR + 16, true);  // the kit's shadow
     c.fillRect(qx - 8, qy - 8, FILES_QR + 16, FILES_QR + 16, false);
     c.drawRect(qx - 8, qy - 8, FILES_QR + 16, FILES_QR + 16, 2, true);
-    if (!joined) {
+    if (_clock.home()) {
+      // d37: on the home Wi-Fi: the page's address, the phone on the same network.
+      char nm[homenet::SSID_MAX];
+      homenet::wifiName(host.prefs(), nm, sizeof(nm));
+      fqr::draw(c, qx, qy, FILES_QR, _clock.homeUrl());
+      c.textCentered(SCREEN_W / 2, 404, "Scan to send your phone's time", TS_MED, true, true);
+      snprintf(buf, sizeof(buf), "phone on %s", nm);
+      c.textCentered(SCREEN_W / 2, 444, buf, TS_SMALL, true);
+      c.textCentered(SCREEN_W / 2, 472, "or open toybox.local", TS_SMALL, true);
+      const TRect o = clockOwnRect();
+      c.button(o.x, o.y, o.w, o.h, "Use the Sticky's own Wi-Fi", false, TS_SMALL);
+    } else if (!joined) {
       const String wifi = _clock.wifiPayload();
       fqr::draw(c, qx, qy, FILES_QR, wifi.c_str());
       c.textCentered(SCREEN_W / 2, 404, "Scan to send your phone's time", TS_MED, true, true);
@@ -1113,6 +1156,7 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     }
     const TRect dn = net ? clockDoneHalf() : clockDoneRect();
     c.button(dn.x, dn.y, dn.w, dn.h, "Done", true, TS_LARGE);
+    drawWifiPrompt(c);
     return;
   }
 
@@ -1125,6 +1169,19 @@ bool SettingsScreen::netReady(ToolsHost& host) {
 }
 
 bool SettingsScreen::tapClock(ToolsHost& host, int x, int y) {
+  if (_wifiPromptTitle) {  // the popup first: any tap takes it down
+    _wifiPromptTitle = nullptr;
+    host.beep(0);
+    return true;
+  }
+  if (_netStage == 0 && _clockOk && _clock.home() && !_clock.wasSet() && setui::clockOwnRect().hit(x, y)) {
+    host.beep(1);
+    _clock.stop();
+    _clockOk = _clock.start(host.prefs(), false);  // the Sticky's own access point
+    _clockSawClient = false;
+    host.refresh(true);
+    return false;
+  }
   if (_netStage == 0 && _clockOk && !_clock.hasClient() && !_clock.wasSet() &&
       !_clock.wasRefused() && netReady(host) && setui::clockNetRect().hit(x, y)) {
     host.beep(1);
@@ -1157,6 +1214,19 @@ void SettingsScreen::leaveClock() {
 }
 
 bool SettingsScreen::tapFiles(ToolsHost& host, int x, int y) {
+  if (_wifiPromptTitle) {  // the popup first: any tap takes it down
+    _wifiPromptTitle = nullptr;
+    host.beep(0);
+    return true;
+  }
+  if (_filesOk && _files.home() && setui::filesOwnRect().hit(x, y)) {
+    host.beep(1);
+    _files.stop();
+    _filesOk = _files.start(host, false);  // the Sticky's own access point
+    _filesSawClient = false;
+    host.refresh(true);  // a new code: drawn clean
+    return false;
+  }
   if (setui::filesDoneRect().hit(x, y)) {
     leaveFiles();
     _page = 0;
@@ -1983,7 +2053,13 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
 
   if (rowHit(ACT_FILES)) {
     host.beep(1);
-    _filesOk = _files.start(host);
+    if (homenet::haveWifi(host.prefs())) {
+      char nm[homenet::SSID_MAX];
+      homenet::wifiName(host.prefs(), nm, sizeof(nm));
+      busy(host, "Joining your Wi-Fi", nm);
+    }
+    _filesOk = _files.start(host, true);  // d37: home Wi-Fi first
+    wifiPrompt(host, _files.homeFailed(), false);
     _filesSawClient = false;
     _page = 4;
     // Full, not differential: a QR code with the last screen ghosted through
@@ -2006,7 +2082,13 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
   if (rowHit(ACT_CLOCK)) {
     host.beep(1);
     clockInfo(host);
-    _clockOk = _clock.start(host.prefs());
+    if (homenet::haveWifi(host.prefs())) {
+      char nm[homenet::SSID_MAX];
+      homenet::wifiName(host.prefs(), nm, sizeof(nm));
+      busy(host, "Joining your Wi-Fi", nm);
+    }
+    _clockOk = _clock.start(host.prefs(), true);  // d37: home Wi-Fi first (not in setup)
+    wifiPrompt(host, _clock.homeFailed(), true);
     _netStage = 0;
     _clockSawClient = false;
     _clockSawSet = false;
@@ -2888,6 +2970,7 @@ bool SettingsScreen::tapSetup(ToolsHost& host, int x, int y) {
     host.beep(1);
     _setupWifi = true;
     clockInfo(host);
+    _wifiPromptTitle = nullptr;  // setup's phone step: the Sticky's own, by design
     _clockOk = _clock.start(host.prefs());
     _netStage = 0;
     _clockSawClient = false;
