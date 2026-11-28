@@ -175,7 +175,7 @@ inline void render(ToolsCanvas& c, const Report& r, const Config& cfg, int sel, 
   // Free and biggest are different questions -- a heap can have plenty of the
   // first and none of the second, which is what four bugs on this device
   // turned out to be -- so both stay, abbreviated rather than dropped.
-  snprintf(buf, sizeof(buf), "memory   %lu free / %lu big      psram %lu of %lu",
+  snprintf(buf, sizeof(buf), "memory %lu free / %lu big  psram %lu/%lu",
            (unsigned long)r.heapKb, (unsigned long)r.blockKb,
            (unsigned long)r.psramFreeKb / 1024, (unsigned long)r.psramKb / 1024);
   c.text(MARGIN, y, buf, TS_MED, true);

@@ -1,0 +1,172 @@
+<!doctype html><html><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Toybox on your phone</title><style>
+*{box-sizing:border-box}
+body{font:500 16px/1.5 -apple-system,system-ui,"Noto Sans",sans-serif;margin:0;color:#111;
+background:#F5F1E6 radial-gradient(#D9D2BF 1px,transparent 1.2px) 0 0/16px 16px}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:2px solid #111;background:#F5F1E6}
+.logo{width:44px;height:44px;background:#FFD84D;border:2px solid #111;box-shadow:2px 2px 0 #111;
+display:flex;align-items:center;justify-content:center}
+.logo b{background:#111;color:#fff;font:800 12px/1 sans-serif;padding:5px 4px 4px;letter-spacing:.5px}
+.lab{font:600 11px/1.3 ui-monospace,"Noto Sans Mono",monospace;letter-spacing:2px;text-transform:uppercase}
+header h1{font-size:19px;font-weight:800;margin:0;line-height:1.2}
+main{padding:16px;max-width:560px;margin:0 auto}
+.card{background:#fff;border:2px solid #111;box-shadow:4px 4px 0 #111;padding:16px;margin:0 0 22px}
+.dev h2{font-size:21px;font-weight:800;margin:0 0 6px}
+.dev .lab{color:#4D483D;letter-spacing:1px;text-transform:none;font-size:12px;margin:2px 0}
+.bar{height:14px;border:2px solid #111;margin-top:10px;background:#fff;position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:repeating-linear-gradient(135deg,#111 0 4px,#FFD84D 4px 8px)}
+.sec{display:flex;align-items:center;gap:8px;margin:26px 0 10px}
+.sec b{background:#111;color:#FFD84D;font:600 12px/1 ui-monospace,monospace;padding:4px 7px}
+h3{font-size:18px;font-weight:800;margin:0 0 4px}h3 span{font-weight:500;color:#4D483D;font-size:14px}
+p{margin:0 0 12px;color:#4D483D}
+#now{font-size:44px;font-weight:800;letter-spacing:1px;margin:4px 0 6px}
+#msg{padding:10px 12px;border:2px dashed #111;margin-bottom:12px;background:#fff}
+button{font-size:17px;font-weight:700;line-height:1;padding:14px 18px;width:100%;border:2px solid #111;background:#111;color:#fff;
+cursor:pointer;font-family:inherit}
+button:active{transform:translate(2px,2px)}
+input,select{font-size:17px;font-family:inherit;padding:11px;width:100%;border:2px solid #111;
+margin-bottom:10px;background:#fff;color:#111;border-radius:0}
+#wm,#bm,#lm,#km{margin-top:8px;color:#111;font-weight:600}.band{font-size:14px}
+small{color:#4D483D;display:block;margin:8px 0 28px}
+footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
+</style></head><body>
+<header><div class="logo"><b>TB</b></div><div><div class="lab">Served by your Sticky</div>
+<h1>Toybox on your phone</h1></div></header>
+<main>
+<div class="card dev"><h2>Your Sticky</h2>
+<div class="lab" id="ifw">FIRMWARE &hellip;</div><div class="lab" id="iwifi">WI-FI &hellip;</div>
+<div class="lab" id="ifont">FONT &hellip;</div><div class="bar"><i id="ibat" style="width:0"></i></div>
+<div class="lab" id="ibatt" style="text-align:right">&nbsp;</div></div>
+
+<div class="sec"><b>01</b><span class="lab">Clock</span></div>
+<div class="card"><h3>The time, from this phone</h3>
+<p>Sent as soon as this page opened, with the time zone.</p>
+<div id="now">--:--</div>
+<div id="msg">Sending&hellip;</div>
+<button id="again">Send this time again</button></div>
+
+<div class="sec"><b>02</b><span class="lab">Home Wi-Fi</span></div>
+<div class="card"><h3>Home Wi-Fi <span>(optional)</span></h3>
+<p>Lets the device set its own clock from the internet later, and sync your
+reading. The password stays on the device.</p>
+<p class="band">This device uses <b>2.4&nbsp;GHz</b> Wi-Fi only &mdash; it cannot join a
+5&nbsp;GHz network. A router that gives both bands one name is fine. Only networks it
+can join are listed.</p>
+<form id="wf"><select id="wl"><option value="">Looking for networks&hellip;</option></select>
+<input id="ws" placeholder="Wi-Fi name" autocapitalize="off" autocomplete="off" maxlength="32">
+<input id="wp" type="password" placeholder="Password" autocomplete="off" maxlength="63">
+<button>Save home Wi-Fi</button></form><div id="wm"></div></div>
+
+<div class="sec"><b>03</b><span class="lab">Backup Wi-Fi</span></div>
+<div class="card"><h3>Backup Wi-Fi <span>(optional)</span></h3>
+<p>Tried when the home Wi-Fi is not there: a phone hotspot, a second router.</p>
+<form id="bf"><select id="bl"><option value="">Looking for networks&hellip;</option></select>
+<input id="bs" placeholder="Wi-Fi name" autocapitalize="off" autocomplete="off" maxlength="32">
+<input id="bp" type="password" placeholder="Password" autocomplete="off" maxlength="63">
+<button>Save backup Wi-Fi</button></form><div id="bm"></div></div>
+
+<div class="sec"><b>04</b><span class="lab">Weather place</span></div>
+<div class="card"><h3>Weather place <span>(optional)</span></h3>
+<p>For Climate's outdoor reading: a town or city name.</p>
+<form id="lf"><input id="lc" placeholder="City, e.g. Bangkok" autocomplete="off" maxlength="47">
+<button>Save place</button></form><div id="lm"></div></div>
+
+<div class="sec"><b>05</b><span class="lab">Other sync server</span></div>
+<div class="card"><h3>Other sync server <span>(optional)</span></h3>
+<p>For Readest, skip this: on the device open a book, then More &rarr;
+Reading sync, and scan its code. Here only for a KOReader sync server
+(matching: Binary).</p>
+<form id="kf"><input id="ku" placeholder="User name" autocapitalize="off" autocomplete="off" maxlength="63">
+<input id="kp" type="password" placeholder="Password" autocomplete="off">
+<input id="ks" placeholder="Server (blank = sync.koreader.rocks)" autocapitalize="off" autocomplete="off" maxlength="95">
+<button>Save sync account</button></form><div id="km"></div></div>
+<small>Your time zone is sent with the time. If you travel, open this page
+again and send.</small>
+</main>
+<footer>This page is served by your Sticky &mdash; nothing leaves your Wi-Fi.</footer>
+<script>
+function posixTz(){
+ function off(t){return -new Date(t).getTimezoneOffset()}
+ function hm(m){m=Math.abs(m);var h=Math.floor(m/60),r=m%60;return h+(r?':'+(r<10?'0':'')+r:'')}
+ function name(m){return (m>0?'-':m<0?'':'')+hm(m)}
+ var y=new Date().getFullYear(),a=Date.UTC(y,0,1),b=Date.UTC(y+1,0,1),D=864e5,tr=[];
+ for(var t=a;t<b;t+=D){if(off(t)!==off(t+D)){var lo=t,hi=t+D;
+  while(hi-lo>6e4){var mid=lo+Math.floor((hi-lo)/12e4)*6e4;if(off(mid)===off(lo))lo=mid;else hi=mid}
+  tr.push(hi)}}
+ var s=off(a),j=off(Date.UTC(y,6,1));
+ if(tr.length!==2||s===j){return 'STD'+name(off(Date.now()))}
+ var std=Math.min(s,j),dst=Math.max(s,j);
+ function rule(T){var w=new Date(T+off(T-6e4)*6e4),d=w.getUTCDate(),
+  last=new Date(Date.UTC(w.getUTCFullYear(),w.getUTCMonth()+1,0)).getUTCDate(),
+  wk=d+7>last?5:Math.ceil(d/7),mins=w.getUTCHours()*60+w.getUTCMinutes();
+  return ',M'+(w.getUTCMonth()+1)+'.'+wk+'.'+w.getUTCDay()+(mins===120?'':'/'+hm(mins))}
+ var on=off(tr[0])===dst?tr[0]:tr[1],offT=on===tr[0]?tr[1]:tr[0];
+ return 'STD'+name(std)+'DST'+(dst-std===60?'':name(dst))+rule(on)+rule(offT)}
+function two(n){return (n<10?'0':'')+n}
+function send(){
+ var d=new Date();
+ document.getElementById('now').textContent=two(d.getHours())+':'+two(d.getMinutes());
+ var body='t='+(d.getTime()-d.getTimezoneOffset()*60000)+'&z='+encodeURIComponent(posixTz());
+ fetch('/t',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
+  .then(function(r){return r.json()})
+  .then(function(j){document.getElementById('msg').textContent=
+    j.ok?'Done. The device clock is set.':'The device did not keep it. Its clock chip is not answering \u2014 see the device screen.'})
+  .catch(function(){document.getElementById('msg').textContent=
+    'Could not reach the device. Still connected to its wifi?'});
+}
+document.getElementById('again').addEventListener('click',send);
+fetch('/i').then(function(r){return r.json()}).then(function(j){
+ function t(id,v){document.getElementById(id).textContent=v}
+ if(j.fw)t('ifw','FIRMWARE '+j.fw);t('iwifi','WI-FI '+(j.wifi||'none yet'));
+ if(j.font)t('ifont','FONT '+j.font);
+ if(j.bat>=0){document.getElementById('ibat').style.width=j.bat+'%';t('ibatt',j.bat+'%')}}).catch(function(){});
+send();
+document.getElementById('kf').addEventListener('submit',function(e){
+ e.preventDefault();var m=document.getElementById('km'),u=document.getElementById('ku').value,
+ k=document.getElementById('kp').value,v=document.getElementById('ks').value.trim();
+ if(!u||!k){m.textContent='User name and password, please.';return}
+ if(v&&!/^https?:\/\//.test(v)){m.textContent='The server starts with https:// (or http://).';return}
+ fetch('/k',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  body:'u='+encodeURIComponent(u)+'&p='+encodeURIComponent(k)+'&s='+encodeURIComponent(v)})
+ .then(function(r){return r.json()}).then(function(j){m.textContent=j.ok?
+  'Saved. Open a book, then More \u2192 Reading sync.':'The device did not accept that.'})
+ .catch(function(){m.textContent='Could not reach the device. Still connected to its wifi?'})});
+document.getElementById('lf').addEventListener('submit',function(e){
+ e.preventDefault();var m=document.getElementById('lm'),c=document.getElementById('lc').value.trim();
+ if(!c){m.textContent='Type a place first.';return}
+ fetch('/l',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  body:'c='+encodeURIComponent(c)})
+ .then(function(r){return r.json()}).then(function(j){m.textContent=j.ok?
+  'Saved. In Climate, tap Refresh to fetch the weather there.':'The device did not accept that name.'})
+ .catch(function(){m.textContent='Could not reach the device. Still connected to its wifi?'})});
+function wifiForm(f,ns,ps,ms,b){
+document.getElementById(f).addEventListener('submit',function(e){
+ e.preventDefault();var m=document.getElementById(ms),n=document.getElementById(ns).value,
+ k=document.getElementById(ps).value;
+ if(!n){m.textContent='Type the Wi-Fi name first.';return}
+ if(k&&k.length<8){m.textContent='A Wi-Fi password has at least 8 characters.';return}
+ fetch('/w',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  body:'s='+encodeURIComponent(n)+'&p='+encodeURIComponent(k)+(b?'&b=1':'')})
+ .then(function(r){return r.json()}).then(function(j){m.textContent=j.ok?
+  (b?'Saved. The device tries '+n+' when the home Wi-Fi is not there.':
+  'Saved. The device will use '+n+' when it goes online.'):'The device did not accept that.'})
+ .catch(function(){m.textContent='Could not reach the device. Still connected to its wifi?'})})}
+wifiForm('wf','ws','wp','wm',0);wifiForm('bf','bs','bp','bm',1);
+function bars(r){return r>=-60?'\u2582\u2584\u2586':r>=-72?'\u2582\u2584':'\u2582'}
+function fill(nets){['wl','bl'].forEach(function(id){var sel=document.getElementById(id),
+ o='<option value="">'+(nets.length?'Choose a network ('+nets.length+' found)':'No 2.4 GHz networks heard')+'</option>';
+ nets.forEach(function(n){var t=document.createElement('span');t.textContent=n.s;
+  o+='<option value="'+t.innerHTML.replace(/"/g,'&quot;')+'">'+t.innerHTML+' '+bars(n.r)+(n.l?' \ud83d\udd12':'')+'</option>'});
+ o+='<option value="\u0001">Scan again</option><option value="\u0002">Type the name myself</option>';
+ sel.innerHTML=o})}
+var tries=0;
+function scan(again){if(again)tries=0;fetch('/s'+(again?'?r=1':'')).then(function(r){return r.json()}).then(function(j){
+ if(j.busy&&++tries<20){setTimeout(scan,1500);return}fill(j.nets||[])}).catch(function(){
+ if(++tries<5)setTimeout(scan,2000);else fill([])})}
+[['wl','ws','wp'],['bl','bs','bp']].forEach(function(a){document.getElementById(a[0]).addEventListener('change',
+ function(){var v=this.value;if(v==='\u0001'){this.innerHTML='<option>Looking for networks\u2026</option>';scan(1);return}
+ if(v==='\u0002'){document.getElementById(a[1]).focus();this.value='';return}
+ if(v){document.getElementById(a[1]).value=v;document.getElementById(a[2]).focus()}})});
+scan(0);
+</script></body></html>

@@ -1,4 +1,5 @@
 #include "gfx.h"
+#include <cstdlib>
 
 #include <string.h>
 
@@ -67,7 +68,18 @@ namespace {
 // slot draws -- the device's for every firmware screen, a book's for the page
 // -- and puts it back. The CrossPoint pass has one stand-in family and ignores
 // the knob, faithfully to that firmware.
+#ifdef TOYBOX_HOST
+// Host only: TOYBOX_FACE=1 draws every screen in the second built-in face, for
+// an overflow sweep in Prompt (owner, 28 Nov). Choices are still recorded.
+int forcedFace() {
+  static const int f = getenv("TOYBOX_FACE") ? atoi(getenv("TOYBOX_FACE")) : -1;
+  return f;
+}
+int g_typeface = forcedFace() >= 0 ? forcedFace() : 0;
+#else
 int g_typeface = 0;
+#endif
+int g_chosenFace = 0;
 
 // Italic, set the same way and for the same reason as the typeface: the reader
 // turns it on around one run of a line and off again. A signature-wide flag
@@ -553,8 +565,15 @@ int cardFaceLine(int px, bool content) {
 void contentFace(bool on) { g_contentOn = on; }
 bool contentFaceOn() { return g_contentOn; }
 
-void setTypeface(int n) { g_typeface = (n < 0 || n > 1) ? 0 : n; }
-int typeface() { return g_typeface; }
+void setTypeface(int n) {
+  g_typeface = (n < 0 || n > 1) ? 0 : n;
+  g_chosenFace = g_typeface;
+#ifdef TOYBOX_HOST
+  if (forcedFace() >= 0) g_typeface = forcedFace();
+#endif
+}
+// What was asked for (the forced host sweep draws in another face).
+int typeface() { return g_chosenFace; }
 void setItalic(bool on) { g_italic = on; }
 bool italic() { return g_italic; }
 

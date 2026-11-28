@@ -20,6 +20,7 @@
 #ifndef TOYBOX_HOST
 #include <WebServer.h>
 #include <WiFi.h>
+#include "web_gz.h"
 #endif
 
 namespace libweb {
@@ -97,7 +98,10 @@ class Server : public ServerBase {
     if (WiFi.status() != WL_CONNECTED) return false;
     snprintf(_url, sizeof(_url), "http://%s/", WiFi.localIP().toString().c_str());
     _srv = new WebServer(80);
-    _srv->on("/", HTTP_GET, [this] { _srv->send_P(200, "text/html", PAGE); });
+    _srv->on("/", HTTP_GET, [this] {  // toybox-core/web/lib.html
+      _srv->sendHeader("Content-Encoding", "gzip");
+      _srv->send_P(200, "text/html", (PGM_P)webgz::LIB, webgz::LIB_LEN);
+    });
     _srv->on("/q", HTTP_POST, [this] {
       if (_srv->hasArg("q")) gotQuery(_srv->arg("q").c_str());
       _srv->send(200, "application/json", "{\"ok\":1}");
@@ -125,37 +129,6 @@ class Server : public ServerBase {
   const char* url() const { return _url; }
 
  private:
-  static constexpr const char* PAGE = R"HTML(<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Toybox - Readest library</title><style>
-body{font-family:system-ui,sans-serif;margin:20px;max-width:560px;color:#111}
-h1{font-size:22px;margin:0 0 12px}input{font-size:17px;padding:10px;width:100%;box-sizing:border-box;
-border:1px solid #999;border-radius:8px}button{font-size:16px;padding:9px 14px;border-radius:8px;
-border:1px solid #111;background:#111;color:#fff}form{display:flex;gap:8px;margin-bottom:12px}
-.b{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #ddd}
-.t{flex:1}.t b{display:block}.t span{color:#666;font-size:14px}.ok{color:#2a7a2a;font-weight:600}
-#m{color:#444;margin:8px 0}</style></head><body>
-<h1>Readest library</h1>
-<form id="f"><input id="q" placeholder="Title or author" autocapitalize="off" autocomplete="off" maxlength="60">
-<button>Search</button></form><div id="m"></div><div id="l"></div>
-<script>
-var v=-1;function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-function draw(j){var m=document.getElementById('m'),l=document.getElementById('l');
- m.textContent=j.busy?j.busy:(j.q?'Results for "'+j.q+'"':'Most recently read');
- l.innerHTML=(j.items||[]).map(function(b){return '<div class="b"><div class="t"><b>'+esc(b.title)+
- '</b><span>'+esc(b.author)+'</span></div>'+(b.local?'<span class="ok">&#10003; on the Sticky</span>':
- '<button data-id="'+esc(b.id)+'">Download</button>')+'</div>'}).join('')||'<p>No books.</p>';
- Array.prototype.forEach.call(l.querySelectorAll('button'),function(x){x.onclick=function(){
-  x.disabled=true;x.textContent='Asked...';fetch('/d',{method:'POST',headers:{'Content-Type':
-  'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(x.getAttribute('data-id'))})}})}
-function poll(){fetch('/r').then(function(r){return r.json()}).then(function(j){if(j.v!==v){v=j.v;draw(j)}})
- .catch(function(){document.getElementById('m').textContent='The Sticky is not answering. Same Wi-Fi?'})}
-document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();
- fetch('/q',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
- body:'q='+encodeURIComponent(document.getElementById('q').value.trim())});
- document.getElementById('m').textContent='Searching on the Sticky...'});
-poll();setInterval(poll,1500);
-</script></body></html>)HTML";
   WebServer* _srv = nullptr;
   char _url[40] = {};
 };

@@ -130,7 +130,7 @@ inline bool drawPinnedFullScreen(ToolsCanvas& c, bool live = false) {
     const char* hint = "tap a line to tick";
     c.text(c.width() - 34 - c.textWidth(hint, TS_SMALL), c.height() - 46, hint, TS_SMALL,
            true);
-    const char* lock = "power puts it back";
+    const char* lock = "power re-locks";  // d28: shorter, for wider faces
     c.text(c.width() - 34 - c.textWidth(lock, TS_SMALL), c.height() - 26, lock, TS_SMALL,
            true);
   } else {

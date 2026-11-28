@@ -225,7 +225,7 @@ class EpubTool : public ToolApp {
         const int w = rhl::hl(prefs()) ? hlWaiting() : 0;
         if (w) snprintf(sub, sizeof(sub), "and %d highlight%s \xc2\xb7 no Wi-Fi: it goes on anyway", w, w == 1 ? "" : "s");
         drawAutoStrip(c, _auto == AUTO_SLEEP ? "SYNCING \xc2\xb7 THEN SLEEP" : "SYNCING \xc2\xb7 CLOSING",
-                      "Sending your place to Readest", sub);
+                      "Sending your place", sub);
       }
       return;
     }

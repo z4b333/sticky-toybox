@@ -106,8 +106,13 @@ inline void render(ToolsCanvas& c, const Text& t, const char* heading = "HOW TO 
       ticons::draw(c, t.icon, 20 + ICON / 2, y + ICON / 2, ICON);
     y += ICON + 24;
   }
+  // A wider face (Prompt, 28 Nov) can run a line past the edge at 32 px; the
+  // card then steps down to 24 px rather than clip.
+  TSize ts = TS_LARGE;
+  for (int i = 0; i < lines; i++)
+    if (c.textWidth(t.lines[i], TS_LARGE) > c.width() - 40) ts = TS_MED;
   for (int i = 0; i < lines; i++) {
-    if (t.lines[i][0]) c.text(20, y, t.lines[i], TS_LARGE, true);
+    if (t.lines[i][0]) c.text(20, y, t.lines[i], ts, true);
     y += LINE;  // blank entries are deliberate paragraph breaks
   }
   footer(c, OK_BTN, NEVER_BTN, okLabel(heading), way_back);

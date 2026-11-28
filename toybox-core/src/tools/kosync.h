@@ -455,7 +455,7 @@ inline const char* describe(Result r) {
     case Result::NoRecord: return "nothing stored yet";
     case Result::NoAccount: return "no sync account saved";
     case Result::AuthFailed: return "sync account refused";
-    case Result::NetworkError: return "could not reach the sync server";
+    case Result::NetworkError: return "no sync server";
     case Result::ServerError: return "the sync server said no";
     case Result::LowMemory: return "not enough memory to connect";
   }

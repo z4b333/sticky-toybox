@@ -727,12 +727,10 @@ void SettingsScreen::renderFontWho(ToolsHost& host, ToolsCanvas& c) {
   // just tapped. A warning on the picker itself would arrive after the
   // decision and read as a hazard.
   c.fillRect(16, 700, SCREEN_W - 32, 1, true);
-  c.textCentered(SCREEN_W / 2, 716, "A face off the card is megabytes, read each time", TS_SMALL,
-                 true);
-  c.textCentered(SCREEN_W / 2, 744, "it is needed - so the app it dresses opens slower.", TS_SMALL,
-                 true);
-  c.textCentered(SCREEN_W / 2, 776, "an app's face never dresses the menus around it", TS_SMALL,
-                 true);
+  // d28: shorter, so a wider face (Prompt) keeps it inside the panel.
+  c.textCentered(SCREEN_W / 2, 716, "A card face is read from the card", TS_SMALL, true);
+  c.textCentered(SCREEN_W / 2, 744, "each time, so its app opens slower.", TS_SMALL, true);
+  c.textCentered(SCREEN_W / 2, 776, "It never changes the menus.", TS_SMALL, true);
 }
 
 bool SettingsScreen::tapFontWho(ToolsHost& host, int x, int y) {
@@ -1611,7 +1609,7 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
     if (n > 0 && bthumb::stashForLock(host, rec[0].file)) {
       _note = nullptr;
     } else if (n <= 0) {
-      _note = "no cover yet - open a book and it will appear here";
+      _note = "no cover yet - open a book first";
     } else {
       // A book HAS been read, so the copy failing is about memory or the
       // card, not about having nothing to copy. Say which.

@@ -557,12 +557,23 @@ class SeaTool : public ToolApp {
     }
     c.drawRect(SET_X - 2, SET_Y - 2, sea::N * SET_CELL + 5, sea::N * SET_CELL + 5, 2, true);
 
-    // The chips: struck when down, black when in hand.
+    // The chips: struck when down, black when in hand. A wider face (Prompt)
+    // tightens their padding and gaps so the five stay on the panel.
+    int pad = 16, gap = 6;
+    {
+      int total = 0;
+      for (int s = 0; s < sea::SHIPS; s++) {
+        char lbl[16];
+        snprintf(lbl, sizeof(lbl), "%s %d", sea::shipName(s), sea::LEN[s]);
+        total += c.textWidth(lbl, TS_SMALL) + pad + gap;
+      }
+      if (total - gap > SCREEN_W - 40) pad = 8, gap = 3;
+    }
     int x = 20;
     for (int s = 0; s < sea::SHIPS; s++) {
       char lbl[16];
       snprintf(lbl, sizeof(lbl), "%s %d", sea::shipName(s), sea::LEN[s]);
-      const int w = c.textWidth(lbl, TS_SMALL) + 16;
+      const int w = c.textWidth(lbl, TS_SMALL) + pad;
       _chipX[s] = (int16_t)x;
       _chipW[s] = (int16_t)w;
       if (s == _hand) {
@@ -573,7 +584,7 @@ class SeaTool : public ToolApp {
         c.textInBox(x, CHIP_Y, w, CHIP_H, lbl, TS_SMALL, true);
         if (sea::placed(b, s)) c.fillRect(x + 6, CHIP_Y + CHIP_H / 2, w - 12, 2, true);
       }
-      x += w + 6;
+      x += w + gap;
     }
 
     const bool waiting = _duelMode && _duel.waitingForPeerReady();

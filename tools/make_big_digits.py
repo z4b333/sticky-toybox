@@ -40,7 +40,7 @@ def gen(SIZE, STROKE, NS, NAME):
                 data.append(v)
     lines.append('inline constexpr uint8_t W[10] = {' + ','.join(map(str, widths)) + '};')
     lines.append('inline constexpr uint32_t OFF[10] = {' + ','.join(map(str, offs)) + '};')
-    lines.append('const uint8_t BITS[] PROGMEM = {')
+    lines.append('inline const uint8_t BITS[] PROGMEM = {  // inline: one copy for every file that draws digits')
     for i in range(0, len(data), 24):
         lines.append('  ' + ','.join(f'0x{v:02X}' for v in data[i:i + 24]) + ',')
     lines.append('};')
