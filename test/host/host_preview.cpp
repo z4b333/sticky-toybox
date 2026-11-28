@@ -1174,7 +1174,7 @@ static void checkThaiLines() {
     (void)strip;
     toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);
   }
-  if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "EPUB") != 0) {
+  if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0) {
     printf("THAI LINES FAIL: the EPUB app did not open\n");
     abort();
   }
@@ -1307,7 +1307,7 @@ static void checkDecorations() {
   toybox.hostHub().goHome();
   toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);  // STUDY
   toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);
-  if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "EPUB") != 0) {
+  if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0) {
     printf("DECOR FAIL: the EPUB app did not open\n");
     abort();
   }
@@ -4232,7 +4232,7 @@ int main() {
       (void)strip;
     toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);
     }
-    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "EPUB") != 0) {
+    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0) {
       printf("EPUB APP FAIL: the STUDY drawer's first cell did not open EPUB\n");
       abort();
     }
@@ -6207,7 +6207,7 @@ int main() {
     const TRect c0 = hubui::studyCover(0, hubui::FOLDER_TOP + 1 * hubui::ROW_STEP + hubui::REC_GAP);
     stickyHost.hostResetPaints();
     toybox.onTap(c0.x + c0.w / 2, c0.y + c0.h / 2);
-    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "EPUB") != 0 ||
+    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0 ||
         static_cast<EpubTool*>(toybox.hostActive())->hostScreen() != 1) {
       printf("RECENTS FAIL: the epub cover did not reopen the book\n");
       abort();
@@ -8787,7 +8787,7 @@ int main() {
     toybox.hostHub().goHome();
     toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);  // the STUDY drawer
     toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);  // EPUB, first cell
-    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "EPUB") != 0) {
+    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0) {
       printf("FONT PAGE FAIL: could not open the reader to check its face\n");
       abort();
     }

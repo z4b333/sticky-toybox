@@ -1,6 +1,6 @@
 // What holding DOWN on Home opens (owner, 28 Nov): the last book (the old
 // "carry on reading", and still the default), the last app used, or one app
-// picked in Settings > DEVICE > Hold DOWN. Stored as one int so the shell and
+// picked in Settings > DEVICE > Quick open. Stored as one int so the shell and
 // the settings page cannot disagree about what was chosen.
 #pragma once
 #include <Preferences.h>

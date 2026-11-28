@@ -1207,7 +1207,7 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
   drawTopBar(c, "SETTINGS");
 
   using namespace setui;
-  // The tabs: the open one filled, each with how many rows it holds.
+  // The tabs: the open one filled.
   {
     static const char* kTabs[TAB_COUNT] = {"LOOK", "CONNECT", "DEVICE"};
     for (int t = 0; t < TAB_COUNT; t++) {
@@ -1215,8 +1215,7 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
       const bool on = t == _tab;
       if (on) c.fillRect(r.x, r.y, r.w, r.h, true);
       else c.drawRect(r.x, r.y, r.w, r.h, 2, true);
-      char lab[16];
-      snprintf(lab, sizeof(lab), "%s %d", kTabs[t], tabCount(t));
+      const char* lab = kTabs[t];  // d33 (owner): the name alone, no count
       const int tw = c.textTrackedWidth(lab, TS_SMALL, true, 1);
       c.textTracked(r.x + (r.w - tw) / 2, r.y + (r.h - c.textHeight(TS_SMALL)) / 2, lab, TS_SMALL,
                     !on, true, 1);
@@ -1278,7 +1277,7 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
       {ACT_UPDATE, "Update & about", upV, true},
       {ACT_CARE, "Battery care 80%", "", false},
       {ACT_SLEEP, "Sleep & wake", sleepV, true},
-      {ACT_DOWN, "Hold DOWN", dnV, true},
+      {ACT_DOWN, "Quick open", dnV, true},
       {ACT_DASH, "Charging dashboard", host.chargeDash() ? dashPicShort(host.chargePic()) : "Off",
        true},
   };
@@ -1518,8 +1517,8 @@ void radio(ToolsCanvas& c, int cx, int cy, bool on) {
 
 void SettingsScreen::renderDown(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
-  drawTopBar(c, "HOLD DOWN");
-  c.textTracked(16, 58, "ON HOME, OPENS", TS_SMALL, true, true, 2);
+  drawTopBar(c, "QUICK OPEN");
+  c.textTracked(16, 58, "HOLD DOWN ON HOME TO OPEN", TS_SMALL, true, true, 2);
   const int pick = qopen::get(host.prefs());
   static const char* kOpt[2] = {"Last book", "Last app"};
   static const int kVal[2] = {qopen::BOOK, qopen::LAST};
@@ -1548,7 +1547,7 @@ void SettingsScreen::renderDown(ToolsHost& host, ToolsCanvas& c) {
   char pg[8];
   snprintf(pg, sizeof(pg), "%d / %d", g_appsPage + 1, APPS_PAGES);
   c.textCentered(SCREEN_W / 2, pv.y + (pv.h - c.textHeight(TS_MED)) / 2, pg, TS_MED, true);
-  c.textCentered(SCREEN_W / 2, 712, _note ? _note : "hold DOWN on Home for a second", TS_SMALL, true);
+  c.textCentered(SCREEN_W / 2, 712, _note ? _note : "hold for about a second", TS_SMALL, true);
 }
 
 bool SettingsScreen::tapDown(ToolsHost& host, int x, int y) {

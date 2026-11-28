@@ -129,7 +129,7 @@ inline int tocRowForSpine(const epubc::Book::TocEntry* toc, int n, int spine) {
 
 class EpubTool : public ToolApp {
  public:
-  const char* title() const override { return "EPUB"; }
+  const char* title() const override { return "BOOKS"; }
   int fontSlot() const override { return ToolsHost::FONT_READER; }
   // A book open at a page, with nothing over it. Not the shelf, not the
   // options panel, not the middle of picking a phrase to keep.
@@ -2677,7 +2677,7 @@ class EpubTool : public ToolApp {
 
   void renderLibrary(ToolsCanvas& c) {
     const int W = c.width();
-    host().topBar(_libQuery[0] ? _libQuery : "Readest", false, "EPUB");
+    host().topBar(_libQuery[0] ? _libQuery : "Readest", false, "BOOKS");
     char buf[96];
     switch (_libStage) {
       case LIB_LOADING:
