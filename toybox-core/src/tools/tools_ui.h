@@ -462,6 +462,9 @@ class ToolsHost {
   // the default and the state every screen the firmware draws for itself is
   // in.
   virtual void fontContent(bool on) { (void)on; }
+  // Draw in built-in face n until fontContent(false) puts the device's face
+  // back: the font page shows each built-in in itself.
+  virtual void typefaceDraw(int n) { (void)n; }
 
   // The sizes the open app's card family ships, for an app that lets somebody
   // choose one -- a family is cut at eight or ten sizes and the firmware's own

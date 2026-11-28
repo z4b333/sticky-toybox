@@ -135,19 +135,30 @@ inline TRect filesDoneRect() { return TRect{16, 700, SCREEN_W - 32, 60}; }
 // use wearing a tick. The first row is the firmware's own face, so "put it
 // back" is a row rather than a separate button -- the same shape as choosing
 // any other one.
-// The first font page: which text is being dressed. The device's own, then
-// one row per app that shows the owner's words.
-inline constexpr int FONT_WHO_Y0 = 120, FONT_WHO_H = 76, FONT_WHO_STEP = 84;
-inline TRect fontWhoRect(int i) {
-  return TRect{16, FONT_WHO_Y0 + i * FONT_WHO_STEP, SCREEN_W - 32, FONT_WHO_H};
+// d29 (kit "Settings, Font"): one page. Tabs for whose text it is -- the
+// device, Books, Notes, and More... for Flashcards and Recipes -- a preview in
+// the chosen face, then the built-in faces (each with a line in itself) and
+// the card's families.
+inline constexpr int FONT_TAB_Y = 54, FONT_TAB_H = 40, FONT_TABS = 4;
+inline TRect fontTabRect(int t) {
+  static constexpr int X[FONT_TABS + 1] = {16, 140, 238, 336, 464};
+  return TRect{X[t], FONT_TAB_Y, X[t + 1] - X[t] - 8, FONT_TAB_H};
 }
-
-inline constexpr int FONT_Y0 = 128, FONT_ROW_H = 56, FONT_ROW_STEP = 62, FONT_PER = 8;
+// The tab a slot lives under: Flashcards and Recipes share More...
+inline int fontTabOf(int slot) { return slot < 3 ? slot : 3; }
+// Kept for the walk: "the row for this slot" is its tab now.
+inline TRect fontWhoRect(int slot) { return fontTabRect(fontTabOf(slot)); }
+inline constexpr TRect FONT_PREVIEW{16, 106, SCREEN_W - 37, 152};
+inline constexpr int FONT_BI_HEAD = 276, FONT_BI_Y0 = 304, FONT_BI_STEP = 66, FONT_BI_MAX = 2;
+inline constexpr int FONT_CARD_HEAD = FONT_BI_Y0 + FONT_BI_MAX * FONT_BI_STEP + 10;
+inline constexpr int FONT_CARD_Y0 = FONT_CARD_HEAD + 28, FONT_CARD_STEP = 54, FONT_PER = 5;
 inline constexpr int FONT_MAX = 24;
-inline TRect fontRect(int i) {
-  return TRect{16, FONT_Y0 + i * FONT_ROW_STEP, SCREEN_W - 32, FONT_ROW_H};
+// Row i of the list: the built-in faces first, then this page of the card's.
+inline TRect fontRect(int i, int builtIns = FONT_BI_MAX) {
+  if (i < builtIns) return TRect{16, FONT_BI_Y0 + i * FONT_BI_STEP, SCREEN_W - 32, FONT_BI_STEP - 4};
+  return TRect{16, FONT_CARD_Y0 + (i - builtIns) * FONT_CARD_STEP, SCREEN_W - 32, FONT_CARD_STEP - 4};
 }
-inline int fontPagerY() { return FONT_Y0 + FONT_PER * FONT_ROW_STEP + 6; }
+inline int fontPagerY() { return FONT_CARD_Y0 + FONT_PER * FONT_CARD_STEP + 4; }
 inline TRect fontPagerPrev() { return TRect{16, fontPagerY(), 130, 44}; }
 inline TRect fontPagerNext() { return TRect{SCREEN_W - 16 - 130, fontPagerY(), 130, 44}; }
 
@@ -369,8 +380,6 @@ class SettingsScreen {
   bool tickUpdate(ToolsHost& host);
   void leaveUpdate(ToolsHost* host);
   static void onProgress(void* ctx, uint8_t stage, uint32_t done, uint32_t total);
-  void renderFontWho(ToolsHost& host, ToolsCanvas& c);
-  bool tapFontWho(ToolsHost& host, int x, int y);
   void renderFont(ToolsHost& host, ToolsCanvas& c);
   bool tapFont(ToolsHost& host, int x, int y);
   void enterFont(ToolsHost& host);
@@ -447,4 +456,5 @@ class SettingsScreen {
   uint32_t _lanPainted = 0;
   char _upRolled[ota::VER_MAX] = {};  // a version that would not start, once
   ToolsHost* _upHost = nullptr;       // for the progress callback
+  ToolsHost* _fontHost = nullptr;     // the font page's preview face, let go on back()
 };

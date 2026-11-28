@@ -8651,19 +8651,9 @@ int main() {
     g_dumpEnabled = false;
     toybox.openSettings();
     tapAct(setui::ACT_FONT);
-    if (toybox.hostSettings().hostPage() != 7) {
-      printf("FONT PAGE FAIL: the row did not open the page\n");
-      abort();
-    }
-    g_dumpEnabled = true;
-    setScreen("settings_font_who");
-    stickyHost.refresh(true);
-    g_dumpEnabled = false;
-
-    // The device's own face first: row 0 of the five.
-    tapRect(setui::fontWhoRect(ToolsHost::FONT_DEVICE));
+    // d29: one page -- tabs, a preview, the faces -- opened on The device.
     if (toybox.hostSettings().hostPage() != 8) {
-      printf("FONT PAGE FAIL: the device row did not open the family list\n");
+      printf("FONT PAGE FAIL: the row did not open the page\n");
       abort();
     }
     g_dumpEnabled = true;
@@ -8727,8 +8717,11 @@ int main() {
 
     // An app's face is a different slot, remembered under its own key, and it
     // must NOT become the device's face -- the whole point of the split.
-    toybox.hostSettings().back();  // back to the five rows
-    tapRect(setui::fontWhoRect(ToolsHost::FONT_READER));
+    tapRect(setui::fontWhoRect(ToolsHost::FONT_READER));  // the Books tab
+    g_dumpEnabled = true;
+    setScreen("settings_font_books");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
     tapRect(setui::fontRect(stickyHost.typefaceCount()));
     char forBooks[32] = "";
     prefs.getString("font_ep", forBooks, sizeof(forBooks));
@@ -8738,14 +8731,13 @@ int main() {
              stickyHost.fontFor(ToolsHost::FONT_DEVICE));
       abort();
     }
-    // Choosing it does not load it -- an app's face arrives when the app does.
+    // The preview wears it while the page is up; leaving the page lets it
+    // go -- an app's face then arrives when the app does.
+    toybox.hostSettings().back();
     if (gfx::cardFaceLive(true)) {
-      printf("FONT PAGE FAIL: the book face loaded before any book was opened\n");
+      printf("FONT PAGE FAIL: the preview's face stayed loaded after the page\n");
       abort();
     }
-    // ...and the shell loads it when the reader opens, then drops it on the
-    // way back to the hub.
-    toybox.hostSettings().back();
     toybox.goHub();
     toybox.hostHub().goHome();
     toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);  // the STUDY drawer

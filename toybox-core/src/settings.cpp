@@ -286,7 +286,9 @@ bool SettingsScreen::back() {
   }
   // The picture list was opened from the lock screen page, so it goes back
   // there rather than all the way out; every other page came from the top.
-  _page = _page == 5 ? 1 : (_page == 8 ? 7 : 0);
+  // The font page held the preview's face resident: let it go.
+  if (_page == 8 && _fontHost) _fontHost->fontLeave();
+  _page = _page == 5 ? 1 : 0;
   _note = nullptr;
   return true;
 }
@@ -679,108 +681,121 @@ void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
 // it back" is the same kind of choice as "use that one", and a REMOVE off to
 // one side would say otherwise.
 void SettingsScreen::enterFont(ToolsHost& host) {
+  _fontHost = &host;
   _fontN = (int8_t)host.fontFamilies(_fontNames, setui::FONT_MAX);
   _fontPage = 0;
+  // The preview draws in this slot's face: load it now, once, rather than at
+  // every repaint -- a card face is megabytes.
+  host.fontEnter(_fontSlot);
 }
 
-// Which text is being dressed. Five faces: the one the firmware talks in, and
-// one for each app that shows the owner's own words. An app's face covers the
-// book, the note, the card, the recipe -- never the menus around them, so
-// leaving an app never leaves the firmware wearing its clothes.
 namespace {
 struct FontWho {
   int slot;
+  const char* tab;
   const char* name;
-  const char* what;
 };
 const FontWho kFontWho[ToolsHost::FONT_SLOTS] = {
-    {ToolsHost::FONT_DEVICE, "The device", "menus, labels, every screen Toybox draws"},
-    {ToolsHost::FONT_READER, "Books", "the page you read, not the shelf"},
-    {ToolsHost::FONT_NOTES, "Notes", "what you wrote, not the list"},
-    {ToolsHost::FONT_CARDS, "Flashcards", "what is on the card"},
-    {ToolsHost::FONT_RECIPES, "Recipes", "the step you are cooking"},
+    {ToolsHost::FONT_DEVICE, "The device", "THE DEVICE"},
+    {ToolsHost::FONT_READER, "Books", "BOOKS"},
+    {ToolsHost::FONT_NOTES, "Notes", "NOTES"},
+    {ToolsHost::FONT_CARDS, "Cards", "FLASHCARDS"},
+    {ToolsHost::FONT_RECIPES, "Recipes", "RECIPES"},
 };
+// What each face is shown with: a line that has Thai, Latin and a number.
+constexpr const char* kFontSample = "\xe0\xb8\xaa\xe0\xb8\xa7\xe0\xb8\xb1\xe0\xb8\xaa\xe0\xb8\x94"
+                                    "\xe0\xb8\xb5 \xc2\xb7 Hello \xc2\xb7 Xin ch\xc3\xa0o 123";
 }  // namespace
 
-void SettingsScreen::renderFontWho(ToolsHost& host, ToolsCanvas& c) {
-  using namespace setui;
-  drawTopBar(c, "FONT");
-  c.textCentered(SCREEN_W / 2, 68, "Anything not chosen is the built-in face,", TS_SMALL, true);
-  c.textCentered(SCREEN_W / 2, 94, "which also fills in Thai and Chinese underneath.", TS_SMALL,
-                 true);
-
-  for (int i = 0; i < ToolsHost::FONT_SLOTS; i++) {
-    const TRect r = fontWhoRect(i);
-    const char* fam = host.fontFor(kFontWho[i].slot);
-    c.text(r.x + 12, r.y + 6, kFontWho[i].name, TS_MED, true);
-    c.textClipped(r.x + 12, r.y + 40, r.w - 160, kFontWho[i].what, TS_SMALL, true);
-    const char* value = fam[0] ? fam : host.typefaceName(0);
-    const int vw = c.textWidth(value, TS_MED, true);
-    c.text(r.x + r.w - 34 - vw, r.y + 6, value, TS_MED, true, true);
-    const int cy = r.y + 18;
-    c.drawLine(r.x + r.w - 22, cy - 8, r.x + r.w - 14, cy, 2, true);
-    c.drawLine(r.x + r.w - 14, cy, r.x + r.w - 22, cy + 8, 2, true);
-    if (i < ToolsHost::FONT_SLOTS - 1) c.fillRect(r.x, r.y + r.h, r.w, 1, true);
-  }
-  // Said here, once, under all five rows: it is a consequence of choosing a
-  // card face rather than a hazard of it, and it applies to whichever row was
-  // just tapped. A warning on the picker itself would arrive after the
-  // decision and read as a hazard.
-  c.fillRect(16, 700, SCREEN_W - 32, 1, true);
-  // d28: shorter, so a wider face (Prompt) keeps it inside the panel.
-  c.textCentered(SCREEN_W / 2, 716, "A card face is read from the card", TS_SMALL, true);
-  c.textCentered(SCREEN_W / 2, 744, "each time, so its app opens slower.", TS_SMALL, true);
-  c.textCentered(SCREEN_W / 2, 776, "It never changes the menus.", TS_SMALL, true);
-}
-
-bool SettingsScreen::tapFontWho(ToolsHost& host, int x, int y) {
-  using namespace setui;
-  for (int i = 0; i < ToolsHost::FONT_SLOTS; i++) {
-    if (!fontWhoRect(i).hit(x, y)) continue;
-    host.beep(1);
-    _fontSlot = (int8_t)kFontWho[i].slot;
-    enterFont(host);
-    _page = 8;
-    host.refresh(true);  // reading the card took the panel's bus with it
-    return false;
-  }
-  return false;
-}
-
+// d29 (kit "Settings, Font"): one page instead of two. The tabs say whose
+// text; the preview is that text's face; the rows are the faces, built-in
+// ones each drawn in itself, then the card's families.
 void SettingsScreen::renderFont(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
-  drawTopBar(c, "FONT", false, "BACK");
-  const FontWho& who = kFontWho[_fontSlot < ToolsHost::FONT_SLOTS ? _fontSlot : 0];
-  c.textTracked(16, 56, who.name, TS_SMALL, true, false, 1);
-  c.fillRect(16, 78, SCREEN_W - 32, 1, true);
-  c.textCentered(SCREEN_W / 2, 92, who.what, TS_SMALL, true);
-
-  // The built-in faces first, by name -- they are always there, card or not
-  // -- then whatever the card has. The first built-in is the default, stored
-  // as "", so it is the one ticked when nothing has been chosen.
-  const int builtIns = host.typefaceCount();
-  const int cardN = _fontN > 0 ? _fontN : 0;
-  const int total = builtIns + cardN;
-  const int pages = (total + FONT_PER - 1) / FONT_PER;
-  const char* chosen = host.fontFor(_fontSlot);
-  for (int k = 0; k < FONT_PER; k++) {
-    const int idx = _fontPage * FONT_PER + k;
-    if (idx >= total) break;
-    const TRect r = fontRect(k);
-    const bool builtIn = idx < builtIns;
-    const char* name = builtIn ? host.typefaceName(idx) : _fontNames[idx - builtIns];
-    const bool on = idx == 0 ? !chosen[0] : strcmp(chosen, name) == 0;
-    c.text(r.x + 12, r.y + (r.h - c.textHeight(TS_MED)) / 2, name, TS_MED, true, on);
-    if (on) {
-      // The same tick the app list uses, so "this is the one" reads the same
-      // way on both pages.
-      const int cy = r.y + r.h / 2;
-      c.drawLine(r.x + r.w - 44, cy, r.x + r.w - 34, cy + 10, 3, true);
-      c.drawLine(r.x + r.w - 34, cy + 10, r.x + r.w - 14, cy - 10, 3, true);
+  drawTopBar(c, "FONT");
+  const int slot = _fontSlot < ToolsHost::FONT_SLOTS ? _fontSlot : 0;
+  const int tabOn = fontTabOf(slot);
+  for (int t = 0; t < FONT_TABS; t++) {
+    const TRect r = fontTabRect(t);
+    const char* label = t < 3 ? kFontWho[t].tab : (tabOn == 3 ? kFontWho[slot].tab : "More...");
+    if (t == tabOn) {
+      c.fillRect(r.x, r.y, r.w, r.h, true);
+      c.textInBox(r.x, r.y, r.w, r.h, label, TS_SMALL, false, true);
+    } else {
+      c.drawRect(r.x, r.y, r.w, r.h, 2, true);
+      c.textInBox(r.x, r.y, r.w, r.h, label, TS_SMALL, true);
     }
-    if (k < FONT_PER - 1 && idx < total - 1) c.fillRect(r.x, r.y + r.h - 1, r.w, 1, true);
   }
 
+  // The preview, in the face this text wears now.
+  const char* chosen = host.fontFor(slot);
+  const char* shown = chosen[0] ? chosen : host.typefaceName(0);
+  {
+    const TRect p = FONT_PREVIEW;
+    c.fillRect(p.x + 5, p.y + 5, p.w, p.h, true);  // the kit's offset shadow
+    c.fillRect(p.x, p.y, p.w, p.h, false);
+    c.drawRect(p.x, p.y, p.w, p.h, 2, true);
+    char head[48];
+    snprintf(head, sizeof(head), "PREVIEW \xc2\xb7 %s", shown);
+    for (char* q = head; *q; q++)
+      if (*q >= 'a' && *q <= 'z') *q = (char)(*q - 32);
+    c.textClipped(p.x + 14, p.y + 10, p.w - 28, head, TS_SMALL, true, true);
+    c.fillRect(p.x + 14, p.y + 40, p.w - 28, 1, true);
+    host.fontContent(true);
+    c.textClipped(p.x + 14, p.y + 48, p.w - 28,
+                  "\xe0\xb8\xad\xe0\xb9\x88\xe0\xb8\xb2\xe0\xb8\x99\xe0\xb9\x80\xe0\xb8\xa5\xe0\xb9\x88"
+                  "\xe0\xb8\x99\xe0\xb8\x81\xe0\xb9\x88\xe0\xb8\xad\xe0\xb8\x99\xe0\xb8\x99\xe0\xb8\xad"
+                  "\xe0\xb8\x99",
+                  TS_MED, true, true);
+    c.textClipped(p.x + 14, p.y + 82, p.w - 28, "The quick brown fox jumps over", TS_MED, true);
+    c.textClipped(p.x + 14, p.y + 114, p.w - 28, "the lazy dog. Ti\xe1\xba\xbfng Vi\xe1\xbb\x87t.", TS_MED,
+                  true);
+    host.fontContent(false);
+  }
+
+  // The built-in faces, each a line in itself; the chosen row is black.
+  const int builtIns = host.typefaceCount() < FONT_BI_MAX ? host.typefaceCount() : FONT_BI_MAX;
+  c.textTracked(16, FONT_BI_HEAD, "BUILT IN", TS_SMALL, true, true, 1);
+  c.fillRect(16, FONT_BI_HEAD + 24, SCREEN_W - 32, 1, true);
+  for (int i = 0; i < builtIns; i++) {
+    const TRect r = fontRect(i, builtIns);
+    const char* name = host.typefaceName(i);
+    const bool on = i == 0 ? !chosen[0] : strcmp(chosen, name) == 0;
+    if (on) c.fillRect(r.x - 16, r.y, r.w + 32, r.h, true);
+    char lbl[48];
+    snprintf(lbl, sizeof(lbl), "%s%s", name, i == 0 ? "  default" : "");
+    c.text(r.x, r.y + 4, lbl, TS_SMALL, !on, true);
+    host.typefaceDraw(i);
+    c.textClipped(r.x, r.y + 30, r.w - 40, kFontSample, TS_MED, !on);
+    host.fontContent(false);
+    if (on) {
+      const int cy = r.y + r.h / 2;
+      c.drawLine(r.x + r.w - 30, cy, r.x + r.w - 20, cy + 10, 3, false);
+      c.drawLine(r.x + r.w - 20, cy + 10, r.x + r.w, cy - 10, 3, false);
+    } else {
+      c.fillRect(r.x, r.y + r.h + 1, r.w, 1, true);
+    }
+  }
+
+  // The card's families: names only -- drawing each in itself would read
+  // megabytes per row. The preview shows one once it is chosen.
+  c.textTracked(16, FONT_CARD_HEAD, "ON THE CARD", TS_SMALL, true, true, 1);
+  c.fillRect(16, FONT_CARD_HEAD + 24, SCREEN_W - 32, 1, true);
+  const int cardN = _fontN > 0 ? _fontN : 0;
+  const int pages = (cardN + FONT_PER - 1) / FONT_PER;
+  for (int k = 0; k < FONT_PER; k++) {
+    const int idx = _fontPage * FONT_PER + k;
+    if (idx >= cardN) break;
+    const TRect r = fontRect(builtIns + k, builtIns);
+    const char* name = _fontNames[idx];
+    const bool on = strcmp(chosen, name) == 0;
+    if (on) c.fillRect(r.x - 16, r.y, r.w + 32, r.h, true);
+    c.text(r.x, r.y + (r.h - c.textHeight(TS_MED)) / 2, name, TS_MED, !on, true);
+    const char* tag = "card";
+    c.text(r.x + r.w - c.textWidth(tag, TS_SMALL), r.y + (r.h - c.textHeight(TS_SMALL)) / 2, tag,
+           TS_SMALL, !on);
+    if (!on) c.fillRect(r.x, r.y + r.h + 1, r.w, 1, true);
+  }
   if (pages > 1) {
     char buf[24];
     snprintf(buf, sizeof(buf), "%d / %d", _fontPage + 1, pages);
@@ -794,29 +809,34 @@ void SettingsScreen::renderFont(ToolsHost& host, ToolsCanvas& c) {
       c.button(n.x, n.y, n.w, n.h, "Next >", false, TS_SMALL);
     }
   }
-
   if (_fontN <= 0) {
-    // Below the built-in rows, which are always there.
-    const int y0 = fontRect(builtIns).y + 24;
-    c.textCentered(SCREEN_W / 2, y0, _fontN < 0 ? "no card found" : "no fonts on the card",
-                   TS_MED, true);
-    c.textCentered(SCREEN_W / 2, y0 + 44, "A family is a folder of .cpfont files:", TS_SMALL,
-                   true);
-    c.textCentered(SCREEN_W / 2, y0 + 76, "/.fonts/Bitter/Bitter_12.cpfont", TS_SMALL, true,
-                   true);
-    c.textCentered(SCREEN_W / 2, y0 + 116, "/fonts works too, and so do the files", TS_SMALL,
-                   true);
-    c.textCentered(SCREEN_W / 2, y0 + 148, "lying loose in either folder.", TS_SMALL, true);
-    c.textCentered(SCREEN_W / 2, y0 + 196, "github.com/uxjulia/crossink-fonts", TS_SMALL, true,
-                   true);
+    const int y0 = FONT_CARD_Y0 + 6;
+    c.text(16, y0, _fontN < 0 ? "No card found." : "No fonts on the card yet.", TS_MED, true);
+    c.text(16, y0 + 40, "Put a family's folder in /fonts:", TS_SMALL, true);
+    c.text(16, y0 + 68, "/fonts/Literata/Literata_10.cpfont", TS_SMALL, true, true);
   }
+  if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
 }
 
 bool SettingsScreen::tapFont(ToolsHost& host, int x, int y) {
   using namespace setui;
-  const int builtIns = host.typefaceCount();
-  const int total = builtIns + (_fontN > 0 ? _fontN : 0);
-  const int pages = (total + FONT_PER - 1) / FONT_PER;
+  _note = nullptr;
+  // The tabs: whose text. More... goes to Flashcards, then Recipes and back.
+  for (int t = 0; t < FONT_TABS; t++) {
+    if (!fontTabRect(t).hit(x, y)) continue;
+    int slot = t;
+    if (t == 3) slot = _fontSlot == ToolsHost::FONT_CARDS ? ToolsHost::FONT_RECIPES : ToolsHost::FONT_CARDS;
+    if (slot == _fontSlot) return false;
+    host.beep(0);
+    _fontSlot = (int8_t)slot;
+    host.fontEnter(_fontSlot);
+    // Loading a card face takes the panel's bus with it: draw from nothing.
+    host.refresh(true);
+    return false;
+  }
+  const int builtIns = host.typefaceCount() < FONT_BI_MAX ? host.typefaceCount() : FONT_BI_MAX;
+  const int cardN = _fontN > 0 ? _fontN : 0;
+  const int pages = (cardN + FONT_PER - 1) / FONT_PER;
   if (pages > 1 && y >= fontPagerY()) {
     if (_fontPage > 0 && fontPagerPrev().hit(x, y)) {
       _fontPage--;
@@ -830,24 +850,24 @@ bool SettingsScreen::tapFont(ToolsHost& host, int x, int y) {
     }
     return false;
   }
-  for (int k = 0; k < FONT_PER; k++) {
+  const char* pick = nullptr;
+  for (int i = 0; i < builtIns && !pick; i++)
+    if (fontRect(i, builtIns).hit(x, y)) pick = i == 0 ? "" : host.typefaceName(i);
+  for (int k = 0; k < FONT_PER && !pick; k++) {
     const int idx = _fontPage * FONT_PER + k;
-    if (idx >= total) break;
-    if (!fontRect(k).hit(x, y)) continue;
-    host.beep(1);
-    const char* pick = idx == 0          ? ""
-                       : idx < builtIns ? host.typefaceName(idx)
-                                        : _fontNames[idx - builtIns];
-    if (!host.fontSet(_fontSlot, pick)) {
-      _note = "that family could not be read";
-      return true;
-    }
-    // Every glyph on the panel just changed, and reading the card took the
-    // panel's bus with it. Nothing about this screen can be drawn as a
-    // difference from what was there.
-    host.refresh(true);
-    return false;
+    if (idx >= cardN) break;
+    if (fontRect(builtIns + k, builtIns).hit(x, y)) pick = _fontNames[idx];
   }
+  if (!pick) return false;
+  host.beep(1);
+  if (!host.fontSet(_fontSlot, pick)) {
+    _note = "that family could not be read";
+    return true;
+  }
+  host.fontEnter(_fontSlot);  // the preview wears it at once
+  // Every glyph on the panel may have changed, and reading the card took the
+  // panel's bus with it.
+  host.refresh(true);
   return false;
 }
 
@@ -1037,10 +1057,6 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
   }
   if (_page == 6) {
     renderClock(host, c);
-    return;
-  }
-  if (_page == 7) {
-    renderFontWho(host, c);
     return;
   }
   if (_page == 9) {
@@ -1669,7 +1685,6 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
   if (_page == 22) return tapHomeStyle(host, x, y);
   if (_page == 4) return tapFiles(host, x, y);
   if (_page == 6) return tapClock(host, x, y);
-  if (_page == 7) return tapFontWho(host, x, y);
   if (_page == 8) return tapFont(host, x, y);
   if (_page == 9) return tapUpdate(host, x, y);
 
@@ -1734,7 +1749,9 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
 
   if (rowHit(ACT_FONT)) {
     host.beep(1);
-    _page = 7;
+    _fontSlot = ToolsHost::FONT_DEVICE;
+    enterFont(host);
+    _page = 8;
     // Reading the card takes the panel's bus with it, so what comes back has
     // to be drawn from nothing rather than from a difference.
     host.refresh(true);

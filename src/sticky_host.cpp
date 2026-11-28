@@ -453,6 +453,11 @@ bool StickyHost::faceSizeSet(int i) {
   return true;
 }
 
+void StickyHost::typefaceDraw(int n) {
+  gfx::contentFace(false);
+  gfx::setTypeface(n);
+}
+
 void StickyHost::fontContent(bool on) {
   gfx::contentFace(on);
   // The baked cut belongs to the same choice as the card family: an app set to

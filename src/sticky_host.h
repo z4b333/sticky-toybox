@@ -134,6 +134,7 @@ class StickyHost : public ToolsHost {
   // d24: two built in. Literata left the firmware (170 KB); a stored
   // "Literata" now names a card family, which the card may carry.
   int typefaceCount() const override { return 2; }
+  void typefaceDraw(int n) override;
   // d25: the second is Prompt, in IBM Plex Sans's place; a stored "IBM Plex
   // Sans" is read as Prompt (sticky_host.cpp).
   const char* typefaceName(int n) const override { return n == 1 ? "Prompt" : "Noto Sans"; }
