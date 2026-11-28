@@ -3341,10 +3341,23 @@ int main() {
       printf("LOCK FAIL: REMOVE left the lock picture behind\n");
       abort();
     }
+    tapRect(setui::wallRect(0));  // choose mountains.tbi again...
     tapRect(setui::lockPhoneRect());
     if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "NOTES") != 0) {
       printf("LOCK FAIL: the phone line did not open the notes pairing\n");
       abort();
+    }
+    {
+      // d43 (owner): ...then a picture from the phone. The card file stays
+      // what it was, and Settings must stop naming it as the one in use.
+      nweb::g_hostPic = lockimg::PATH;
+      toybox.tick();
+      char src[40] = "";
+      stickyHost.prefs().getString("lk_src", src, sizeof(src));
+      if (src[0]) {
+        printf("LOCK FAIL: a phone picture left the card file '%s' named as in use\n", src);
+        abort();
+      }
     }
     toybox.goHub();
     toybox.openSettings();  // back into settings...

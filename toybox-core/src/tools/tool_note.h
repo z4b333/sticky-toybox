@@ -244,6 +244,12 @@ class NoteTool : public ToolApp {
     if (_screen == Screen::Orient) return tickOrient();
     if (_screen != Screen::Pair) return;
     _net.loop();
+    // d43 (owner): a picture from the phone lives in the device's own memory,
+    // not on the card. Forget the card file's name Settings remembers for that
+    // slot, or its page goes on ticking that file as the one in use -- which
+    // reads as if the phone's picture had replaced it.
+    if (const char* pic = _net.takePicture())
+      prefs().remove(strcmp(pic, lockimg::PATH) == 0 ? "lk_src" : "wp_src");
     // The moment a phone is on the access point, step two is the useful screen
     // and step one is a picture of a thing already done. The device can see
     // this, so it should not be asking.

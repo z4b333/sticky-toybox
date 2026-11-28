@@ -16,8 +16,17 @@ namespace nweb {
 
 #ifdef TOYBOX_HOST
 
+// Preview scaffolding: a phone picture "arrives" on the next loop.
+inline const char* g_hostPic = nullptr;
+
 class NoteServer {
  public:
+  // d43: which picture file a phone just replaced, once; nullptr otherwise.
+  const char* takePicture() {
+    const char* p = _picNew;
+    _picNew = nullptr;
+    return p;
+  }
   bool start() { return _portal.begin(); }
   bool startHome(Preferences& pr, const char* path) { return _portal.beginHome(pr, path); }
   bool home() const { return _portal.home(); }
@@ -27,6 +36,10 @@ class NoteServer {
   // Preview scaffolding: a phone joins on the first poll and posts a note a
   // couple of polls later, which is the order it happens in.
   void loop() {
+    if (g_hostPic) {
+      _picNew = g_hostPic;
+      g_hostPic = nullptr;
+    }
     _ticks++;
     if (_ticks >= 1) _portal.hostSetClient(true);
     if (_ticks == 3) fakeResult("shopping", 214);
@@ -49,6 +62,7 @@ class NoteServer {
 
  private:
   portal::Portal _portal;
+  const char* _picNew = nullptr;
   bool _received = false;
   int _bytes = 0, _ticks = 0;
   char _last[note::NAME_LEN + 1] = {};
@@ -108,6 +122,14 @@ class NoteServer {
   }
 
  public:
+  // d43 (owner): which picture file a phone just replaced, once. The tool
+  // clears the card file's name the settings page remembers, so the page
+  // stops showing that file as the one in use.
+  const char* takePicture() {
+    const char* p = _picNew;
+    _picNew = nullptr;
+    return p;
+  }
   void stop() { _portal.end(); }
   void loop() { _portal.loop(); }
 
@@ -158,6 +180,7 @@ class NoteServer {
       // A fresh phone picture for the lock screen replaces a grey one taken
       // from a card .bmp: one picture, whichever way it last arrived.
       if (_picOk && strcmp(_picPath, lockimg::PATH) == 0) tfs::remove(lockimg::G2_PATH);
+      if (_picOk) _picNew = _picPath;
     } else {
       if (_picFile) _picFile.close();
       tfs::remove(_picPath);
@@ -212,6 +235,7 @@ class NoteServer {
   bool _picOk = false;
   uint32_t _picLen = 0;
   const char* _picPath = lockimg::PATH;
+  const char* _picNew = nullptr;
   File _picFile;
   int _bytes = 0;
   char _last[note::NAME_LEN + 1] = {};
