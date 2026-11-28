@@ -66,8 +66,10 @@ enum Empty : uint8_t {
 // from COVER to PAGE. A device still set to it is moved to GOODBYE on load.
 // d40 (owner): Last page is no longer offered (a stored one becomes Cover on
 // page); Reading card and Coming up are new.
-inline constexpr uint8_t kEmptyOffered[] = {EMPTY_PICTURE, EMPTY_GOODBYE, EMPTY_COVER, EMPTY_COVER_ON_PAGE,
-                                            EMPTY_COVER_INK, EMPTY_READING, EMPTY_COMING};
+// d41 (owner): Cover, On page and See-thru are one style, Cover, with a Size
+// choice on the settings page; the stored value is still the one of the three.
+inline constexpr uint8_t kEmptyOffered[] = {EMPTY_PICTURE, EMPTY_GOODBYE, EMPTY_COVER, EMPTY_READING,
+                                            EMPTY_COMING};
 inline constexpr int EMPTY_COUNT = (int)(sizeof(kEmptyOffered) / sizeof(kEmptyOffered[0]));
 inline constexpr uint8_t EMPTY_FIRST = EMPTY_PICTURE;
 inline constexpr uint8_t EMPTY_LAST = EMPTY_COMING;
@@ -75,10 +77,13 @@ inline constexpr uint8_t EMPTY_LAST = EMPTY_COMING;
 inline bool overPage(uint8_t e) { return e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK; }
 // Every mode that shows the book's cover, and needs it copied for the lock.
 inline bool usesCover(uint8_t e) {
-  return e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK;
+  return e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK || e == EMPTY_READING;
 }
 inline uint8_t emptyAt(int i) { return kEmptyOffered[i < 0 ? 0 : (i >= EMPTY_COUNT ? 0 : i)]; }
+// The three sizes of the one Cover style.
+inline bool coverMode(uint8_t e) { return e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK; }
 inline int emptyIndexOf(uint8_t v) {
+  if (v == EMPTY_COVER_ON_PAGE || v == EMPTY_COVER_INK) v = EMPTY_COVER;
   for (int i = 0; i < EMPTY_COUNT; i++)
     if (kEmptyOffered[i] == v) return i;
   return 1;  // GOODBYE's place
@@ -124,6 +129,9 @@ struct Config {
   // there is no answer that suits both. Softened by default -- half was the
   // first guess and the owner found it too pale.
   uint8_t pageDim = PAGE_SOFT;
+  // d41 (owner): See-thru lays your picture's ink over the page instead of
+  // the cover's.
+  bool inkPicture = false;
 };
 
 inline Config load(Preferences& p) {
@@ -150,6 +158,7 @@ inline Config load(Preferences& p) {
   c.wake = (uint8_t)p.getInt("ls_wake", WAKE_NOTE);
   if (c.wake > WAKE_APP) c.wake = WAKE_NOTE;
   c.pageDim = (uint8_t)p.getInt("ls_pdim", PAGE_SOFT);
+  c.inkPicture = p.getBool("ls_inkpic", false);
   if (c.pageDim > PAGE_GHOST) c.pageDim = PAGE_SOFT;
   return c;
 }
@@ -164,6 +173,7 @@ inline void save(Preferences& p, const Config& c) {
   p.putInt("ls_pinrot", c.pinRotation);
   p.putInt("ls_wake", c.wake);
   p.putInt("ls_pdim", c.pageDim);
+  p.putBool("ls_inkpic", c.inkPicture);
 }
 
 // The live copy. The settings page writes NVS and updates this in the same

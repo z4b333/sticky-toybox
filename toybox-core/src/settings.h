@@ -305,17 +305,27 @@ enum LockRow : int {
 // page, the picture's row under them.
 // d40: seven faces, four to a row; the page-text row (for the two faces over
 // the page) under them, then the picture's row.
-inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 620, 210, 282, 900, 900, 900};
-inline constexpr int LOCK_ROW_H[LR_COUNT] = {56, 440, 56, 56, 62, 0, 0, 0};
-inline constexpr int PAGE_TEXT_Y = 548, PAGE_TEXT_H = 56, PAGE_SEG_W = 76;
+// d41: five styles in one row; under them the Cover style's own rows (Size,
+// what See-thru shows, Page text), then the picture's row, then a note.
+inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 480, 210, 282, 900, 900, 900};
+inline constexpr int LOCK_ROW_H[LR_COUNT] = {56, 180, 56, 56, 62, 0, 0, 0};
+inline constexpr int COVER_SIZE_Y = 296, INK_SRC_Y = 356, PAGE_TEXT_Y = 416, PAGE_TEXT_H = 56, PAGE_SEG_W = 76;
+inline constexpr int LOCK_NOTE_Y = 556;
 inline TRect pageTextChip(int k) {
   return TRect{LOCK_X + LOCK_W - 4 * PAGE_SEG_W + k * PAGE_SEG_W, PAGE_TEXT_Y + 6, PAGE_SEG_W, 44};
+}
+inline constexpr int SIZE_SEG_W = 100;
+inline TRect coverSizeChip(int k) {  // Full, On page, See-thru
+  return TRect{LOCK_X + LOCK_W - 3 * SIZE_SEG_W + k * SIZE_SEG_W, COVER_SIZE_Y + 6, SIZE_SEG_W, 44};
+}
+inline TRect inkSrcChip(int k) {  // Cover, Picture
+  return TRect{LOCK_X + LOCK_W - 2 * SIZE_SEG_W + k * SIZE_SEG_W, INK_SRC_Y + 6, SIZE_SEG_W, 44};
 }
 inline TRect lockRect(int i) { return TRect{LOCK_X, LOCK_ROW_Y[i], LOCK_W, LOCK_ROW_H[i]}; }
 
 inline constexpr int CHIP_GAP = 6;
 // The empty-panel tiles: two rows of three (v2, six faces).
-inline constexpr int LOCK_TILE_COLS = 4, LOCK_TILE_H = 212, LOCK_TILE_GAP = 10;
+inline constexpr int LOCK_TILE_COLS = 5, LOCK_TILE_H = 180, LOCK_TILE_GAP = 7;
 inline TRect chipRect(int i) {
   const TRect r = lockRect(LR_EMPTY);
   const int w = (r.w - (LOCK_TILE_COLS - 1) * LOCK_TILE_GAP) / LOCK_TILE_COLS;

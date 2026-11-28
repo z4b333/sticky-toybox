@@ -301,6 +301,10 @@ void powerOff(bool lowBattery = false, bool announce = false) {
     epd.setRotation(0);
     switch (lock::config().empty) {
       case lock::EMPTY_COVER_INK:
+        // d41 (owner): See-thru can lay your picture's ink on the page instead.
+        if (lock::config().inkPicture && lockimg::drawOver(c)) break;
+        bthumb::drawOverPage(c, lock::config().empty);
+        break;
       case lock::EMPTY_COVER_ON_PAGE:
         bthumb::drawOverPage(c, lock::config().empty);
         break;

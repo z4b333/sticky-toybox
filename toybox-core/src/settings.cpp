@@ -1764,7 +1764,7 @@ void lockThumb(ToolsCanvas& c, uint8_t v, int x, int y, int w, int h) {
         c.fillRect(ix, yy, iw - ((k * 7) % 4) * 6, 3, true);
       break;
     case lock::EMPTY_READING: {  // a cover, two lines, a bar, the black streak band
-      const int cw = w * 2 / 5, ch = cw * 5 / 3, cx0 = x + (w - cw) / 2, cy0 = y + 12;
+      const int cw = w * 3 / 5, ch = cw * 5 / 3, cx0 = x + (w - cw) / 2, cy0 = y + 8;
       c.drawRect(cx0, cy0, cw, ch, 2, true);
       for (int d = 4; d < cw + ch; d += 6)
         c.drawLine(cx0 + (d < cw ? d : cw - 1), cy0 + (d < cw ? 0 : d - cw), cx0 + (d < ch ? 0 : d - ch),
@@ -1826,18 +1826,16 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
   for (int k = 0; k < lock::EMPTY_COUNT; k++) {
     const uint8_t v = lock::emptyAt(k);
     const TRect t = chipRect(k);
-    const bool on = _lock.empty == v;
+    const bool on = _lock.empty == v || (v == lock::EMPTY_COVER && lock::coverMode(_lock.empty));
     const int th = t.h - 34;
     lockThumb(c, v, t.x, t.y, t.w, th);
     if (on) c.drawRect(t.x - 2, t.y - 2, t.w + 4, th + 4, 2, true);
     // d40: four to a row, so the tiles wear short names.
-    const char* name = v == lock::EMPTY_PICTURE         ? "Picture"
-                       : v == lock::EMPTY_COVER         ? "Cover"
-                       : v == lock::EMPTY_COVER_ON_PAGE ? "On page"
-                       : v == lock::EMPTY_COVER_INK     ? "See-thru"
-                       : v == lock::EMPTY_READING       ? "Reading"
-                       : v == lock::EMPTY_COMING        ? "Coming up"
-                                                        : "Goodbye";
+    const char* name = v == lock::EMPTY_PICTURE   ? "Picture"
+                       : v == lock::EMPTY_COVER   ? "Cover"
+                       : v == lock::EMPTY_READING ? "Reading"
+                       : v == lock::EMPTY_COMING  ? "Calendar"
+                                                  : "Logo";
     // d40: four to a row -- the name may use the gap, and is clipped there.
     const int maxW = t.w + LOCK_TILE_GAP - 2;
     int lw = c.textWidth(name, TS_SMALL, true);
@@ -1847,8 +1845,23 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
     if (on) c.fillRect(lx - 4, ly - 2, lw + 8, c.textHeight(TS_SMALL) + 4, true);
     c.textClipped(lx, ly, lw, name, TS_SMALL, !on, true);
   }
+  if (lock::coverMode(_lock.empty)) {
+    // d41 (owner): the one Cover style's size -- the whole screen, 3/5 over
+    // the page you are reading, or its ink straight on the page.
+    c.text(LOCK_X + 4, COVER_SIZE_Y + 2, "Size", TS_MED, true);
+    c.textClipped(LOCK_X + 4, COVER_SIZE_Y + 30, coverSizeChip(0).x - LOCK_X - 12, "of the cover", TS_SMALL, true);
+    static const char* kSize[3] = {"Full", "On page", "See-thru"};
+    static const uint8_t kMode[3] = {lock::EMPTY_COVER, lock::EMPTY_COVER_ON_PAGE, lock::EMPTY_COVER_INK};
+    for (int k = 0; k < 3; k++) segment(c, coverSizeChip(k), kSize[k], _lock.empty == kMode[k], false);
+  }
+  if (_lock.empty == lock::EMPTY_COVER_INK) {
+    c.text(LOCK_X + 4, INK_SRC_Y + 2, "Shows", TS_MED, true);
+    c.textClipped(LOCK_X + 4, INK_SRC_Y + 30, inkSrcChip(0).x - LOCK_X - 12, "at full size", TS_SMALL, true);
+    segment(c, inkSrcChip(0), "Cover", !_lock.inkPicture, false);
+    segment(c, inkSrcChip(1), "Picture", _lock.inkPicture, false);
+  }
   if (lock::overPage(_lock.empty)) {
-    // d40 (owner): how strong the page's text stays behind the cover.
+    // d40 (owner): how strong the page's text stays behind it.
     c.text(LOCK_X + 4, PAGE_TEXT_Y + 2, "Page text", TS_MED, true);
     c.textClipped(LOCK_X + 4, PAGE_TEXT_Y + 30, pageTextChip(0).x - LOCK_X - 12, "how strong", TS_SMALL, true);
     static const char* kDim[lock::PAGE_DIM_COUNT] = {"Full", "Soft", "Half", "Faint"};
@@ -1875,18 +1888,19 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
     const char* l1 = nullptr;
     const char* l2 = nullptr;
     if (lock::overPage(e)) {
-      l1 = "Over the page you are reading.";
-      l2 = "Not in a book when it sleeps? Your picture.";
+      l1 = e == lock::EMPTY_COVER_INK && _lock.inkPicture ? "Your picture over your open book's page."
+                                                           : "The cover over your open book's page.";
+      l2 = "No book open? It shows your picture.";
     } else if (e == lock::EMPTY_COVER || e == lock::EMPTY_READING) {
-      l1 = "The book you read last.";
-      l2 = "No book yet? Your picture shows instead.";
+      l1 = "Shows the book you read last.";
+      l2 = "No book yet? It shows your picture.";
     } else if (e == lock::EMPTY_COMING) {
       l1 = "Today and the next six days,";
       l2 = "from the Calendar app.";
     }
     if (l1) {
-      c.textClipped(LOCK_X + 4, 694, LOCK_W - 8, l1, TS_SMALL, true);
-      c.textClipped(LOCK_X + 4, 694 + c.textHeight(TS_SMALL) + 4, LOCK_W - 8, l2, TS_SMALL, true);
+      c.textClipped(LOCK_X + 4, LOCK_NOTE_Y, LOCK_W - 8, l1, TS_SMALL, true);
+      c.textClipped(LOCK_X + 4, LOCK_NOTE_Y + c.textHeight(TS_SMALL) + 4, LOCK_W - 8, l2, TS_SMALL, true);
     }
   }
   if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
@@ -1946,6 +1960,27 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
     host.refresh(true);
     return false;
   }
+  if (lock::coverMode(_lock.empty)) {
+    static const uint8_t kMode[3] = {lock::EMPTY_COVER, lock::EMPTY_COVER_ON_PAGE, lock::EMPTY_COVER_INK};
+    for (int k = 0; k < 3; k++) {
+      if (!coverSizeChip(k).hit(x, y)) continue;
+      _lock.empty = kMode[k];
+      lock::save(host.prefs(), _lock);
+      lock::setConfig(_lock);
+      host.beep(0);
+      return true;
+    }
+  }
+  if (_lock.empty == lock::EMPTY_COVER_INK) {
+    for (int k = 0; k < 2; k++) {
+      if (!inkSrcChip(k).hit(x, y)) continue;
+      _lock.inkPicture = k == 1;
+      lock::save(host.prefs(), _lock);
+      lock::setConfig(_lock);
+      host.beep(0);
+      return true;
+    }
+  }
   if (lock::overPage(_lock.empty)) {
     for (int k = 0; k < lock::PAGE_DIM_COUNT; k++) {
       if (!pageTextChip(k).hit(x, y)) continue;
@@ -1959,7 +1994,8 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
   for (int k = 0; k < lock::EMPTY_COUNT; k++) {
     if (!chipRect(k).hit(x, y)) continue;
     const uint8_t was = _lock.empty;
-    _lock.empty = lock::emptyAt(k);
+    // d41: the Cover tile keeps the size already chosen.
+    if (!(lock::emptyAt(k) == lock::EMPTY_COVER && lock::coverMode(was))) _lock.empty = lock::emptyAt(k);
     lock::save(host.prefs(), _lock);
     lock::setConfig(_lock);
     host.beep(0);

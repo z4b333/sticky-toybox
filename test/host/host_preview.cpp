@@ -12248,7 +12248,13 @@ int main() {
       const uint8_t wasEmpty = lc.empty;
       toybox.openSettings();
       tapAct(setui::ACT_LOCK);
-      tapRect(setui::chipRect(lock::emptyIndexOf(lock::EMPTY_COVER_ON_PAGE)));
+      tapRect(setui::chipRect(lock::emptyIndexOf(lock::EMPTY_COVER)));
+      tapRect(setui::coverSizeChip(2));  // See-thru
+      tapRect(setui::inkSrcChip(1));     // ...showing the picture
+      if (lock::config().empty != lock::EMPTY_COVER_INK || !lock::config().inkPicture) {
+        printf("LOCK FAIL: Size See-thru / Shows Picture did not take\n");
+        abort();
+      }
       tapRect(setui::pageTextChip(2));
       if (lock::config().pageDim != 2) {
         printf("LOCK FAIL: the Half page-text chip did not take\n");
@@ -12256,6 +12262,8 @@ int main() {
       }
       setScreen("settings_lock_page_text");
       stickyHost.refresh(true);
+      tapRect(setui::inkSrcChip(0));
+      tapRect(setui::coverSizeChip(1));  // On page, then back to what it was
       tapRect(setui::chipRect(lock::emptyIndexOf(wasEmpty)));
       toybox.goHub();
       g_dumpEnabled = wasDump;

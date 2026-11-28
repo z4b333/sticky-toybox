@@ -56,38 +56,47 @@ inline bool reading(ToolsCanvas& c, ToolsHost& host) {
   }
   const recents::Entry& e = rec[0];
   const int W = c.width();
-  c.textTrackedCentered(W / 2, 30, "READING", TS_SMALL, true, true, 3);
-  // The cover at the Books home's size, made from the full-size cover.
-  bthumb::drawCover(c, bthumb::HOME_BIG, e.file, e.title, (W - 168) / 2, 66);
+  // d40 (owner): the cover at the size On page uses -- 3/5 of the panel,
+  // 288 x 480, the page's own shape -- from the lock copy of the full cover;
+  // the Books home's 168 x 280 when that copy is not there.
+  const int cw = 288, ch = 480, cx = (W - cw) / 2, cy = 22;
+  c.fillRect(cx + 6, cy + 6, cw, ch, true);  // the On page shadow
+  c.fillRect(cx, cy, cw, ch, false);
+  if (!tbimg::drawScaled(c, bthumb::LOCK_PATH, cx, cy, 3, 5)) {
+    bthumb::drawCover(c, bthumb::HOME_BIG, e.file, e.title, (W - 168) / 2, cy + (ch - 280) / 2);
+  }
+  c.drawRect(cx, cy, cw, ch, 2, true);
   char lines[2][64];
-  int y = 368;
-  const int tn = wrap(c, e.title, TS_LARGE, true, W - 60, lines, 2);
-  for (int i = 0; i < tn; i++, y += c.textHeight(TS_LARGE) + 4) c.textCentered(W / 2, y, lines[i], TS_LARGE, true, true);
+  int y = cy + ch + 18;
+  const int tn = wrap(c, e.title, TS_LARGE, true, W - 48, lines, 2);
+  for (int i = 0; i < tn; i++, y += c.textHeight(TS_LARGE) + 2) c.textCentered(W / 2, y, lines[i], TS_LARGE, true, true);
   if (e.chap[0]) {
-    c.textClipped(30, y + 6, W - 60, e.chap, TS_MED, true);
-    y += c.textHeight(TS_MED) + 14;
+    int chw = c.textWidth(e.chap, TS_SMALL);
+    if (chw > W - 48) chw = W - 48;
+    c.textClipped((W - chw) / 2, y + 2, chw, e.chap, TS_SMALL, true);
+    y += c.textHeight(TS_SMALL) + 6;
   }
   if (e.pct >= 0) {
-    const int bx = 60, bw = W - 120, by = y + 14;
-    c.drawRect(bx, by, bw, 18, 2, true);
+    char pc[16];
+    snprintf(pc, sizeof(pc), "%d%%", e.pct);
+    const int pw = c.textWidth(pc, TS_MED, true), bx = 24, by = y + 8, bw = W - 48 - pw - 14;
+    c.drawRect(bx, by, bw, 16, 2, true);
     const int fill = (bw - 6) * e.pct / 100;
-    c.fillRect(bx + 3, by + 3, fill > 0 ? fill : 2, 12, true);
-    char pc[24];
-    snprintf(pc, sizeof(pc), "%d%% of the book", e.pct);
-    c.textCentered(W / 2, by + 30, pc, TS_MED, true, true);
+    c.fillRect(bx + 3, by + 3, fill > 0 ? fill : 2, 10, true);
+    c.text(bx + bw + 14, by + 8 - c.textHeight(TS_MED) / 2, pc, TS_MED, true, true);
   }
   free(rec);
   // The streak, as the Books home wears it: a black band, white on it.
   int yy = 0, mo = 0, d = 0;
   if (host.clockDate(yy, mo, d) && yy >= 2020) {
     const int run = homestyle::streak(host.prefs(), yy, mo, d), best = homestyle::best(host.prefs());
-    const int top = c.height() - 150;
-    c.fillRect(0, top, W, 96, true);
+    const int top = c.height() - 88;
+    c.fillRect(0, top, W, 88, true);
     char s[48];
     snprintf(s, sizeof(s), "%d day%s", run, run == 1 ? "" : "s");
-    c.textTrackedCentered(W / 2, top + 14, "READING STREAK", TS_SMALL, false, true, 2);
+    c.textTrackedCentered(W / 2, top + 10, "READING STREAK", TS_SMALL, false, true, 2);
     snprintf(s, sizeof(s), run > 0 ? "%d day%s  \xc2\xb7  best %d" : "start one today", run, run == 1 ? "" : "s", best);
-    c.textCentered(W / 2, top + 48, s, TS_LARGE, false, true);
+    c.textCentered(W / 2, top + 40, s, TS_LARGE, false, true);
   }
   return true;
 }
@@ -100,44 +109,59 @@ inline bool comingUp(ToolsCanvas& c, ToolsHost& host) {
   st->n = 0;
   cal::load(*st);
   const int W = c.width(), H = c.height();
-  static const char* WD[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
-  static const char* MON[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+  static const char* WD[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+  static const char* MON[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
   c.textTrackedCentered(W / 2, 30, "COMING UP", TS_SMALL, true, true, 3);
   c.fillRect(24, 62, W - 48, 2, true);
+  // d41 (owner): today and the next six days; a day with nothing on it is
+  // left out.
   int y = 80, shown = 0;
   const int32_t today = cal::dayNum(y0, m0, d0);
-  for (int k = 0; k < 7 && y < H - 120; k++) {
+  const int lh = c.textHeight(TS_MED) + 8;
+  for (int k = 0; k < 7; k++) {
     int yy, mm, dd;
     cal::fromDayNum(today + k, yy, mm, dd);
     int idx[12];
     int n = 0;
     for (int i = 0; i < st->n && n < 12; i++)
       if (cal::on(st->items[i], yy, mm, dd)) idx[n++] = i;
-    if (!n) continue;
-    for (int a = 1; a < n; a++)  // by time, all-day first
-      for (int b = a; b > 0; b--) {
-        const cal::Item &p = st->items[idx[b - 1]], &q = st->items[idx[b]];
+    for (int a2 = 1; a2 < n; a2++)  // by time, all-day first
+      for (int b2 = a2; b2 > 0; b2--) {
+        const cal::Item &p = st->items[idx[b2 - 1]], &q = st->items[idx[b2]];
         const int tp = p.allDay ? -1 : p.hour * 60 + p.minute, tq = q.allDay ? -1 : q.hour * 60 + q.minute;
         if (tp <= tq) break;
-        const int t = idx[b]; idx[b] = idx[b - 1]; idx[b - 1] = t;
+        const int t = idx[b2]; idx[b2] = idx[b2 - 1]; idx[b2 - 1] = t;
       }
+    if (!n) continue;
+    const int headH = c.textHeight(TS_LARGE) + 10;
+    if (y + headH + lh > H - 16) break;
     char head[32];
-    if (k == 0) snprintf(head, sizeof(head), "TODAY");
-    else if (k == 1) snprintf(head, sizeof(head), "TOMORROW");
+    if (k == 0) snprintf(head, sizeof(head), "Today");
+    else if (k == 1) snprintf(head, sizeof(head), "Tomorrow");
     else snprintf(head, sizeof(head), "%s %d %s", WD[cal::weekday(yy, mm, dd)], dd, MON[mm - 1]);
-    c.textTracked(24, y, head, TS_SMALL, true, true, 2);
-    y += c.textHeight(TS_SMALL) + 8;
-    for (int i = 0; i < n && y < H - 110; i++) {
+    c.text(24, y, head, TS_LARGE, true, true);
+    y += c.textHeight(TS_LARGE) + 2;
+    c.fillRect(24, y, W - 48, 1, true);
+    y += 8;
+    const int room = H - 16;
+    int i = 0;
+    for (; i < n && y + lh <= room; i++) {
       const cal::Item& it = st->items[idx[i]];
       char t[10];
       if (it.allDay) snprintf(t, sizeof(t), "all day");
       else snprintf(t, sizeof(t), "%02d:%02d", it.hour, it.minute);
       c.text(24, y + (it.allDay ? 4 : 0), t, it.allDay ? TS_SMALL : TS_MED, true, true);
       c.textClipped(120, y, W - 144, it.title, TS_MED, true);
-      y += c.textHeight(TS_MED) + 10;
+      y += lh;
       shown++;
     }
-    y += 12;
+    if (i < n) {
+      char more[24];
+      snprintf(more, sizeof(more), "+%d more", n - i);
+      c.text(120, y - 4, more, TS_SMALL, true);
+      y += c.textHeight(TS_SMALL);
+    }
+    y += 4;
   }
   free(st);
   if (!shown) {
