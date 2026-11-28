@@ -242,7 +242,7 @@ void SettingsScreen::enter() {
 bool SettingsScreen::back() {
   if (_page == 0) return false;
   if (inSetup()) {
-    if (_page > 10) {
+    if (_page > 10 + setui::SETUP_FIRST) {
       _page--;
       return true;
     }
@@ -2542,7 +2542,8 @@ void SettingsScreen::startSetup(bool fromBoot) {
   _setupWifi = false;
   _setupPhone = false;
   _lock = lock::config();
-  _page = 10;
+  // d30 (owner): the UI is English only, so setup opens on How.
+  _page = 10 + setui::SETUP_FIRST;
 }
 
 namespace {
@@ -2581,7 +2582,7 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
   const int step = _page - 10;
   char corner[12];
-  snprintf(corner, sizeof(corner), "%d / %d", step + 1, SETUP_STEPS);
+  snprintf(corner, sizeof(corner), "%d / %d", step - SETUP_FIRST + 1, SETUP_STEPS - SETUP_FIRST);
   drawTopBar(c, "SETUP", false, "", corner);
 
   static const char* kTitle[SETUP_STEPS] = {"Language", "How do you want to set up?", "Font",
@@ -2599,11 +2600,7 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
   c.text(16, SU_TITLE_Y + c.textHeight(TS_LARGE) + 6, kSub[step], TS_SMALL, true);
 
   const char* hint = nullptr;
-  if (step == SU_LANG) {
-    // Only English is in the firmware for now: the one honest row.
-    setupRowDraw(c, setupRow(0), "English", "the menus and help", true);
-    hint = "More languages come with updates";
-  } else if (step == SU_HOW) {
+  if (step == SU_HOW) {
     setupChoiceDraw(c, setupRow(0), 0, "On this device", "One step at a time. About a minute.", true);
     setupChoiceDraw(c, setupRow(1), 1, "With my phone", "Scan a code; Wi-Fi and the clock there.", false);
     setupChoiceDraw(c, setupRow(2), 2, "Skip", "Start with the defaults.", false);

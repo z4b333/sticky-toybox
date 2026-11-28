@@ -2472,10 +2472,7 @@ int main() {
     const bool wasDump = g_dumpEnabled;
     g_dumpEnabled = true;
     auto back = [] { toybox.onTap(BACK_W / 2, TOPBAR_H / 2); };
-    tapAct(setui::ACT_SETUP);
-    setScreen("setup_language");
-    stickyHost.refresh(true);
-    tapRect(setui::setupNext());
+    tapAct(setui::ACT_SETUP);  // d30: no language step -- How is first
     setScreen("setup_how");
     stickyHost.refresh(true);
     tapRect(setui::setupRow(0));  // On this device
@@ -2511,7 +2508,7 @@ int main() {
     setScreen("setup_wifi");
     stickyHost.refresh(true);
     g_dumpEnabled = false;
-    for (int i = 0; i < setui::SETUP_STEPS - 1; i++) back();  // to step 1
+    for (int i = 0; i < setui::SETUP_STEPS - 1 - setui::SETUP_FIRST; i++) back();  // to step 1
     back();                                                    // to the settings root
     if (!toybox.hostInSettings() || toybox.hostSettings().inSetup()) {
       printf("SETUP FAIL: back from step 1 did not land on the settings root\n");

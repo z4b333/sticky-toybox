@@ -106,6 +106,8 @@ inline constexpr int SWITCH_W = syncpg::SWITCH_W, SWITCH_H = syncpg::SWITCH_H;
 // the foot.
 inline constexpr int SETUP_STEPS = 7;
 enum : int { SU_LANG = 0, SU_HOW, SU_FONT, SU_HOME, SU_SLEEP, SU_BEEP, SU_WIFI };
+// d30 (owner): English only -- there is no language step; setup starts here.
+inline constexpr int SETUP_FIRST = SU_HOW;
 // Home screen step: four tiles, two by two.
 inline TRect setupHomeTile(int i) {
   const int w = (SCREEN_W - 32 - 12) / 2, h = 168;
