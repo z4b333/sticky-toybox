@@ -2779,11 +2779,34 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
     for (int i = 0; i < 2; i++) {
       const char* name = host.typefaceName(kSetupFace[i]);
       const bool on = i == 0 ? !cur[0] || strcmp(cur, name) == 0 : strcmp(cur, name) == 0;
-      const TRect r = setupRow(i);
-      // Each row is set in the face it names, so the choice is made by eye.
+      const TRect r = setupFontRect(i);
+      // Each card is set in the face it names, so the choice is made by eye:
+      // the name, big letters and figures, a sentence, Thai, and the small
+      // size the menus use for their quiet lines.
       const int was = host.typeface();
       host.setTypeface(kSetupFace[i]);
-      setupRowDraw(c, r, name, "Aa Bb 123  \xE0\xB8\x81\xE0\xB8\x82\xE0\xB8\x84", on);
+      if (on) c.fillRect(r.x, r.y, r.w, r.h, true);
+      else c.drawRect(r.x, r.y, r.w, r.h, 2, true);
+      const bool ink = !on;
+      int ty = r.y + 14;
+      c.text(r.x + 20, ty, name, TS_MED, ink, true);
+      if (on) {
+        const int cx = r.x + r.w - 34, cy = ty + c.textHeight(TS_MED) / 2;
+        c.drawLine(cx - 10, cy, cx - 3, cy + 7, 3, false);
+        c.drawLine(cx - 3, cy + 7, cx + 10, cy - 7, 3, false);
+      }
+      ty += c.textHeight(TS_MED) + 8;
+      c.text(r.x + 20, ty, "Aa Bb Cc 0123", TS_LARGE, ink, true);
+      ty += c.textHeight(TS_LARGE) + 6;
+      c.text(r.x + 20, ty, "The quick brown fox jumps", TS_MED, ink);
+      ty += c.textHeight(TS_MED) + 2;
+      c.text(r.x + 20, ty, "over the lazy dog.", TS_MED, ink);
+      ty += c.textHeight(TS_MED) + 4;
+      c.text(r.x + 20, ty, "\xE0\xB8\xAA\xE0\xB8\xA7\xE0\xB8\xB1\xE0\xB8\xAA\xE0\xB8\x94\xE0\xB8\xB5\xE0\xB8\x84\xE0\xB8\xA3\xE0\xB8\xB1\xE0\xB8\x9A\x20\xE0\xB8\xAD\xE0\xB9\x88\xE0\xB8\xB2\xE0\xB8\x99\xE0\xB8\x87\xE0\xB9\x88\xE0\xB8\xB2\xE0\xB8\xA2\x20\xE0\xB8\xAA\xE0\xB8\x9A\xE0\xB8\xB2\xE0\xB8\xA2\xE0\xB8\x95\xE0\xB8\xB2", TS_MED, ink);
+      ty += c.textHeight(TS_MED) + 4;
+      c.text(r.x + 20, ty, "Bold for titles and buttons", TS_MED, ink, true);
+      ty += c.textHeight(TS_MED) + 6;
+      c.text(r.x + 20, ty, "Small text \xC2\xB7 5 min \xC2\xB7 42%", TS_SMALL, ink);
       host.setTypeface(was);
     }
     hint = "More faces in Settings > LOOK > Font";
@@ -2888,7 +2911,7 @@ bool SettingsScreen::tapSetup(ToolsHost& host, int x, int y) {
   }
   if (step == SU_FONT) {
     for (int i = 0; i < 2; i++) {
-      if (!setupRow(i).hit(x, y)) continue;
+      if (!setupFontRect(i).hit(x, y)) continue;
       host.beep(0);
       host.fontSet(ToolsHost::FONT_DEVICE, i == 0 ? "" : host.typefaceName(kSetupFace[i]));
       host.refresh(true);  // every glyph on the panel just changed

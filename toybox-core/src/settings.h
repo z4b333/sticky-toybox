@@ -125,6 +125,9 @@ inline TRect setupRow(int i) { return TRect{16, SU_ROW_Y + i * SU_ROW_STEP, SCRE
 inline TRect setupNext() { return TRect{16, SCREEN_H - 84, SCREEN_W - 32, 64}; }
 // d34 (owner): the How step's four rows -- the device tour first, so it can
 // be taken before anything is set.
+// d35 (owner): the font step's two faces as tall cards, each set in its own
+// face with a fuller specimen: big letters, a sentence, Thai, small text.
+inline TRect setupFontRect(int i) { return TRect{16, 162 + i * 254, SCREEN_W - 32, 240}; }
 inline constexpr int HOW_TOUR = 0, HOW_DEVICE = 1, HOW_PHONE = 2, HOW_SKIP = 3;
 // The tour's four cards, played inside settings from the How step.
 inline constexpr int TOUR_PAGE0 = 30;
