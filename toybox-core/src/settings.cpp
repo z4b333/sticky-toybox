@@ -378,6 +378,17 @@ void SettingsScreen::enterWall(ToolsHost& host) {
   _wallPage = 0;
 }
 
+// d36 (owner): a Working banner over the screen as it stands, pushed at once,
+// for the card reads the wallpaper page waits on -- otherwise a tap there
+// looks like nothing happened for a second or two.
+namespace {
+void busy(ToolsHost& host, const char* title, const char* detail) {
+  host.fadeBehind();
+  chrome2::working(host.canvas(), SCREEN_H / 2, title, detail, 0, 0);
+  host.showAsIs();
+}
+}  // namespace
+
 void SettingsScreen::loadThumbs(ToolsHost& host) {
   using namespace setui;
   _thumbOk = 0;
@@ -557,6 +568,7 @@ bool SettingsScreen::tapWall(ToolsHost& host, int x, int y) {
     if (prev || next) {
       _wallPage += prev ? -1 : 1;
       host.beep(1);
+      busy(host, "Loading pictures", "from the card");
       loadThumbs(host);  // the card's turn of the bus: repaint in full
       host.refresh(true);
       return false;
@@ -566,6 +578,7 @@ bool SettingsScreen::tapWall(ToolsHost& host, int x, int y) {
   for (int row = 0; row < WALL_PER && first + row < _wallN; row++) {
     const int i = first + row;
     if (!wallThumbRect(row).hit(x, y)) continue;
+    busy(host, "Setting the wallpaper", _wallNames[i]);
     if (host.sdWallpaperTake(_wallNames[i])) {
       host.prefs().putString("wp_src", _wallNames[i]);
       _note = "wallpaper set";
@@ -1957,6 +1970,7 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
 
   if (rowHit(ACT_WALL)) {
     host.beep(1);
+    busy(host, "Loading pictures", "from the card");
     enterWall(host);  // powers the card once; the page then repaints from RAM
     loadThumbs(host);
     _page = 2;
@@ -2741,8 +2755,9 @@ void setupChoiceDraw(ToolsCanvas& c, const TRect& r, int icon, const char* label
   }
   const int lh = c.textHeight(TS_MED), sh = c.textHeight(TS_SMALL);
   const int ty = r.y + (r.h - (lh + 2 + sh)) / 2;
-  c.text(r.x + 70, ty, label, TS_MED, ink, true);
-  c.text(r.x + 70, ty + lh + 2, sub, TS_SMALL, ink);
+  // Clipped to the box: a wider face must not push the words past its edge.
+  c.textClipped(r.x + 70, ty, r.w - 84, label, TS_MED, ink, true);
+  c.textClipped(r.x + 70, ty + lh + 2, r.w - 84, sub, TS_SMALL, ink);
 }
 }  // namespace
 
@@ -2769,9 +2784,9 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
 
   const char* hint = nullptr;
   if (step == SU_HOW) {
-    setupChoiceDraw(c, setupRow(HOW_TOUR), 3, "Device tour", "Buttons, home and phone in 4 pictures.", false);
+    setupChoiceDraw(c, setupRow(HOW_TOUR), 3, "Device tour", "How it works, in 4 pictures.", false);
     setupChoiceDraw(c, setupRow(HOW_DEVICE), 0, "On this device", "One step at a time. About a minute.", true);
-    setupChoiceDraw(c, setupRow(HOW_PHONE), 1, "With my phone", "Scan a code; Wi-Fi and the clock there.", false);
+    setupChoiceDraw(c, setupRow(HOW_PHONE), 1, "With my phone", "Scan a code, finish on the phone.", false);
     setupChoiceDraw(c, setupRow(HOW_SKIP), 2, "Skip", "Start with the defaults.", false);
     hint = "tap a choice";
   } else if (step == SU_FONT) {

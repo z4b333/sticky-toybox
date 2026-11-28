@@ -757,13 +757,17 @@ void setup() {
     }
   }
 
-  bool newDevice = false;
+  bool newDevice = false, justUpdated = false;
   if (welcome::pending(prefs)) {
     const bool updated = prefs.isKey("welcome");
     newDevice = !updated;
+    justUpdated = updated;
     ToolsCanvas& c = stickyHost.sharedCanvas();
     epd.clear();
-    welcome::render(c, updated);
+    // The version before this one, still stored until the welcome is marked seen.
+    char was[40] = {};
+    if (updated) prefs.getString("welcome", was, sizeof(was));
+    welcome::render(c, updated, was);
     epd.displayFull();
     // Sound as well as picture, because a flash is watched with the panel dark
     // and this is the moment it stops being dark. The two are different on
@@ -780,11 +784,17 @@ void setup() {
            updated ? "the updated card" : "the first-boot card");
     const uint32_t shown = millis();
     const char* how = "timed out";
+    bool wantTour = false;
     for (;;) {
       TouchEvent ev;
       touch.poll(ev);
       if (ev.tapped) {
-        how = "tapped";
+        // After an update the card has two buttons: Tour, or Home. Anywhere
+        // but Tour is Home -- a tap that misses should not cost four cards.
+        if (updated && !welcome::TOUR_BTN.hit(ev.x, ev.y) && !welcome::HOME_BTN.hit(ev.x, ev.y))
+          continue;
+        wantTour = updated && welcome::TOUR_BTN.hit(ev.x, ev.y);
+        how = wantTour ? "tour" : "tapped";
         break;
       }
       if (digitalRead(PIN_BTN_UP) == LOW || digitalRead(PIN_BTN_DOWN) == LOW) {
@@ -803,7 +813,8 @@ void setup() {
     // got past would be a worse bug than an unlabelled icon.
     // d34 (owner): a new device is offered the tour as the first choice of
     // its setup instead; an updated one sees it here, once per version.
-    for (int card = 0; card < (updated ? tour::CARDS : 0); card++) {
+    // d36: and an updated one only when Tour was chosen on the update card.
+    for (int card = 0; card < (wantTour ? tour::CARDS : 0); card++) {
       epd.clear();
       tour::render(c, card);
       epd.displayFull();
@@ -843,6 +854,12 @@ void setup() {
     // Setup runs them again on request.
     TB_LOG("new device: opening setup\n");
     toybox.openSetup(true);
+  } else if (justUpdated) {
+    // d36 (owner): the boot after an update lands on Home, whatever the
+    // wake setting says -- the update card's buttons both promise it.
+    TB_LOG("updated: opening the hub\n");
+    toybox.offerSetup();
+    stickyHost.refresh(true);
   } else if (lock::config().wake == lock::WAKE_APP && toybox.openLastApp()) {
     TB_LOG("woke to the last app\n");
   } else if (note::getPinned(pinned) && lock::config().wake == lock::WAKE_NOTE) {

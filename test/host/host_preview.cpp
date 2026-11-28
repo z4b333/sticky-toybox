@@ -12052,7 +12052,7 @@ int main() {
 
     setScreen("welcome_updated");
     epd.clear();
-    welcome::render(stickyHost.sharedCanvas(), true);
+    welcome::render(stickyHost.sharedCanvas(), true, "d-test34");
     epd.displayFull();
 
     // The four GETTING STARTED cards that follow it. Rendered here because

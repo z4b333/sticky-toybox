@@ -72,7 +72,73 @@ inline void logo(ToolsCanvas& c, int x, int y) {
   star(x + 46, y + 6, 5);
 }
 
-inline void render(ToolsCanvas& c, bool updated) {
+// d36 (owner: "improve the update screen"): after an update the screen is no
+// longer the orientation check -- the panel was already the right way up
+// before the flash -- but what changed: the version before and now, a short
+// list of what is new, and that nothing was lost; then Tour or Home.
+// WHATS_NEW is written for each release.
+struct NewThing {
+  const char* title;
+  const char* sub;
+};
+inline constexpr NewThing WHATS_NEW[] = {
+    {"Quick open", "hold DOWN on Home: a book or any app"},
+    {"Prompt font", "one family for English and Thai"},
+    {"Cleaner Settings", "wallpaper grid, Add over Wi-Fi, Clock"},
+    {"New setup and tour", "pictures that show how it works"},
+};
+// d36 (owner): two ways on -- the tour, or straight Home. Both end at Home.
+inline constexpr TRect TOUR_BTN{20, 716, 212, 60};
+inline constexpr TRect HOME_BTN{248, 716, 212, 60};
+
+inline void renderUpdated(ToolsCanvas& c, const char* was) {
+  const int W = c.width();
+  logo(c, 24, 34);
+  c.textTracked(100, 30, "TOYBOX", TS_SMALL, true, true, 4);
+  c.text(100, 52, "Updated", TS_LARGE, true, true);
+  char buf[48];
+  snprintf(buf, sizeof(buf), "build %s", built());
+  c.text(100, 52 + c.textHeight(TS_LARGE) + 2, buf, TS_SMALL, true);
+
+  // Before and now, side by side, with an arrow between.
+  const int by = 150, bh = 76, bw = (W - 48 - 40) / 2;
+  const TRect a{24, by, bw, bh}, b{W - 24 - bw, by, bw, bh};
+  c.drawRect(a.x, a.y, a.w, a.h, 2, true);
+  c.fillRect(b.x, b.y, b.w, b.h, true);
+  c.textTracked(a.x + 12, a.y + 10, "BEFORE", TS_SMALL, true, false, 2);
+  c.textClipped(a.x + 12, a.y + 38, a.w - 24, was && was[0] ? was : "earlier", TS_MED, true, true);
+  c.textTracked(b.x + 12, b.y + 10, "NOW", TS_SMALL, false, false, 2);
+  c.textClipped(b.x + 12, b.y + 38, b.w - 24, version(), TS_MED, false, true);
+  const int ax0 = a.x + a.w + 8, ax1 = b.x - 8, ay = by + bh / 2;
+  c.drawLine(ax0, ay, ax1, ay, 3, true);
+  c.drawLine(ax1, ay, ax1 - 9, ay - 9, 3, true);
+  c.drawLine(ax1, ay, ax1 - 9, ay + 9, 3, true);
+
+  // What is new: a mark, a bold name, one quiet line.
+  c.textTracked(24, 262, "WHAT'S NEW", TS_SMALL, true, true, 2);
+  c.fillRect(24, 286, W - 48, 2, true);
+  int y = 304;
+  for (const NewThing& n : WHATS_NEW) {
+    c.fillRect(26, y + 8, 10, 10, true);
+    c.text(50, y, n.title, TS_MED, true, true);
+    c.textClipped(50, y + c.textHeight(TS_MED) + 2, W - 74, n.sub, TS_SMALL, true);
+    y += 68;
+  }
+
+  // What did not change, said once.
+  c.fillRect(24, y + 6, W - 48, 1, true);
+  c.textCentered(W / 2, y + 22, "Your books, notes and settings are kept.", TS_SMALL, true);
+
+  c.textCentered(W / 2, TOUR_BTN.y - 34, "See how it works, or go straight Home", TS_SMALL, true);
+  c.button(TOUR_BTN.x, TOUR_BTN.y, TOUR_BTN.w, TOUR_BTN.h, "Tour", false, TS_LARGE);
+  c.button(HOME_BTN.x, HOME_BTN.y, HOME_BTN.w, HOME_BTN.h, "Home", true, TS_LARGE);
+}
+
+inline void render(ToolsCanvas& c, bool updated, const char* was = nullptr) {
+  if (updated) {
+    renderUpdated(c, was);
+    return;
+  }
   const int W = c.width();
   char buf[80];
 
