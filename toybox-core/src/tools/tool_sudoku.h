@@ -135,7 +135,12 @@ class SudokuTool : public ToolApp {
         c.textInBox(r.x, r.y, r.w, r.h, lbl, TS_LARGE, true, true);
       }
     }
-    gk::choice(c, btnRect(B_NOTES), _notesMode ? "Notes on" : "Notes", _notesMode, TS_LARGE);
+    // d37 (owner): Notes is one word; on, the button is black -- "Notes on"
+    // overflowed its third of the row in Prompt.
+    {
+      const TRect n = btnRect(B_NOTES);
+      c.button(n.x, n.y, n.w, n.h, "Notes", _notesMode, TS_LARGE);
+    }
     const TRect e = btnRect(B_ERASE), k = btnRect(B_CHECK);
     c.button(e.x, e.y, e.w, e.h, "Erase", false, TS_LARGE);
     c.button(k.x, k.y, k.w, k.h, "Check", false, TS_LARGE);

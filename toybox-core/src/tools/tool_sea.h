@@ -695,9 +695,14 @@ class SeaTool : public ToolApp {
     gk::bar(host(), c, title(), _duelMode ? "vs Sticky" : sea::levelName(_gunner.level));
     const bool fire = canFire();
     const char* head = _msg[0] ? _msg : fire ? "Your shot" : "Their turn";
-    c.textClipped(ENEMY_X, 50, 250, head, TS_LARGE, true, true);
-    snprintf(buf, sizeof(buf), "their fleet: %d of %d afloat", enemyAfloat(), sea::SHIPS);
-    c.text(ENEMY_X + 440 - c.textWidth(buf, TS_SMALL), 60, buf, TS_SMALL, true);
+    // d37 (owner's photo, Prompt): the message gets the room the fleet count
+    // leaves it, a size down when it would not fit, and is clipped after that.
+    snprintf(buf, sizeof(buf), "their fleet %d/%d", enemyAfloat(), sea::SHIPS);
+    const int fw = c.textWidth(buf, TS_SMALL);
+    c.text(ENEMY_X + 440 - fw, 60, buf, TS_SMALL, true);
+    const int room = 440 - fw - 14;
+    const bool big = c.textWidth(head, TS_LARGE, true) <= room;
+    c.textClipped(ENEMY_X, big ? 50 : 56, room, head, big ? TS_LARGE : TS_MED, true, true);
     drawGrid(c, ENEMY_X, ENEMY_Y, ENEMY_CELL, enemyBoard(), false, fire ? _sel : -1);
 
     // The blast overrunning its own square is the whole point of it: for one
