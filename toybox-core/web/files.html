@@ -2,57 +2,107 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Toybox files</title><style>
 *{box-sizing:border-box}
-body{font:16px/1.5 system-ui,-apple-system,sans-serif;margin:0;padding:14px 14px 40px;
-background:#f5f5f3;color:#111;max-width:640px;margin-inline:auto}
-h1{font-size:20px;margin:0 0 4px}
-.sub{color:#666;font-size:14px;margin:0 0 14px}
-.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:12px;margin-bottom:12px}
-.row{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #eee}
-.row:last-child{border-bottom:0}
-.nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sz{color:#777;font-size:13px;white-space:nowrap}
-button{font:inherit;padding:7px 12px;border-radius:8px;border:1px solid #bbb;background:#fff}
-button.p{background:#111;color:#fff;border-color:#111;width:100%;padding:13px}
-button.s{padding:5px 9px;font-size:14px}
-h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:#666;margin:16px 0 6px}
-#drop{border:2px dashed #bbb;border-radius:10px;padding:18px;text-align:center;color:#666}
-select{font:inherit;padding:8px;border-radius:8px;border:1px solid #bbb;background:#fff}
-.bar{height:6px;background:#eee;border-radius:3px;overflow:hidden;margin-top:8px}
-.bar>i{display:block;height:100%;background:#111;width:0}
-.note{font-size:13px;color:#666;margin-top:8px}
-.err{color:#a00}
+body{font:500 16px/1.5 -apple-system,system-ui,"Noto Sans",sans-serif;margin:0;color:#111;
+background:#F5F1E6 radial-gradient(#D9D2BF 1px,transparent 1.2px) 0 0/16px 16px}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:2px solid #111;background:#F5F1E6}
+.logo{width:44px;height:44px;background:#FFD84D;border:2px solid #111;box-shadow:2px 2px 0 #111;
+display:flex;align-items:center;justify-content:center;flex:none}
+.logo b{background:#111;color:#fff;font:800 12px/1 sans-serif;padding:5px 4px 4px;letter-spacing:.5px}
+.lab{font:600 11px/1.3 ui-monospace,"Noto Sans Mono",monospace;letter-spacing:2px;text-transform:uppercase}
+header h1{font-size:19px;font-weight:800;margin:0;line-height:1.2}
+#free{color:#4D483D;font-size:13px}
+main{padding:16px;max-width:560px;margin:0 auto}
+.card{background:#fff;border:2px solid #111;box-shadow:4px 4px 0 #111;padding:16px;margin:0 0 22px}
+.sec{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.sec b{background:#111;color:#FFD84D;font:600 12px/1 ui-monospace,monospace;padding:4px 7px}
+.pickrow{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+select{font:600 16px/1 inherit;font-family:inherit;padding:11px;border:2px solid #111;background:#fff;color:#111;border-radius:0}
+.kinds{color:#4D483D;font-size:14px}
+#drop{border:2px dashed #111;padding:22px 12px;text-align:center;color:#4D483D;background:#F5F1E6}
+#drop.on{background:#FFD84D;color:#111}
+button{font:700 17px/1 inherit;font-family:inherit;padding:14px 18px;border:2px solid #111;background:#111;color:#fff;cursor:pointer}
+button:active{transform:translate(2px,2px)}
+button.big{width:100%;margin-top:10px}
+button.w{background:#fff;color:#111;font-size:15px;padding:10px 14px}
+button.del{background:#fff;color:#111;font-size:15px;padding:10px 14px;
+border-style:solid;box-shadow:inset 0 -4px 0 #FFD84D}
+.bar{height:14px;border:2px solid #111;margin-top:10px;background:#fff;position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0;width:0;background:repeating-linear-gradient(135deg,#111 0 4px,#FFD84D 4px 8px)}
+.note{font-size:13px;color:#4D483D;margin-top:10px}
+.f{border-top:1px dotted #111;padding:10px 0;cursor:pointer}
+.f:first-child{border-top:0;padding-top:0}
+.nm{font-weight:700;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+overflow-wrap:anywhere;line-height:1.35}
+.meta{font-size:13px;color:#4D483D;display:flex;gap:8px;align-items:center}
+.meta .dir{font:600 11px/1 ui-monospace,monospace;background:#F5F1E6;border:1px solid #111;padding:3px 5px}
+.meta .more{margin-left:auto;font-weight:700;color:#111}
+.acts{display:none;gap:10px;margin-top:10px}
+.f.open .acts{display:flex}
+.f.open .nm{-webkit-line-clamp:unset}
+.f.open{background:#F5F1E6;margin:0 -16px;padding:10px 16px}
+.acts button{flex:1}
+.err{color:#111;background:#FFD84D;padding:2px 6px}
+.g{display:grid;grid-template-columns:110px 1fr;gap:10px;padding:9px 0;border-top:1px dotted #111;font-size:14px;line-height:1.4}
+.g:nth-child(2){border-top:0;padding-top:0}
+.g .dir{font:600 11px/1 ui-monospace,monospace;background:#F5F1E6;border:1px solid #111;padding:4px 5px;align-self:start;justify-self:start}
+.guide{margin-top:0}
+footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
+@media (min-width:900px){
+main{max-width:1080px;display:grid;grid-template-columns:400px 1fr;gap:24px;align-items:start}
+main>.card:nth-child(2){grid-row:span 2}
+.card{margin:0}
+}
 </style></head><body>
-<h1>Toybox files</h1>
-<p class="sub" id="free">reading the card&hellip;</p>
-
+<header><div class="logo"><b>TB</b></div><div><div class="lab">Toybox &middot; SD card</div>
+<h1>Toybox files</h1><div id="free">reading the card&hellip;</div></div></header>
+<main>
 <div class="card">
-  <h2 style="margin-top:0">Add files</h2>
-  <div class="row" style="border:0;padding-top:0">
+  <div class="sec"><b>1</b><span class="lab">Add files</span></div>
+  <div class="pickrow">
     <select id="dir">
       <option value="books">/books</option>
       <option value="wallpapers">/wallpapers</option>
+      <option value="fonts">/fonts</option>
+      <option value="decks">/decks</option>
+      <option value="notes">/notes</option>
+      <option value="recipes">/recipes</option>
       <option value="root">card root</option>
     </select>
-    <span class="sz">.epub &middot; .tbi</span>
+    <span class="kinds" id="kinds">.epub</span>
   </div>
   <div id="drop">Choose books or drop them here</div>
   <input type="file" id="pick" multiple hidden>
-  <button class="p" style="margin-top:10px" onclick="pick.click()">CHOOSE FILES</button>
+  <button class="big" onclick="pick.click()">CHOOSE FILES</button>
   <div class="bar"><i id="pb"></i></div>
-  <div class="note" id="st">The screen on the device stays still while files
-    are moving &mdash; the card and the display share one wire.</div>
+  <div class="note" id="st">The device screen stays still while files move &mdash; the card and the display share one wire.</div>
 </div>
 
 <div class="card">
-  <h2 style="margin-top:0">On the card</h2>
-  <div id="list"><p class="sub">reading&hellip;</p></div>
-  <div class="note">Renaming a book forgets which page you were on &mdash; the
-    device finds your place by the file name.</div>
+  <div class="sec"><b>2</b><span class="lab">On the card</span></div>
+  <div id="list"><p class="note">reading&hellip;</p></div>
+  <div class="note">Tap a file to rename or delete it. Renaming a book forgets your page &mdash; the device finds your place by the file name.</div>
 </div>
+
+<div class="card guide">
+  <div class="sec"><b>3</b><span class="lab">Where files go</span></div>
+  <div class="g"><span class="dir">/books</span><div><b>Books</b> &middot; .epub<br>
+    Folders inside become shelves.</div></div>
+  <div class="g"><span class="dir">/wallpapers</span><div><b>Wallpapers and the lock picture</b> &middot; .tbi<br>
+    Make them on the wallpaper site.</div></div>
+  <div class="g"><span class="dir">/fonts</span><div><b>Reading fonts</b> &middot; .tfp font packs</div></div>
+  <div class="g"><span class="dir">/decks</span><div><b>Flashcards</b> &middot; .tsv .csv .txt<br>
+    One card a line: front, then back.</div></div>
+  <div class="g"><span class="dir">/notes</span><div><b>Notes</b> &middot; .md .txt</div></div>
+  <div class="g"><span class="dir">/recipes</span><div><b>Recipes</b> &middot; .json</div></div>
+  <div class="g"><span class="dir">card root</span><div>Anything else. The device ignores what it can't use.</div></div>
+</div>
+</main>
+<footer>Toybox &middot; toybox.local</footer>
 
 <script>
 const $=s=>document.querySelector(s);
 const fmt=b=>b>=1048576?(b/1048576).toFixed(1)+' MB':b>=1024?Math.round(b/1024)+' KB':b+' B';
+const gb=m=>m>=1024?(m/1024).toFixed(1)+' GB':m+' MB';
 let busy=false;
 
 async function load(){
@@ -61,18 +111,27 @@ async function load(){
     const j=await r.json();
     if(!j.card){$('#free').innerHTML='<span class="err">could not open the card &mdash; free '
       +j.free+' KB, biggest '+j.big+' KB</span>';return}
-    $('#free').textContent=j.files.length+' files · '+j.freeMb+' MB free';
+    $('#free').textContent=j.files.length+' files · '+gb(j.freeMb)+' free';
     const l=$('#list');
-    if(!j.files.length){l.innerHTML='<p class="sub">nothing here yet</p>';return}
+    if(!j.files.length){l.innerHTML='<p class="note">nothing here yet</p>';return}
     l.innerHTML='';
     for(const f of j.files){
-      const d=document.createElement('div');d.className='row';
-      const nm=document.createElement('div');nm.className='nm';nm.textContent=f.p;
-      const sz=document.createElement('div');sz.className='sz';sz.textContent=fmt(f.s);
-      const mv=document.createElement('button');mv.className='s';mv.textContent='Rename';
-      const rm=document.createElement('button');rm.className='s';rm.textContent='Delete';
+      const i=f.p.lastIndexOf('/');
+      const dir=i>0?f.p.slice(0,i):'/',bare=f.p.slice(i+1);
+      const d=document.createElement('div');d.className='f';
+      d.innerHTML='<div class="nm"></div><div class="meta"><span class="dir"></span><span class="sz"></span>'
+        +'<span class="more">&middot;&middot;&middot;</span></div>'
+        +'<div class="acts"><button class="w">Rename</button><button class="del">Delete</button></div>';
+      d.querySelector('.nm').textContent=bare;
+      d.querySelector('.dir').textContent=dir;
+      d.querySelector('.sz').textContent=fmt(f.s);
+      d.onclick=e=>{if(e.target.tagName==='BUTTON')return;
+        const was=d.classList.contains('open');
+        l.querySelectorAll('.f.open').forEach(x=>x.classList.remove('open'));
+        if(!was)d.classList.add('open')};
+      const [mv,rm]=d.querySelectorAll('button');
       mv.onclick=()=>rename(f.p);rm.onclick=()=>remove(f.p);
-      d.append(nm,sz,mv,rm);l.append(d);
+      l.append(d);
     }
   }catch(e){$('#free').innerHTML='<span class="err">the device stopped answering</span>'}
 }
@@ -87,10 +146,8 @@ async function remove(p){
 async function rename(p){
   if(busy)return;
   const bare=p.split('/').pop();
-  // The device finds a book's saved page by its file name (its folder is
-  // named after the book), so a rename starts that book from the beginning
-  // again. The warning belongs here, in
-  // the same dialog as the decision, not in a paragraph nobody reads.
+  // The device finds a book's saved page by its file name, so the warning
+  // sits in the same dialog as the decision.
   const book=/\.epub$/i.test(bare);
   const msg=book
     ?'New name\n\nHeads up: the device finds your place by the file name, so renaming this book forgets which page you were on.'
@@ -126,11 +183,17 @@ async function send(files){
   busy=false;load();
 }
 
+const KINDS={books:['.epub','Choose books or drop them here'],wallpapers:['.tbi','Choose wallpapers or drop them here'],
+  fonts:['.tfp','Choose font packs or drop them here'],decks:['.tsv · .csv · .txt','Choose flashcard decks or drop them here'],
+  notes:['.md · .txt','Choose notes or drop them here'],recipes:['.json','Choose recipes or drop them here'],
+  root:['any file','Choose files or drop them here']};
+$('#dir').onchange=()=>{const k=KINDS[$('#dir').value];$('#kinds').textContent=k[0];$('#drop').textContent=k[1]};
 $('#pick').onchange=e=>{if(e.target.files.length)send([...e.target.files])};
 const dz=$('#drop');
-dz.ondragover=e=>{e.preventDefault();dz.style.borderColor='#111'};
-dz.ondragleave=()=>dz.style.borderColor='#bbb';
-dz.ondrop=e=>{e.preventDefault();dz.style.borderColor='#bbb';
+dz.onclick=()=>pick.click();
+dz.ondragover=e=>{e.preventDefault();dz.classList.add('on')};
+dz.ondragleave=()=>dz.classList.remove('on');
+dz.ondrop=e=>{e.preventDefault();dz.classList.remove('on');
   if(e.dataTransfer.files.length)send([...e.dataTransfer.files])};
 load();
 </script></body></html>

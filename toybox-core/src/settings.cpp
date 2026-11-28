@@ -1864,7 +1864,8 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
     // d40 (owner): how strong the page's text stays behind it.
     c.text(LOCK_X + 4, PAGE_TEXT_Y + 2, "Page text", TS_MED, true);
     c.textClipped(LOCK_X + 4, PAGE_TEXT_Y + 30, pageTextChip(0).x - LOCK_X - 12, "how strong", TS_SMALL, true);
-    static const char* kDim[lock::PAGE_DIM_COUNT] = {"Full", "Soft", "Half", "Faint"};
+    // d42 (owner): how much of the page's ink stays, so the order reads at a glance.
+    static const char* kDim[lock::PAGE_DIM_COUNT] = {"100%", "75%", "50%", "25%"};
     for (int k = 0; k < lock::PAGE_DIM_COUNT; k++) segment(c, pageTextChip(k), kDim[k], _lock.pageDim == k, false);
   }
   {
@@ -1872,8 +1873,10 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
     c.text(r.x + 4, r.y + 4, "The picture", TS_MED, true);
     const char* kind = !lockimg::have()      ? "none chosen yet"
                        : lockimg::haveG2()   ? "stored, in grey"
-                                             : "stored, black and white";
-    c.text(r.x + 4, r.y + 32, kind, TS_SMALL, true);
+                                             : "black & white";
+    // d42: clipped short of the x button, which sits on this row.
+    const int kindW = (lockimg::have() ? removeRect().x : sendRect().x) - r.x - 12;
+    c.textClipped(r.x + 4, r.y + 32, kindW, kind, TS_SMALL, true);
     const TRect sr = sendRect();
     c.button(sr.x, sr.y, sr.w, sr.h, lockimg::have() ? "Replace" : "From card", false, TS_MED);
     if (lockimg::have()) {
@@ -1899,8 +1902,12 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
       l2 = "from the Calendar app.";
     }
     if (l1) {
-      c.textClipped(LOCK_X + 4, LOCK_NOTE_Y, LOCK_W - 8, l1, TS_SMALL, true);
-      c.textClipped(LOCK_X + 4, LOCK_NOTE_Y + c.textHeight(TS_SMALL) + 4, LOCK_W - 8, l2, TS_SMALL, true);
+      // d42: under the last row showing, not at one fixed place.
+      const int ny = lock::overPage(e)      ? PAGE_TEXT_Y + PAGE_TEXT_H + 20
+                     : lock::coverMode(e) ? COVER_SIZE_Y + 56 + 20
+                                          : lockRect(LR_PICTURE).y + lockRect(LR_PICTURE).h + 20;
+      c.textClipped(LOCK_X + 4, ny, LOCK_W - 8, l1, TS_SMALL, true);
+      c.textClipped(LOCK_X + 4, ny + c.textHeight(TS_SMALL) + 4, LOCK_W - 8, l2, TS_SMALL, true);
     }
   }
   if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
@@ -1964,11 +1971,14 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
     static const uint8_t kMode[3] = {lock::EMPTY_COVER, lock::EMPTY_COVER_ON_PAGE, lock::EMPTY_COVER_INK};
     for (int k = 0; k < 3; k++) {
       if (!coverSizeChip(k).hit(x, y)) continue;
+      static const char* kSize[3] = {"Full", "On page", "See-thru"};
+      busy(host, "Setting the lock screen", kSize[k]);
       _lock.empty = kMode[k];
       lock::save(host.prefs(), _lock);
       lock::setConfig(_lock);
       host.beep(0);
-      return true;
+      host.refresh(true);
+      return false;
     }
   }
   if (_lock.empty == lock::EMPTY_COVER_INK) {
@@ -1994,6 +2004,12 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
   for (int k = 0; k < lock::EMPTY_COUNT; k++) {
     if (!chipRect(k).hit(x, y)) continue;
     const uint8_t was = _lock.empty;
+    // d42 (owner): say it is working -- the page redraws its pictures and a
+    // book style copies the cover from the card.
+    {
+      static const char* kName[] = {"Picture", "Logo", "Cover", "Reading", "Calendar"};
+      busy(host, "Setting the lock screen", kName[k < 5 ? k : 0]);
+    }
     // d41: the Cover tile keeps the size already chosen.
     if (!(lock::emptyAt(k) == lock::EMPTY_COVER && lock::coverMode(was))) _lock.empty = lock::emptyAt(k);
     lock::save(host.prefs(), _lock);
@@ -2018,7 +2034,8 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
     }
     if (!lock::usesCover(_lock.empty)) {
       _note = nullptr;
-      return true;
+      host.refresh(true);  // the popup faded the page; draw it back in full
+      return false;
     }
     // Take the copy now rather than at the next book open, so choosing this
     // does something today. It reads the card, which re-initialises the panel

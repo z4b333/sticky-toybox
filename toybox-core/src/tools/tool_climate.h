@@ -30,7 +30,9 @@ inline constexpr int WORD_Y = 216;                 // the comfort word, white on
 inline constexpr int READ_Y = 286;                 // humidity / dew point / feels like
 inline constexpr TRect GRAPH{20, 382, 440, 118};
 inline constexpr int BAND_Y = 516, BAND_H = 222;   // outside, white on black
-inline constexpr TRect REFRESH{300, BAND_Y + BAND_H - 72, 160, 56};
+// d42 (owner): a small refresh mark in the band's top corner, not a word
+// button, so the lines under it have the band's full width.
+inline constexpr TRect REFRESH{404, BAND_Y + 6, 56, 50};
 inline constexpr int TICKS_PER_S = 50;
 inline constexpr int POINTS = 120;      // half an hour across the box
 }  // namespace clui
@@ -195,6 +197,7 @@ class ClimateTool : public KitGame {
 
  private:
   bool _f = false, _have = false, _haveBt = false, _haveOut = false, _fetching = false;
+  char _why[64] = {};
   int _off = clim::OFFSET_DEFAULT, _beat = 0;
   int _readIdx = 0, _outIdx = 0;
   long _outBeat = 0;
@@ -363,13 +366,12 @@ class ClimateTool : public KitGame {
     wx::Geo g{};
     if (wx::geo(prefs(), g) && g.found[0]) snprintf(city, sizeof(city), "%s", g.found);
     snprintf(head, sizeof(head), "OUTSIDE%s%s", city[0] ? "  -  " : "", city);
-    c.textTracked(20, BAND_Y + 16, head, TS_SMALL, false, false, 3);
-    const TRect& r = REFRESH;
-    c.fillRect(r.x, r.y, r.w, r.h, false);
-    c.textInBox(r.x, r.y, r.w, r.h, _fetching ? "Fetching..." : "Refresh", TS_LARGE, true, true);
+    c.textClipped(20, BAND_Y + 16, REFRESH.x - 32, head, TS_SMALL, false, true);
+    refreshMark(c);
     if (!_haveOut) {
-      const char* why = _msg ? _msg
-                        : city[0] ? "tap Refresh for the weather there"
+      const char* why = _fetching ? "fetching..."
+                        : _msg    ? _msg
+                        : city[0] ? "tap the arrow for the weather there"
                                   : "set a place: More > Outdoor place";
       c.textClipped(20, BAND_Y + 60, w - 40, why, TS_MED, false);
       return;
@@ -377,19 +379,49 @@ class ClimateTool : public KitGame {
     char a[24], f[16], line[56];
     temp(a, sizeof(a), _out.t, true);
     c.text(20, BAND_Y + 50, a, TS_HUGE, false, true);
-    c.text(40 + c.textWidth(a, TS_HUGE, true), BAND_Y + 62, wx::codeWord(_out.code), TS_LARGE, false,
-           true);
+    const int wx0 = 40 + c.textWidth(a, TS_HUGE, true);
+    c.textClipped(wx0, BAND_Y + 62, w - 20 - wx0, wx::codeWord(_out.code), TS_LARGE, false, true);
     temp(f, sizeof(f), _out.feels, false);
     snprintf(line, sizeof(line), "%d%% humidity  -  feels %s", _out.rh, f);
     c.text(20, BAND_Y + 112, line, TS_MED, false);
-    if (_msg)
-      c.textClipped(20, BAND_Y + 146, r.x - 36, _msg, TS_SMALL, false);
+    if (_fetching)
+      c.text(20, BAND_Y + 146, "fetching...", TS_SMALL, false);
+    else if (_msg)
+      c.textClipped(20, BAND_Y + 146, w - 40, _msg, TS_SMALL, false, true);
     else if (_out.hhmm >= 0) {
       snprintf(line, sizeof(line), "at %02d:%02d there", _out.hhmm / 100, _out.hhmm % 100);
       c.text(20, BAND_Y + 146, line, TS_SMALL, false);
     }
     // Where it comes from (owner; Open-Meteo's data is CC BY 4.0).
     c.text(20, BAND_Y + 178, "weather by Open-Meteo.com", TS_SMALL, false);
+  }
+
+  // A white square with a black turning arrow; three dots while fetching.
+  void refreshMark(ToolsCanvas& c) {
+    const TRect& r = clui::REFRESH;
+    c.fillRect(r.x, r.y, r.w, r.h, false);
+    const int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    if (_fetching) {
+      for (int k = -1; k <= 1; k++) c.fillRect(cx + k * 12 - 3, cy - 3, 6, 6, true);
+      return;
+    }
+    const int rad = 14;
+    int px = 0, py = 0;
+    for (int i = 0; i <= 20; i++) {
+      const float a = (-60.0f + 280.0f * (float)i / 20.0f) * 0.0174533f;
+      const int x = cx + (int)lroundf(cosf(a) * rad), y = cy + (int)lroundf(sinf(a) * rad);
+      if (i) c.drawLine(px, py, x, y, 3, true);
+      px = x;
+      py = y;
+    }
+    // A solid head at the open end, pointing on round the circle: lines
+    // from its tip to every point of its base fill it.
+    const float th = -60.0f * 0.0174533f;
+    const float nx = cosf(th), ny = sinf(th), tx = sinf(th), ty = -cosf(th);
+    const float bx = cx + nx * rad, by = cy + ny * rad;
+    const int tipx = (int)lroundf(bx + tx * 11), tipy = (int)lroundf(by + ty * 11);
+    for (int k = -8; k <= 8; k++)
+      c.drawLine(tipx, tipy, (int)lroundf(bx + nx * k), (int)lroundf(by + ny * k), 2, true);
   }
 
   // The temperature as the hero: whole degrees in the Timer's big numerals
@@ -438,7 +470,12 @@ class ClimateTool : public KitGame {
       _haveOut = true;
       host().beep(1);
     } else {
-      _msg = wx::describe(r);
+      if (r == wx::Result::NoAnswer) {
+        wx::whyNoAnswer(_why, sizeof(_why));
+        _msg = _why;
+      } else {
+        _msg = wx::describe(r);
+      }
       host().beep(2);
     }
     host().refresh(false);

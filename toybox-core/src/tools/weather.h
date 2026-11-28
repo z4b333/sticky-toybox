@@ -196,6 +196,22 @@ inline const char* describe(Result r) {
   }
 }
 
+// d42 (owner): "did not answer" alone said nothing. What the last request got
+// back: an HTTP status, an HTTPClient error (negative), CODE_START when the
+// connection could not be set up, CODE_ODD when a 200 reply did not parse.
+inline constexpr int CODE_START = -100, CODE_ODD = 2000;
+inline int g_lastCode = 0;
+inline void whyNoAnswer(char* out, size_t n) {
+  const int c = g_lastCode;
+  if (c == -11) snprintf(out, n, "Open-Meteo timed out - tap to retry");
+  else if (c == -1) snprintf(out, n, "could not reach Open-Meteo - no internet?");
+  else if (c == CODE_START) snprintf(out, n, "could not start a secure link - low memory");
+  else if (c == CODE_ODD) snprintf(out, n, "Open-Meteo sent an odd reply");
+  else if (c > 0) snprintf(out, n, "Open-Meteo error %d - try later", c);
+  else if (c < 0) snprintf(out, n, "network error %d talking to Open-Meteo", c);
+  else snprintf(out, n, "%s", describe(Result::NoAnswer));
+}
+
 #ifdef TOYBOX_HOST
 inline Result g_hostResult = Result::Ok;
 inline Now g_hostNow{312, 355, 70, 2, 1805};
@@ -205,6 +221,7 @@ inline Result fetch(Preferences& p, Now& out) {
   if (!homenet::haveWifi(p)) return Result::NoWifiSaved;
   if (!haveCity(p)) return Result::NoCity;
   if (g_hostResult != Result::Ok) return g_hostResult;
+  g_lastCode = 200;
   Geo g{};
   if (!geo(p, g)) {
     city(p, g.city, sizeof(g.city));
@@ -225,15 +242,29 @@ inline bool get(const char* url, String& body) {
   HTTPClient http;
   http.setTimeout(12000);
   http.setConnectTimeout(12000);
-  if (!http.begin(sec, url)) return false;
+  if (!http.begin(sec, url)) {
+    g_lastCode = CODE_START;
+    return false;
+  }
   const int code = http.GET();
+  g_lastCode = code;
   if (code != 200) {
     http.end();
     return false;
   }
   body = http.getString();
   http.end();
-  return body.length() > 0 && body.length() < 16000;
+  if (body.length() > 0 && body.length() < 16000) return true;
+  g_lastCode = CODE_ODD;
+  return false;
+}
+// One more go after a short wait: a first TLS handshake on a just-joined
+// network fails now and then where the second goes through.
+inline bool get2(const char* url, String& body) {
+  if (get(url, body)) return true;
+  delay(1500);
+  body = String();
+  return get(url, body);
 }
 
 inline Result fetch(Preferences& p, Now& out) {
@@ -253,7 +284,7 @@ inline Result fetch(Preferences& p, Now& out) {
     urlEncode(name, enc, sizeof(enc));
     snprintf(url, sizeof(url),
              "https://geocoding-api.open-meteo.com/v1/search?name=%s&count=1&format=json", enc);
-    if (!get(url, body)) {
+    if (!get2(url, body)) {
       r = Result::NoAnswer;
     } else if (!parseGeo(body.c_str(), g)) {
       r = Result::UnknownCity;
@@ -270,8 +301,12 @@ inline Result fetch(Preferences& p, Now& out) {
              "&timezone=auto",
              g.lat / 10000.0, g.lon / 10000.0);
     body = String();
-    if (!get(url, body) || !parseNow(body.c_str(), out))
+    if (!get2(url, body)) {
       r = Result::NoAnswer;
+    } else if (!parseNow(body.c_str(), out)) {
+      g_lastCode = CODE_ODD;
+      r = Result::NoAnswer;
+    }
     else
       p.putBytes(K_NOW, &out, sizeof(out));
   }

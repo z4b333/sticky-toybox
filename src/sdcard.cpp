@@ -33,6 +33,11 @@ static File sdOpenR(const String& p) { return sdOpenR(p.c_str()); }
 
 namespace sdcard {
 
+// d42 (owner): the folders the phone's Files page can see and write into --
+// where each app looks -- and the card's root last, for anything else.
+static const char* const kMgrDirs[] = {"/books", "/wallpapers", "/fonts", "/decks",
+                                       "/notes", "/recipes", "/"};
+
 // The reader's own note of where it stopped, written when it closes a book:
 //
 //     3<TAB>page<TAB>pageCount<TAB>chapter name<NEWLINE>
@@ -662,13 +667,14 @@ bool safePath(const char* p) {
   if (!slash || !safeName(slash + 1)) return false;
   const size_t dirLen = (size_t)(slash - p);
   if (dirLen == 0) return true;
-  return (dirLen == 6 && strncmp(p, "/books", 6) == 0) ||
-         (dirLen == 11 && strncmp(p, "/wallpapers", 11) == 0);
+  for (const char* d : kMgrDirs)
+    if (d[1] && strlen(d) == dirLen && strncmp(p, d, dirLen) == 0) return true;
+  return false;
 }
 const char* dirFor(const char* key) {
-  if (strcmp(key, "books") == 0) return "/books";
-  if (strcmp(key, "wallpapers") == 0) return "/wallpapers";
   if (strcmp(key, "root") == 0) return "/";
+  for (const char* d : kMgrDirs)
+    if (d[1] && strcmp(key, d + 1) == 0) return d;
   return nullptr;
 }
 }  // namespace
@@ -1890,9 +1896,9 @@ char g_mgrWritePath[128] = "";
 // and "wallpapers" are where the readers and the wallpaper picker look;
 // "root" is the card's top level, for anything else.
 const char* mgrDirFor(const char* key) {
-  if (strcmp(key, "books") == 0) return "/books";
-  if (strcmp(key, "wallpapers") == 0) return "/wallpapers";
   if (strcmp(key, "root") == 0) return "/";
+  for (const char* d : kMgrDirs)
+    if (d[1] && strcmp(key, d + 1) == 0) return d;
   return nullptr;
 }
 
@@ -1917,8 +1923,9 @@ bool mgrSafePath(const char* p) {
   if (!mgrSafeName(slash + 1)) return false;
   const size_t dirLen = (size_t)(slash - p);
   if (dirLen == 0) return true;  // the card's root
-  return (dirLen == 6 && strncmp(p, "/books", 6) == 0) ||
-         (dirLen == 11 && strncmp(p, "/wallpapers", 11) == 0);
+  for (const char* d : kMgrDirs)
+    if (d[1] && strlen(d) == dirLen && strncmp(p, d, dirLen) == 0) return true;
+  return false;
 }
 }  // namespace
 
@@ -2260,9 +2267,8 @@ bool mgrHolding() { return g_mgrUp; }
 
 int mgrList(FileEntry* out, int max) {
   if (!g_mgrUp) return -1;
-  static const char* kDirs[3] = {"/books", "/wallpapers", "/"};
   int n = 0;
-  for (const char* dir : kDirs) {
+  for (const char* dir : kMgrDirs) {
     File d = sdOpenR(dir);
     if (!d || !d.isDirectory()) continue;
     for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {

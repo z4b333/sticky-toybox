@@ -10716,6 +10716,15 @@ int main() {
       printf("CLIMATE FAIL: a fetch kept no reading\n");
       abort();
     }
+    // d42 (owner): a failed fetch says why, beside the last reading.
+    wx::g_hostResult = wx::Result::NoAnswer;
+    wx::g_lastCode = -11;
+    setScreen("tool_climate_outdoor_error");
+    tapRect(clui::REFRESH);
+    wx::g_hostResult = wx::Result::Ok;
+    g_dumpEnabled = false;
+    tapRect(clui::REFRESH);
+    g_dumpEnabled = true;
     // Battery: read the room every 30 s, and the outside every 10 min on
     // its own while Climate is open.
     g_dumpEnabled = false;
@@ -12248,7 +12257,14 @@ int main() {
       const uint8_t wasEmpty = lc.empty;
       toybox.openSettings();
       tapAct(setui::ACT_LOCK);
-      tapRect(setui::chipRect(lock::emptyIndexOf(lock::EMPTY_COVER)));
+      {
+        // d42: choosing a style says it is working while the page redraws.
+        const bool wasDump = g_dumpEnabled;
+        g_dumpEnabled = true;
+        setScreen("settings_lock_busy");
+        tapRect(setui::chipRect(lock::emptyIndexOf(lock::EMPTY_COVER)));
+        g_dumpEnabled = wasDump;
+      }
       tapRect(setui::coverSizeChip(2));  // See-thru
       tapRect(setui::inkSrcChip(1));     // ...showing the picture
       if (lock::config().empty != lock::EMPTY_COVER_INK || !lock::config().inkPicture) {
