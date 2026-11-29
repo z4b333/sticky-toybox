@@ -1,16 +1,50 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Toybox - Readest library</title><style>
-body{font-family:system-ui,sans-serif;margin:20px;max-width:560px;color:#111}
-h1{font-size:22px;margin:0 0 12px}input{font-size:17px;padding:10px;width:100%;box-sizing:border-box;
-border:1px solid #999;border-radius:8px}button{font-size:16px;padding:9px 14px;border-radius:8px;
-border:1px solid #111;background:#111;color:#fff}form{display:flex;gap:8px;margin-bottom:12px}
-.b{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #ddd}
-.t{flex:1}.t b{display:block}.t span{color:#666;font-size:14px}.ok{color:#2a7a2a;font-weight:600}
-#m{color:#444;margin:8px 0}</style></head><body>
-<h1>Readest library</h1>
-<form id="f"><input id="q" placeholder="Title or author" autocapitalize="off" autocomplete="off" maxlength="60">
-<button>Search</button></form><div id="m"></div><div id="l"></div>
+*{box-sizing:border-box}
+body{font:500 16px/1.5 -apple-system,system-ui,"Noto Sans",sans-serif;margin:0;color:#111;
+background:#F5F1E6 radial-gradient(#D9D2BF 1px,transparent 1.2px) 0 0/16px 16px}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:2px solid #111;background:#F5F1E6}
+.logo{width:44px;height:44px;background:#FFD84D;border:2px solid #111;box-shadow:2px 2px 0 #111;
+display:flex;align-items:center;justify-content:center;flex:none}
+.logo b{background:#111;color:#fff;font:800 12px/1 sans-serif;padding:5px 4px 4px;letter-spacing:.5px}
+.lab{font:600 11px/1.3 ui-monospace,"Noto Sans Mono",monospace;letter-spacing:2px;text-transform:uppercase}
+header h1{font-size:19px;font-weight:800;margin:0;line-height:1.2}
+.card{background:#fff;border:2px solid #111;box-shadow:4px 4px 0 #111;padding:16px;margin:0 0 22px}
+.sec{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.sec b{background:#111;color:#FFD84D;font:600 12px/1 ui-monospace,monospace;padding:4px 7px}
+.hint{font-size:13px;color:#4D483D;margin:6px 0 0}
+a{color:#111}
+footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
+main{padding:16px;max-width:600px;margin:0 auto}
+form{display:flex;gap:8px;margin:0}
+input{flex:1;min-width:0;font-weight:600;font-size:16px;font-family:inherit;padding:11px;border:2px solid #111;border-radius:0;
+background:#fff;color:#111;-webkit-appearance:none}
+button{font-weight:700;font-size:15px;font-family:inherit;padding:10px 16px;border:2px solid #111;background:#111;color:#fff;cursor:pointer}
+button:active{transform:translate(2px,2px)}
+button:disabled{background:#4D483D}
+.b{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px dotted #111}
+.b:first-child{border-top:0;padding-top:0}
+.t{flex:1;min-width:0}.t b{display:block;overflow-wrap:anywhere}.t span{color:#4D483D;font-size:14px}
+.b button{background:#fff;color:#111;box-shadow:inset 0 -4px 0 #FFD84D}
+.ok{font:600 11px/1 ui-monospace,monospace;letter-spacing:1px;background:#FFD84D;border:2px solid #111;padding:5px 7px;white-space:nowrap}
+#m{font:600 11px/1.3 ui-monospace,monospace;letter-spacing:2px;text-transform:uppercase;margin:0 0 12px}
+#l p{margin:0;color:#4D483D}
+</style></head><body>
+<header><div class="logo"><b>TB</b></div><div><div class="lab">Toybox &middot; Readest</div>
+<h1>Readest library</h1></div></header>
+<main>
+<div class="card">
+  <div class="sec"><b>1</b><span class="lab">Find a book</span></div>
+  <form id="f"><input id="q" placeholder="Title or author" autocapitalize="off" autocomplete="off" maxlength="60">
+  <button>Search</button></form>
+  <p class="hint">The Sticky looks in your Readest library and downloads the book to its card.</p>
+</div>
+<div class="card">
+  <div id="m"></div><div id="l"></div>
+</div>
+</main>
+<footer>Toybox &middot; toybox.local</footer>
 <script>
 var v=-1;function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function draw(j){var m=document.getElementById('m'),l=document.getElementById('l');

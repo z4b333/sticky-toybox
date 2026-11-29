@@ -2,33 +2,48 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Toybox notes</title><style>
 *{box-sizing:border-box}
-body{font:16px/1.5 system-ui,-apple-system,sans-serif;margin:0;padding:14px 14px 40px;
-background:#f5f5f3;color:#111;max-width:640px;margin-inline:auto}
-h1{font-size:20px;margin:0 0 12px}
-.row{display:flex;gap:8px;align-items:center;margin-bottom:10px}
-select,input[type=text]{flex:1;min-width:0;padding:11px;border:1px solid #ccc;border-radius:9px;
-font:inherit;background:#fff;-webkit-appearance:none}
+body{font:500 16px/1.5 -apple-system,system-ui,"Noto Sans",sans-serif;margin:0;color:#111;
+background:#F5F1E6 radial-gradient(#D9D2BF 1px,transparent 1.2px) 0 0/16px 16px}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:2px solid #111;background:#F5F1E6}
+.logo{width:44px;height:44px;background:#FFD84D;border:2px solid #111;box-shadow:2px 2px 0 #111;
+display:flex;align-items:center;justify-content:center;flex:none}
+.logo b{background:#111;color:#fff;font:800 12px/1 sans-serif;padding:5px 4px 4px;letter-spacing:.5px}
+.lab{font:600 11px/1.3 ui-monospace,"Noto Sans Mono",monospace;letter-spacing:2px;text-transform:uppercase}
+header h1{font-size:19px;font-weight:800;margin:0;line-height:1.2}
+.card{background:#fff;border:2px solid #111;box-shadow:4px 4px 0 #111;padding:16px;margin:0 0 22px}
+.sec{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.sec b{background:#111;color:#FFD84D;font:600 12px/1 ui-monospace,monospace;padding:4px 7px}
+.hint{font-size:13px;color:#4D483D;margin:6px 0 0}
+a{color:#111}
+footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
+main{padding:16px;max-width:600px;margin:0 auto}
+.row{display:flex;gap:8px;align-items:stretch;margin-bottom:10px}
+select,input[type=text]{flex:1;min-width:0;padding:11px;border:2px solid #111;border-radius:0;
+font-weight:600;font-size:16px;font-family:inherit;background:#fff;color:#111;-webkit-appearance:none}
 .bar{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 8px}
-.bar button{flex:0 0 auto;width:auto;margin:0;padding:9px 12px;background:#fff;color:#111;
-border:1px solid #bbb;border-radius:8px;font:600 14px system-ui;cursor:pointer}
+.bar button{flex:0 0 auto;padding:8px 11px;background:#fff;color:#111;border:2px solid #111;
+font-weight:700;font-size:13px;font-family:inherit;cursor:pointer}
 .bar button:active{background:#111;color:#fff}
-textarea{width:100%;min-height:230px;padding:12px;border:1px solid #ccc;border-radius:9px;
-font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;background:#fff}
-button.send{width:100%;padding:16px;margin-top:14px;border:0;border-radius:9px;background:#111;
-color:#fff;font:600 17px system-ui;cursor:pointer}
-button.send:disabled{background:#999}
-.hint{font-size:13px;color:#666;margin:6px 0 0}
-.cnt{font-size:13px;color:#888;text-align:right;margin:4px 0 0}
-.cnt.over{color:#c00;font-weight:600}
-h2{font-size:13px;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:#555}
+textarea{width:100%;min-height:230px;padding:12px;border:2px solid #111;border-radius:0;color:#111;
+font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;line-height:24px;
+background:#fff repeating-linear-gradient(#fff 0 23px,#E9E4D6 23px 24px);background-attachment:local}
+button.send{width:100%;padding:16px;margin-top:14px;border:2px solid #111;background:#111;color:#fff;
+font-weight:700;font-size:17px;font-family:inherit;cursor:pointer;box-shadow:4px 4px 0 #FFD84D}
+button.send:active{transform:translate(2px,2px)}
+button.send:disabled{background:#4D483D}
+.cnt{font:600 12px/1.3 ui-monospace,monospace;color:#4D483D;text-align:right;margin:4px 0 0}
+.cnt.over{background:#FFD84D;color:#111;display:inline-block;float:right;padding:2px 6px}
+.pic{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none;font-size:15px}
+.pic .arr{margin-left:auto;font-size:20px}
 /* The preview mimics the panel: 800x480 of pure black on white, scaled down. */
-#pv{background:#fff;border:2px solid #111;border-radius:4px;padding:16px;
+#pv{background:#fff;border:2px solid #111;box-shadow:3px 3px 0 #111;padding:16px;
 font-family:ui-monospace,Menlo,monospace;color:#000;aspect-ratio:5/3;overflow:hidden;margin:0 auto}
 #pv.up{aspect-ratio:3/5;max-width:340px}
-.turn{display:flex;gap:6px;margin:0 0 8px}
-.turn button{flex:1;padding:9px;background:#fff;color:#111;border:1px solid #bbb;border-radius:8px;
-font:600 14px system-ui;cursor:pointer}
-.turn button.on{background:#111;color:#fff;border-color:#111}
+.turn{display:flex;margin:0 0 12px;border:2px solid #111}
+.turn button{flex:1;padding:10px;background:#fff;color:#111;border:0;border-left:2px solid #111;
+font-weight:700;font-size:14px;font-family:inherit;cursor:pointer}
+.turn button:first-child{border-left:0}
+.turn button.on{background:#111;color:#fff}
 #pv .h1{font-size:22px;font-weight:700;border-bottom:2px solid #000;padding-bottom:3px;margin:8px 0 6px}
 #pv .h2{font-size:18px;font-weight:700;margin:8px 0 4px}
 #pv .h3{font-size:15px;font-weight:700;margin:6px 0 3px}
@@ -44,43 +59,56 @@ font-style:normal;text-align:center;line-height:13px;font-size:12px}
 #pv .q{font-size:14px;margin:4px 0;padding-left:12px;border-left:4px solid #000}
 #pv hr{border:0;border-top:2px solid #000;margin:8px 0}
 #pv .sp{height:8px}
-.ok{background:#e8f3e8;border:1px solid #bcd9bc;border-radius:9px;padding:12px;margin-top:12px;
-font-size:15px;display:none}
+.ok{background:#FFD84D;border:2px solid #111;padding:10px 12px;margin-top:12px;
+font-size:14px;font-weight:600;display:none}
+@media (min-width:900px){
+main{max-width:1080px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:24px;align-items:start}
+main>.card:nth-child(2){grid-row:span 2}
+.card{margin:0}
+}
 </style></head><body>
-<h1>Notes on your Toybox</h1>
-<p class="hint" style="margin:-6px 0 12px"><a href="/picture" style="color:#111">Send a
-picture instead — lock screen or home wallpaper &rsaquo;</a></p>
-
-<div class="row">
-<select id="pick"><option value="">+ new note</option></select>
-<input type="text" id="name" maxlength="24" placeholder="note name" value="my note">
+<header><div class="logo"><b>TB</b></div><div><div class="lab">Toybox &middot; notes</div>
+<h1>Notes on your Toybox</h1></div></header>
+<main>
+<div class="card">
+  <div class="sec"><b>1</b><span class="lab">Write</span></div>
+  <div class="row">
+  <select id="pick"><option value="">+ new note</option></select>
+  <input type="text" id="name" maxlength="24" placeholder="note name" value="my note">
+  </div>
+  <div class="bar">
+  <button type="button" data-l="# ">Title</button>
+  <button type="button" data-l="## ">Heading</button>
+  <button type="button" data-l="- ">Bullet</button>
+  <button type="button" data-l="1. ">Number</button>
+  <button type="button" data-l="- [ ] ">Checkbox</button>
+  <button type="button" data-l="&gt; ">Quote</button>
+  <button type="button" data-w="**">Bold</button>
+  <button type="button" data-i="---">Divider</button>
+  </div>
+  <textarea id="t" spellcheck="false" placeholder="Type here, or tap the microphone key on your keyboard and just talk."></textarea>
+  <div class="cnt" id="cnt"></div>
+  <p class="hint">Tap the microphone on your phone keyboard to dictate. Put the cursor on a
+  line and tap a button above to format it.</p>
+  <button class="send" id="send">Send to device</button>
+  <div class="ok" id="ok"></div>
 </div>
 
-<div class="bar">
-<button type="button" data-l="# ">Title</button>
-<button type="button" data-l="## ">Heading</button>
-<button type="button" data-l="- ">Bullet</button>
-<button type="button" data-l="1. ">Number</button>
-<button type="button" data-l="- [ ] ">Checkbox</button>
-<button type="button" data-l="&gt; ">Quote</button>
-<button type="button" data-w="**">Bold</button>
-<button type="button" data-i="---">Divider</button>
+<div class="card">
+  <div class="sec"><b>2</b><span class="lab">How it will look on the device</span></div>
+  <div class="turn"><button type="button" id="side" class="on">Sideways</button>
+  <button type="button" id="upr">Upright</button></div>
+  <div id="pv"></div>
+  <p class="hint">The box is one screenful. Anything below it becomes page 2 &mdash; the
+  device gets a MORE button. Tap a checkbox on the device to tick it off.</p>
 </div>
 
-<textarea id="t" spellcheck="false" placeholder="Type here, or tap the microphone key on your keyboard and just talk."></textarea>
-<div class="cnt" id="cnt"></div>
-<p class="hint">Tap the microphone on your phone keyboard to dictate. Put the cursor on a
-line and tap a button above to format it.</p>
-
-<button class="send" id="send">Send to device</button>
-<div class="ok" id="ok"></div>
-
-<h2>How it will look on the device</h2>
-<div class="turn"><button type="button" id="side" class="on">Sideways</button>
-<button type="button" id="upr">Upright</button></div>
-<div id="pv"></div>
-<p class="hint">The box is one screenful. Anything below it becomes page 2 &mdash; the
-device gets a MORE button. Tap a checkbox on the device to tick it off.</p>
+<div class="card">
+  <a class="pic" href="/picture"><span class="lab">Pictures</span>Send a picture instead<span class="arr">&rsaquo;</span></a>
+  <p class="hint">For the lock screen or the home wallpaper &mdash; kept on the card too.</p>
+</div>
+</main>
+<footer>Toybox &middot; toybox.local</footer>
 
 <script>
 var prevV='',t=document.getElementById('t'),pv=document.getElementById('pv'),
