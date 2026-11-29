@@ -196,6 +196,7 @@ class EpubTool : public ToolApp {
         // over the cover so it reads whatever the cover is.
         char line[48];
         snprintf(line, sizeof(line), "Picture %d of %d - first open only", _artDone + 1, _artTotal);
+        c.fade();  // d61: the kit's fade behind every banner
         chrome2::working(c, c.height() - 150, "Preparing the pictures", line, _artDone, _artTotal);
       }
       return;
@@ -813,6 +814,7 @@ class EpubTool : public ToolApp {
   }
   // The kit's banner strip across the page while an automatic sync runs.
   void drawAutoStrip(ToolsCanvas& c, const char* label, const char* title, const char* sub) {
+    c.fade();  // d61: the kit's fade behind every banner
     const int W = c.width(), H = c.height();
     const int h = 150, y = (H - h) / 2;
     c.fillRect(0, y, W, h, false);
@@ -2718,6 +2720,7 @@ class EpubTool : public ToolApp {
         else
           snprintf(buf, sizeof(buf), mb ? "%.1f %s" : "%.0f %s", got / unit, u);
         strncat(buf, " - into /books/Readest", sizeof(buf) - strlen(buf) - 1);
+        c.fade();  // d61: the kit's fade behind every banner
         chrome2::working(c, 300, b.title, buf, (long)got, (long)total, "DOWNLOADING");
         c.button(16, LIB_BTN_Y, W - 32, LIB_BTN_H, "Cancel", false);
         return;

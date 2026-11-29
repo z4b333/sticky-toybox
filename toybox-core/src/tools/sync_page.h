@@ -52,6 +52,7 @@ inline void renderSwitch(ToolsCanvas& c, kosync::Use from) {
     if (to == kosync::Use::KOReader) snprintf(l3, sizeof(l3), "Highlights stay with Readest");
     else snprintf(l3, sizeof(l3), "Further on there? You'll be asked");
   }
+  c.fade();  // d61 (owner): the page behind must not distract
   const int sh = c.textHeight(TS_SMALL);
   const int extra = 3 * (sh + 6) + 16 + 56;
   const int bottom = chrome2::banner(c, c.height() / 2, chrome2::BI_NONE, "READING SYNC", title, nullptr, extra);

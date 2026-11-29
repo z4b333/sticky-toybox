@@ -60,6 +60,11 @@ class ToolsCanvas {
   // the canvas as it was. The default goes pixel by pixel; the device writes
   // the framebuffer directly, which is what makes a cover, a picture page or
   // a lock-screen picture cost a few milliseconds instead of two hundred.
+  // d61 (owner): the kit's fade behind a popup -- three quarters of the ink
+  // taken off whatever is drawn so far, so the page stays a faint shape and
+  // does not compete with the popup. The device does it on the framebuffer.
+  virtual void fade() {}
+
   virtual void inkBits(const uint8_t* bits, int w, int h) {
     const int stride = w / 8;
     for (int y = 0; y < h; y++) {

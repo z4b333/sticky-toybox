@@ -125,6 +125,7 @@ inline int banner(ToolsCanvas& c, int cy, BannerIcon icon, const char* label, co
 // d37 (owner): the Wi-Fi popup over a phone page -- no home Wi-Fi saved, or
 // it did not connect -- with two quiet lines and OK. Any tap takes it down.
 inline void wifiPopup(ToolsCanvas& c, const char* title, const char* l1, const char* l2) {
+  c.fade();  // d61 (owner): the page behind must not distract
   const int sh = c.textHeight(TS_SMALL);
   const int extra = 2 * (sh + 6) + 16 + 52;
   const int bottom = banner(c, c.height() / 2, BI_NONE, "WI-FI", title, nullptr, extra);
