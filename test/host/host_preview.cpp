@@ -2645,10 +2645,32 @@ int main() {
       }
       setScreen("setup_sync_phone");
       stickyHost.refresh(true);
+      // d62 (owner): a wrong name is checked with the server and refused.
+      kosync::g_hostBadUser = "wrong-name";
+      toybox.hostSettings().hostClock().hostSendAccount("", "wrong-name", "secret");
+      toybox.tick();  // the account arrives: "checking"
+      setScreen("setup_sync_phone_checking");
+      stickyHost.refresh(true);
+      toybox.tick();  // the server answers
+      setScreen("setup_sync_phone_refused");
+      stickyHost.refresh(true);
+      if (toybox.hostSettings().hostKoRes() != kosync::Result::AuthFailed ||
+          kosync::haveSaved(pr, kosync::Use::KOReader) || kosync::use(pr) != kosync::Use::Off) {
+        printf("SETUP FAIL: a refused KOReader name still counted\n");
+        abort();
+      }
+      kosync::g_hostBadUser.clear();
+      tapRect(setui::clockDoneRect());
+      tapRect(setui::setupRow(1));  // again, with a good name
       toybox.hostSettings().hostClock().hostSendAccount("", "ko-reader", "secret");
+      toybox.tick();
       toybox.tick();
       setScreen("setup_sync_phone_saved");
       stickyHost.refresh(true);
+      if (toybox.hostSettings().hostKoRes() != kosync::Result::Ok) {
+        printf("SETUP FAIL: a good KOReader account was not accepted\n");
+        abort();
+      }
       back();
       if (toybox.hostSettings().hostPage() != 10 + setui::SU_SYNC || kosync::use(pr) != kosync::Use::KOReader) {
         printf("SETUP FAIL: back from the KOReader page did not return to the step with KOReader in use\n");

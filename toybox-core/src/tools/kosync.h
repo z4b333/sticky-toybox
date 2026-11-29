@@ -574,7 +574,18 @@ inline const char* describe(Result r) {
 // named none of them. What the last request got: an HTTP status, or the HTTP
 // client's own error (negative). With the server's name, that says which.
 inline int g_lastCode = 0;
+// d62 (owner: "not enough memory to connect" on a manual sync in a book):
+// what the internal RAM looked like when a connection was refused for it, so
+// the message says how short it was. A connection needs only the socket's
+// few KB in one piece now (TLS lives in PSRAM since d54).
+inline constexpr size_t MIN_INTERNAL = 4096;
+inline size_t g_lowFree = 0, g_lowBlock = 0;
 inline void whyAt(const char* fullUrl, Result r, char* out, size_t n) {
+  if (r == Result::LowMemory && g_lowFree) {
+    snprintf(out, n, "low memory: %u KB free, %u KB in one piece", (unsigned)(g_lowFree / 1024),
+             (unsigned)(g_lowBlock / 1024));
+    return;
+  }
   if (r != Result::NetworkError) {
     snprintf(out, n, "%s", describe(r));
     return;
@@ -734,6 +745,21 @@ inline Result get(Preferences& p, const char* doc, Remote& out) {
   return parseRemote(it->second.c_str(), out) ? Result::Ok : Result::NoRecord;
 }
 
+// d62: the account check -- the harness's server refuses a name it was told
+// to (or fails the way it is set to fail).
+inline std::string g_hostBadUser;
+inline Result authorize(Preferences& p) {
+  if (!haveAccount(p)) return Result::NoAccount;
+  if (g_server.fail != Result::Ok) return g_server.fail;
+  char name[USER_MAX];
+  user(p, name, sizeof(name));
+  if (!g_hostBadUser.empty() && g_hostBadUser == name) {
+    g_lastCode = 401;
+    return Result::AuthFailed;
+  }
+  return Result::Ok;
+}
+
 inline Result put(Preferences& p, const char* doc, const char* xp, double pct) {
   if (!haveAccount(p)) return Result::NoAccount;
   g_server.puts++;
@@ -761,7 +787,11 @@ inline int call(const char* fullUrl, const char* method, const char* body, const
                 const char* key, String* reply) {
   // d54: mbedTLS now takes its memory from PSRAM (main.cpp), so the internal
   // RAM a connection still needs is the socket's -- a few KB, not ~40.
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 8000) return -100;
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < MIN_INTERNAL) {
+    g_lowFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    g_lowBlock = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return -100;
+  }
   const bool tls = !strncmp(fullUrl, "https://", 8);
   NetworkClientSecure secure;
   NetworkClient plain;
@@ -819,6 +849,10 @@ inline Result get(Preferences& p, const char* doc, Remote& out) {
   if (r != Result::Ok) return r;
   return parseRemote(reply.c_str(), out) ? Result::Ok : Result::NoRecord;
 }
+
+// d62 (owner: a wrong user name "signed in"): asks the server whether the
+// saved name and key are good -- KOSync's /users/auth answers 200 or 401.
+inline Result authorize(Preferences& p) { return request(p, "GET", "/users/auth", nullptr, nullptr); }
 
 inline Result put(Preferences& p, const char* doc, const char* xp, double pct) {
   char id[33];
@@ -898,8 +932,11 @@ class Download {
     if (r != Result::Ok) return r;
     static char url[1024];  // signed URLs are long; static, off the stack
     if (!jsonField(reply.c_str(), "downloadUrl", url, sizeof(url))) return Result::ServerError;
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 8000)
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < MIN_INTERNAL) {
+      g_lowFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      g_lowBlock = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
       return Result::LowMemory;
+    }
     _secure = new NetworkClientSecure();
     _http = new HTTPClient();
     _secure->setCACertBundle(kosync_bundle_start, kosync_bundle_end - kosync_bundle_start);

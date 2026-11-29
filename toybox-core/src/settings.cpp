@@ -91,7 +91,7 @@ const char* emptyLabelSmall(uint8_t e) {
     case lock::EMPTY_COVER_INK: return "see-through";
     case lock::EMPTY_PAGE: return "last page";
     case lock::EMPTY_READING: return "reading card";
-    case lock::EMPTY_COMING: return "coming up";
+    case lock::EMPTY_COMING: return "events";
     default: return "goodbye";
   }
 }
@@ -346,6 +346,28 @@ bool SettingsScreen::tick(ToolsHost& host) {
     host.beep(_clockRes == homenet::Result::Ok ? 1 : 2);
     return true;
   }
+  if (_page == 6 && _koCheck == 1) {
+    // The account arrived; the "checking" screen is up. The phone's page has
+    // done its work, so its Wi-Fi comes down and the home one asks the server.
+    leaveClock();
+    Preferences& p = host.prefs();
+    if (!homenet::haveWifi(p)) {
+      _koRes = kosync::Result::NetworkError;
+      kosync::g_lastCode = 0;
+    } else {
+      const homenet::Result j = homenet::connect(p);
+      _koRes = j == homenet::Result::Ok ? kosync::authorize(p) : kosync::Result::NetworkError;
+      homenet::off();
+    }
+    if (_koRes == kosync::Result::AuthFailed) {
+      // Refused: it never counted. Whatever synced before syncs again.
+      kosync::forget(p, kosync::Use::KOReader);
+      if (_koPrev == kosync::Use::Readest) kosync::select(p, _koPrev);
+    }
+    _koCheck = 2;
+    host.beep(_koRes == kosync::Result::Ok ? 1 : 2);
+    return true;
+  }
   if (_page == 6) {
     if (_netStage == 1) {
       // The "connecting" screen went up with the tap; this is the wait it
@@ -363,6 +385,7 @@ bool SettingsScreen::tick(ToolsHost& host) {
     // a phone joining (step one becomes step two), and the time arriving.
     if (!_clockSawSet && phoneDone()) {
       _clockSawSet = true;
+      if (_phoneMode == cweb::M_SYNC) _koCheck = 1;  // d62: checked before it counts
       return true;
     }
     if (!_clockSawClient && _clock.hasClient()) {
@@ -1103,6 +1126,44 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     c.textCentered(SCREEN_W / 2, 436, "this takes up to half a minute", TS_SMALL, true);
     return;
   }
+  if (_phoneMode == cweb::M_SYNC && _koCheck) {
+    char name[kosync::USER_MAX] = "";
+    kosync::savedUser(host.prefs(), kosync::Use::KOReader, name, sizeof(name));
+    const char* head = "CHECKING THE ACCOUNT";
+    const char* l1 = "asking the KOReader server";
+    const char* l2 = "over the home Wi-Fi";
+    char why[64] = "";
+    if (_koCheck == 2) {
+      if (_koRes == kosync::Result::Ok) {
+        head = "SIGNED IN TO KOREADER";
+        l1 = "the server knows this account;";
+        l2 = "KOReader syncs your reading now";
+      } else if (_koRes == kosync::Result::AuthFailed) {
+        head = "NOT SIGNED IN";
+        l1 = "the server refused this name or";
+        l2 = "password - check them and send again";
+      } else {
+        head = "SAVED, NOT CHECKED";
+        if (homenet::haveWifi(host.prefs())) kosync::why(host.prefs(), _koRes, why, sizeof(why));
+        else snprintf(why, sizeof(why), "no home Wi-Fi to reach the server");
+        l1 = why;
+        l2 = "the first sync will tell";
+      }
+    }
+    c.textCentered(SCREEN_W / 2, 160, head, TS_MED, true, true);
+    if (name[0]) {
+      const TSize vs = c.textWidth(name, TS_LARGE, true) <= SCREEN_W - 32 ? TS_LARGE : TS_MED;
+      c.textCentered(SCREEN_W / 2, 230, name, vs, true, true);
+    }
+    c.fillRect(48, 320, SCREEN_W - 96, 1, true);
+    c.textCentered(SCREEN_W / 2, 350, l1, TS_SMALL, true);
+    c.textCentered(SCREEN_W / 2, 378, l2, TS_SMALL, true);
+    if (_koCheck == 2) {
+      const TRect d = clockDoneRect();
+      c.button(d.x, d.y, d.w, d.h, "Done", true);
+    }
+    return;
+  }
   if (_netStage == 2) {
     const bool ok = _netResult == homenet::Result::Ok;
     c.textCentered(SCREEN_W / 2, 120, ok ? "THE CLOCK IS SET" : "NOT SET", TS_MED, true, true);
@@ -1289,6 +1350,7 @@ bool SettingsScreen::netReady(ToolsHost& host) {
 }
 
 bool SettingsScreen::tapClock(ToolsHost& host, int x, int y) {
+  if (_phoneMode == cweb::M_SYNC && _koCheck == 1) return false;  // d62: while it asks the server
   if (_wifiPromptTitle) {  // the popup first: any tap takes it down
     _wifiPromptTitle = nullptr;
     host.beep(0);
@@ -1327,6 +1389,8 @@ void SettingsScreen::openPhone(ToolsHost& host, uint8_t mode, uint8_t back, bool
   clockInfo(host);
   _phoneMode = mode;
   _phoneBack = back;
+  _koCheck = 0;
+  _koPrev = kosync::use(host.prefs());
   _wifiPromptTitle = nullptr;
   if (tryHome && homenet::haveWifi(host.prefs())) {
     char nm[homenet::SSID_MAX];
@@ -1897,7 +1961,7 @@ const char* emptyLabel(uint8_t e) {
     case lock::EMPTY_COVER_INK: return "SEE-THROUGH";
     case lock::EMPTY_PAGE: return "LAST PAGE";
     case lock::EMPTY_READING: return "READING";
-    case lock::EMPTY_COMING: return "COMING UP";
+    case lock::EMPTY_COMING: return "EVENTS";
     default: return "GOODBYE";
   }
 }
@@ -2037,7 +2101,7 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
     const char* name = v == lock::EMPTY_PICTURE   ? "Picture"
                        : v == lock::EMPTY_COVER   ? "Cover"
                        : v == lock::EMPTY_READING ? "Reading"
-                       : v == lock::EMPTY_COMING  ? "Calendar"
+                       : v == lock::EMPTY_COMING  ? "Events"  // d62 (owner)
                                                   : "Logo";
     // d40: four to a row -- the name may use the gap, and is clipped there.
     const int maxW = t.w + LOCK_TILE_GAP - 2;
@@ -2237,7 +2301,7 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
     // d42 (owner): say it is working -- the page redraws its pictures and a
     // book style copies the cover from the card.
     {
-      static const char* kName[] = {"Picture", "Logo", "Cover", "Reading", "Calendar"};
+      static const char* kName[] = {"Picture", "Logo", "Cover", "Reading", "Events"};
       busy(host, "Setting the lock screen", kName[k < 5 ? k : 0]);
     }
     // d41: the Cover tile keeps the size already chosen.

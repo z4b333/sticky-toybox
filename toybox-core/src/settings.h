@@ -437,6 +437,8 @@ class SettingsScreen {
   uint8_t hostPhoneMode() const { return _phoneMode; }
   syncpg::ReadestSignIn& hostSignIn() { return _rsi; }
   uint8_t hostClockStep() const { return _clockStep; }
+  uint8_t hostKoCheck() const { return _koCheck; }
+  kosync::Result hostKoRes() const { return _koRes; }
   void hostWifiPromptClear() { _wifiPromptTitle = nullptr; }
   uint8_t hostUpStage() const { return _upStage; }
 #endif
@@ -496,6 +498,11 @@ class SettingsScreen {
   // d59: the phone page's cards (cweb::M_*) and the page it goes back to.
   uint8_t _phoneMode = 0;
   uint8_t _phoneBack = 0;
+  // d62 (owner): a KOReader account from the phone is checked with its server
+  // before it counts -- 0 none, 1 checking (the next tick asks), 2 answered.
+  uint8_t _koCheck = 0;
+  kosync::Result _koRes = kosync::Result::Ok;
+  kosync::Use _koPrev = kosync::Use::Off;
   void openPhone(ToolsHost& host, uint8_t mode, uint8_t back, bool tryHome);
   void leavePhone(ToolsHost& host);
   bool phoneDone() const;

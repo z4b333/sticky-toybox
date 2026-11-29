@@ -147,8 +147,12 @@ var KINDS={books:['.epub','Choose books or drop them here'],wallpapers:['.bmp, o
   fonts:['.cpfont','Choose fonts or drop them here'],decks:['.tsv · .csv · .txt','Choose flashcard decks or drop them here'],
   notes:['.md · .txt','Choose notes or drop them here'],recipes:['.json','Choose recipes or drop them here'],
   root:['any file','Choose files or drop them here']};
-function setDir(k){$('dir').value=k;var x=KINDS[k];$('kinds').textContent=x[0];$('drop').textContent=x[1]}
+// d62 (owner): Pictures asks the phone for images, so it offers the gallery,
+// not only the camera and the file manager; other folders take any file.
+function setDir(k){$('dir').value=k;var x=KINDS[k];$('kinds').textContent=x[0];$('drop').textContent=x[1];
+ $('pick').accept=k==='wallpapers'?'image/*':''}
 $('dir').onchange=function(){setDir($('dir').value)};
+setDir($('dir').value);
 var LABEL={'/books':'Books','/wallpapers':'Pictures','/fonts':'Fonts','/decks':'Decks','/notes':'Notes','/recipes':'Recipes','/':'Root'};
 
 // The list: every folder's count as a chip; tap one to see that folder (and

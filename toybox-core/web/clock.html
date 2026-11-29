@@ -144,7 +144,7 @@ document.getElementById('kf').addEventListener('submit',function(e){
  fetch('/k',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
   body:'u='+encodeURIComponent(u)+'&p='+encodeURIComponent(k)+'&s='+encodeURIComponent(v)})
  .then(function(r){return r.json()}).then(function(j){m.textContent=j.ok?
-  'Saved. KOReader sync is now the one in use on the device.':'The device did not accept that.'})
+  'Sent. The Sticky checks it with the server now \u2014 see its screen.':'The device did not accept that.'})
  .catch(function(){m.textContent='Could not reach the device. Still connected to its wifi?'})});
 document.getElementById('lf').addEventListener('submit',function(e){
  e.preventDefault();var m=document.getElementById('lm'),c=document.getElementById('lc').value.trim();
