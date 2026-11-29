@@ -334,6 +334,18 @@ int StickyHost::sdMgrList(SdFile* out, int max) {
   return n;
 }
 
+int StickyHost::sdMgrListIn(const char* dir, SdFile* out, int max) {
+  sdcard::FileEntry* ents = g_mgrScratch;
+  const int cap = max < sdcard::MGR_MAX_FILES ? max : sdcard::MGR_MAX_FILES;
+  const int n = sdcard::mgrListIn(dir, ents, cap);
+  for (int i = 0; i < (n < 0 ? 0 : n); i++) {
+    strncpy(out[i].path, ents[i].path, sizeof(out[i].path) - 1);
+    out[i].path[sizeof(out[i].path) - 1] = 0;
+    out[i].size = ents[i].size;
+  }
+  return n;
+}
+
 // --- the faces, device and per app --------------------------------------------
 // The card work lives in cardfonts.cpp; this is the seam core asks through,
 // plus the five NVS keys. A device turned off in a serif comes back in one,

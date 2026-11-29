@@ -462,6 +462,7 @@ class SettingsScreen {
   void renderFont(ToolsHost& host, ToolsCanvas& c);
   bool tapFont(ToolsHost& host, int x, int y);
   void enterFont(ToolsHost& host);
+  void openFiles(ToolsHost& host);
 
   // Erasing every score on the device deserves a second tap, not a second
   // screen: the button asks, and any other tap takes the question away.

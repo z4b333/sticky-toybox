@@ -3368,31 +3368,11 @@ int main() {
     }
     tapRect(setui::wallRect(0));  // choose mountains.tbi again...
     tapRect(setui::lockPhoneRect());
-    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "NOTES") != 0) {
-      printf("LOCK FAIL: the phone line did not open the notes pairing\n");
+    // d52 (owner): pictures come in through Add over Wi-Fi (Settings page 4).
+    if (!toybox.hostInSettings() || toybox.hostSettings().hostPage() != 4) {
+      printf("LOCK FAIL: the phone line did not open Add over Wi-Fi (page %d)\n",
+             toybox.hostSettings().hostPage());
       abort();
-    }
-    {
-      // d43 (owner): ...then a picture from the phone. The card file stays
-      // what it was, and Settings must stop naming it as the one in use.
-      nweb::g_hostPic = lockimg::PATH;
-      toybox.tick();
-      char src[40] = "";
-      stickyHost.prefs().getString("lk_src", src, sizeof(src));
-      if (src[0]) {
-        printf("LOCK FAIL: a phone picture left the card file '%s' named as in use\n", src);
-        abort();
-      }
-      // d44 (owner): with its copy kept on the card, that file is the one in use.
-      nweb::g_hostPic = lockimg::PATH;
-      nweb::g_hostCard = "beach.bmp";
-      toybox.tick();
-      stickyHost.prefs().getString("lk_src", src, sizeof(src));
-      if (strcmp(src, "beach.bmp") != 0) {
-        printf("LOCK FAIL: the card copy 'beach.bmp' was not named as in use ('%s')\n", src);
-        abort();
-      }
-      stickyHost.prefs().remove("lk_src");
     }
     toybox.goHub();
     toybox.openSettings();  // back into settings...

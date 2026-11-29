@@ -692,6 +692,33 @@ void mgrClose() {
 }
 bool mgrHolding() { return g_mgrUp; }
 
+namespace {
+bool inDir(const char* path, const char* dir) {
+  const char* slash = strrchr(path, '/');
+  const size_t dl = slash ? (size_t)(slash - path) : 0;
+  if (!dir[1]) return dl == 0;  // the root
+  return strlen(dir) == dl && strncmp(path, dir, dl) == 0;
+}
+}  // namespace
+int mgrListIn(const char* dir, FileEntry* out, int max) {
+  if (!g_mgrUp) return -1;
+  int n = 0;
+  for (const FakeFile& f : g_card) {
+    if (!f.used || n >= max || !inDir(f.path, dir)) continue;
+    FileEntry e{};
+    strncpy(e.path, f.path, sizeof(e.path) - 1);
+    e.size = f.size;
+    out[n++] = e;
+  }
+  return n;
+}
+int mgrCount(const char* dir) {
+  if (!g_mgrUp) return -1;
+  int n = 0;
+  for (const FakeFile& f : g_card)
+    if (f.used && inDir(f.path, dir)) n++;
+  return n;
+}
 int mgrList(FileEntry* out, int max) {
   if (!g_mgrUp) return -1;
   int n = 0;
@@ -2271,27 +2298,50 @@ void mgrClose() {
 
 bool mgrHolding() { return g_mgrUp; }
 
-int mgrList(FileEntry* out, int max) {
-  if (!g_mgrUp) return -1;
+// One folder's files (out may be null: then it only counts). Dotfiles and
+// folders are left out -- the CrossPoint cache among them.
+static int mgrWalk(const char* dir, FileEntry* out, int max) {
+  File d = sdOpenR(dir);
+  if (!d || !d.isDirectory()) {
+    if (d) d.close();
+    return 0;
+  }
   int n = 0;
-  for (const char* dir : kMgrDirs) {
-    File d = sdOpenR(dir);
-    if (!d || !d.isDirectory()) continue;
-    for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
-      if (f.isDirectory()) continue;
-      const char* nm = f.name();
-      const char* bare = strrchr(nm, '/');
-      bare = bare ? bare + 1 : nm;
-      if (bare[0] == '.') continue;  // dotfiles, and the CrossPoint cache
+  for (File f = d.openNextFile(); f && (!out || n < max); f = d.openNextFile()) {
+    if (f.isDirectory()) continue;
+    const char* nm = f.name();
+    const char* bare = strrchr(nm, '/');
+    bare = bare ? bare + 1 : nm;
+    if (bare[0] == '.') continue;
+    if (out) {
       FileEntry e{};
       if (snprintf(e.path, sizeof(e.path), "%s%s%s", dir, dir[1] ? "/" : "", bare) >=
           (int)sizeof(e.path))
         continue;
       e.size = f.size();
-      out[n++] = e;
+      out[n] = e;
     }
+    n++;
   }
+  d.close();
   return n;
+}
+
+int mgrList(FileEntry* out, int max) {
+  if (!g_mgrUp) return -1;
+  int n = 0;
+  for (const char* dir : kMgrDirs) n += mgrWalk(dir, out + n, max - n);
+  return n;
+}
+
+int mgrListIn(const char* dir, FileEntry* out, int max) {
+  if (!g_mgrUp || !mgrDirFor(dir[1] ? dir + 1 : "root")) return -1;
+  return mgrWalk(dir, out, max);
+}
+
+int mgrCount(const char* dir) {
+  if (!g_mgrUp) return -1;
+  return mgrWalk(dir, nullptr, 0);
 }
 
 bool mgrDelete(const char* path) {

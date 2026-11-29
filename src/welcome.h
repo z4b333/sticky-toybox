@@ -84,7 +84,7 @@ struct NewThing {
 inline constexpr NewThing WHATS_NEW[] = {
     {"Quick open", "hold DOWN on Home: a book or any app"},
     {"Prompt font", "one family for English and Thai"},
-    {"Cleaner Settings", "wallpaper grid, Add over Wi-Fi, Clock"},
+    {"Cleaner Settings", "wallpaper grid, Add files over Wi-Fi, Clock"},
     {"New setup and tour", "pictures that show how it works"},
 };
 // d36 (owner): two ways on -- the tour, or straight Home. Both end at Home.

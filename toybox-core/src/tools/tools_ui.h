@@ -301,7 +301,6 @@ class ToolsHost {
   // lock screen picture rather than growing a second web server: the browser
   // has to do the cropping and dithering either way, and one pairing screen is
   // easier to keep honest than two. A host with no notes tool leaves this be.
-  virtual void goPairPicture() {}
   // Turn the whole canvas a quarter at a time, 0..3, the way the sleeping note
   // turns when the device is. An app that asks for this gets a canvas whose
   // width and height have swapped, and taps arrive in the same rotated space,
@@ -670,6 +669,17 @@ class ToolsHost {
   virtual int sdMgrList(SdFile* out, int max) {
     (void)out;
     (void)max;
+    return -1;
+  }
+  // d52: one folder ("/books", "/" for the root), and how many files it has.
+  virtual int sdMgrListIn(const char* dir, SdFile* out, int max) {
+    (void)dir;
+    (void)out;
+    (void)max;
+    return -1;
+  }
+  virtual int sdMgrCount(const char* dir) {
+    (void)dir;
     return -1;
   }
   virtual bool sdMgrDelete(const char* path) {

@@ -249,6 +249,10 @@ bool mgrOpen();   // claim the bus for a session; false when no card mounts
 void mgrClose();  // release it -- the caller's next paint must be full
 bool mgrHolding();
 int mgrList(FileEntry* out, int max);  // -1 when the session is not open
+// d52 (owner): one managed folder ("/books", "/" for the root) and its count,
+// for the phone's folder view.
+int mgrListIn(const char* dir, FileEntry* out, int max);
+int mgrCount(const char* dir);
 bool mgrDelete(const char* path);
 bool mgrRename(const char* path, const char* bareName);
 // Streaming upload: open, feed chunks as they arrive off the socket, close.

@@ -13,7 +13,9 @@
 // session lets go and the screen catches up. A phone sending six books holds
 // the bus once, not six times.
 #pragma once
+#include "lock_image.h"
 #include "portal.h"
+#include "tiny_fs.h"
 #include "web_gz.h"
 #include "tools_ui.h"
 
@@ -25,7 +27,7 @@ namespace fweb {
 inline constexpr uint32_t IDLE_RELEASE_MS = 2000;
 
 struct Counts {
-  uint16_t added = 0, removed = 0, renamed = 0;
+  uint16_t added = 0, removed = 0, renamed = 0, pictures = 0;
   uint32_t bytes = 0;  // KB, so a card's worth still fits
 };
 
@@ -92,7 +94,7 @@ class FilesServer {
   bool dirty() const { return _dirty; }
   void clearDirty() { _dirty = false; }
   const Counts& counts() const { return _counts; }
-  bool touched() const { return _counts.added || _counts.removed || _counts.renamed; }
+  bool touched() const { return _counts.added || _counts.removed || _counts.renamed || _counts.pictures; }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
@@ -154,6 +156,12 @@ class FilesServer {
     _portal.server().on(
         "/up", HTTP_POST, [this] { _portal.server().send(200, "text/plain", _upOk ? "ok" : "bad"); },
         [this] { receiveFile(); });
+    // d52 (owner): Files is the one place pictures come in. A picture saved to
+    // /wallpapers can also be set: the page sends the device's own copy here
+    // (1-bit, or the 4-grey file), named after the card file it came with.
+    _portal.server().on(
+        "/pic", HTTP_POST, [this] { _portal.server().send(200, "text/plain", _picOk ? "ok" : "bad"); },
+        [this] { receivePicture(); });
     return true;
   }
 
@@ -179,7 +187,7 @@ class FilesServer {
   bool dirty() const { return _dirty; }
   void clearDirty() { _dirty = false; }
   const Counts& counts() const { return _counts; }
-  bool touched() const { return _counts.added || _counts.removed || _counts.renamed; }
+  bool touched() const { return _counts.added || _counts.removed || _counts.renamed || _counts.pictures; }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
@@ -225,13 +233,31 @@ class FilesServer {
                (unsigned long)(_host->heapLargest() / 1024));
       return s.send(503, "application/json", why);
     }
+    // d52 (owner): ?dir=/books lists one folder (the phone's folder view);
+    // with none, the first LIST_MAX across all of them. Every reply carries
+    // each folder's count, so the folder chips are right however long a
+    // folder is.
     static ToolsHost::SdFile files[LIST_MAX];
-    const int n = _host->sdMgrList(files, LIST_MAX);
+    const String dir = s.arg("dir");
+    const int n = dir.length() ? _host->sdMgrListIn(dir.c_str(), files, LIST_MAX)
+                               : _host->sdMgrList(files, LIST_MAX);
     String out;
     out.reserve(2048);  // one allocation rather than a dozen reallocs
     out = "{\"card\":1,\"freeMb\":";
     out += _host->sdMgrFreeMb();
-    out += ",\"files\":[";
+    out += ",\"max\":";
+    out += LIST_MAX;
+    out += ",\"dirs\":[";
+    static const char* const kDirs[] = {"/books", "/wallpapers", "/fonts", "/decks", "/notes", "/recipes", "/"};
+    for (size_t i = 0; i < sizeof(kDirs) / sizeof(kDirs[0]); i++) {
+      if (i) out += ',';
+      out += "{\"d\":\"";
+      out += kDirs[i];
+      out += "\",\"n\":";
+      out += _host->sdMgrCount(kDirs[i]);
+      out += '}';
+    }
+    out += "],\"files\":[";
     for (int i = 0; i < (n < 0 ? 0 : n); i++) {
       if (i) out += ',';
       out += "{\"p\":\"";
@@ -296,9 +322,67 @@ class FilesServer {
     }
   }
 
+  // Which of the device's picture files this upload is, from the query:
+  // to=wall for the home wallpaper, g2=1 for the 4-grey file.
+  const char* picPath() {
+    const bool g2 = _portal.server().arg("g2") == "1";
+    if (_portal.server().arg("to") == "wall") return g2 ? wallimg::G2_PATH : wallimg::PATH;
+    return g2 ? lockimg::G2_PATH : lockimg::PATH;
+  }
+  static uint32_t picSize(const char* path) {
+    return strcmp(path, lockimg::G2_PATH) == 0 || strcmp(path, wallimg::G2_PATH) == 0 ? tbg2::FILE_SIZE
+                                                                                       : tbimg::FILE_SIZE;
+  }
+  // Internal flash, not the card: no bus claim.
+  void receivePicture() {
+    HTTPUpload& up = _portal.server().upload();
+    if (up.status == UPLOAD_FILE_START) {
+      _picOk = false;
+      _picLen = 0;
+      _picPath = picPath();
+      tfs::begin();
+      _picFile = LittleFS.open(_picPath, "w");
+    } else if (up.status == UPLOAD_FILE_WRITE) {
+      if (_picFile) {
+        _picFile.write(up.buf, up.currentSize);
+        _picLen += up.currentSize;
+      }
+    } else if (up.status == UPLOAD_FILE_END) {
+      if (_picFile) _picFile.close();
+      // Half a picture would draw as a photo that turns to noise partway down.
+      _picOk = _picLen == picSize(_picPath);
+      if (!_picOk) {
+        tfs::remove(_picPath);
+        return;
+      }
+      // One lock picture, whichever way it last arrived; a black-and-white
+      // wallpaper leaves no grey copy (the page sends the grey one after).
+      const bool wall = strcmp(_picPath, wallimg::PATH) == 0 || strcmp(_picPath, wallimg::G2_PATH) == 0;
+      if (strcmp(_picPath, lockimg::PATH) == 0) tfs::remove(lockimg::G2_PATH);
+      if (strcmp(_picPath, lockimg::G2_PATH) == 0) tfs::remove(lockimg::PATH);
+      if (strcmp(_picPath, wallimg::PATH) == 0) tfs::remove(wallimg::G2_PATH);
+      // Settings ticks the card file this picture is, or says "sent from the
+      // phone" when none was kept.
+      if (strcmp(_picPath, wallimg::G2_PATH) != 0) {
+        const char* key = wall ? "wp_src" : "lk_src";
+        const String nm = _portal.server().arg("name");
+        if (nm.length() && nm.length() < 40) _host->prefs().putString(key, nm.c_str());
+        else _host->prefs().remove(key);
+      }
+      _counts.pictures++;
+    } else {
+      if (_picFile) _picFile.close();
+      tfs::remove(_picPath);
+    }
+  }
+
   void sendPage();
 
   portal::Portal _portal;
+  bool _picOk = false;
+  uint32_t _picLen = 0;
+  const char* _picPath = lockimg::PATH;
+  File _picFile;
   bool _homeFailed = false;
   ToolsHost* _host = nullptr;
   Counts _counts;

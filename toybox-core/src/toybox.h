@@ -46,9 +46,6 @@ class Toybox {
   // tapped cover goes straight to the book's own loading face instead of
   // flashing the shelf list on the way.
   void open(bool game, int idx, bool paint = true);
-  // Opens the notes tool at its pairing screen. Settings uses this for the lock
-  // screen picture; see ToolsHost::goPairPicture.
-  void openPairPicture();
 
   // The two button holds on the home screen. Settings is no longer reachable
   // by touch on the standalone device -- the gear moved off the glass and onto

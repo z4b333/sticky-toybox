@@ -681,9 +681,26 @@ void SettingsScreen::renderLockPic(ToolsHost& host, ToolsCanvas& c) {
 
   const TRect ph = lockPhoneRect();
   c.fillRect(ph.x, ph.y - 8, ph.w, 1, true);
-  c.text(ph.x + 4, ph.y + 8, "or send one from a phone", TS_SMALL, true);
+  c.text(ph.x + 4, ph.y + 8, "or send from a phone: Add files over Wi-Fi", TS_SMALL, true);
 
   if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
+}
+
+// Add over Wi-Fi: the phone's way onto the card -- and since d52 (owner) the
+// one place pictures come in, so the Lock picture page leads here too.
+void SettingsScreen::openFiles(ToolsHost& host) {
+  if (homenet::haveWifi(host.prefs())) {
+    char nm[homenet::SSID_MAX];
+    homenet::wifiName(host.prefs(), nm, sizeof(nm));
+    busy(host, "Joining your Wi-Fi", nm);
+  }
+  _filesOk = _files.start(host, true);  // d37: home Wi-Fi first
+  wifiPrompt(host, _files.homeFailed(), false);
+  _filesSawClient = false;
+  _page = 4;
+  // Full, not differential: a QR code with the last screen ghosted through
+  // it is a QR code a camera may refuse, and this page is mostly QR.
+  host.refresh(true);
 }
 
 bool SettingsScreen::tapLockPic(ToolsHost& host, int x, int y) {
@@ -697,11 +714,10 @@ bool SettingsScreen::tapLockPic(ToolsHost& host, int x, int y) {
     return true;
   }
   if (lockPhoneRect().hit(x, y)) {
-    // Settings has no web server of its own, so this hands over to the notes
-    // tool's pairing screen, whose phone page already carries the uploader.
+    // d52 (owner): pictures come in through Add over Wi-Fi now.
     host.beep(1);
-    host.goPairPicture();
-    return false;  // the shell repaints when the tool opens
+    openFiles(host);
+    return false;
   }
   const int pages = _wallN > 0 ? (_wallN + LOCK_PER - 1) / LOCK_PER : 1;
   if (pages > 1) {
@@ -742,7 +758,7 @@ bool SettingsScreen::tapLockPic(ToolsHost& host, int x, int y) {
 // to, this panel physically cannot be redrawn.
 void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
-  drawTopBar(c, "ADD OVER WI-FI");
+  drawTopBar(c, "ADD FILES OVER WI-FI");
   char buf[72];
 
   if (!_filesOk) {
@@ -789,7 +805,7 @@ void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
   struct Kind { int icon; const char* name; const char* ext; };
   static const Kind kKinds[6] = {{10, "Books", ".epub"},     {6, "Notes", ".md .txt"},
                                  {11, "Recipes", ".json"},  {5, "Flashcards", ".csv"},
-                                 {-1, "Pictures", ".bmp"},   {-2, "Fonts", ".cpfont"}};
+                                 {-1, "Pictures", "photo .bmp"},   {-2, "Fonts", ".cpfont"}};
   for (int i = 0; i < 6; i++) {
     const int tw = (SCREEN_W - 32 - 2 * 8) / 3, th = 96;
     const int tx = 16 + (i % 3) * (tw + 8), ty = 268 + (i / 3) * (th + 8);
@@ -831,6 +847,10 @@ void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
     if (n.renamed) {
       snprintf(buf, sizeof(buf), "%u renamed", (unsigned)n.renamed);
       c.text(16, y, buf, TS_MED, true);
+      y += 34;
+    }
+    if (n.pictures) {  // d52: set as the lock screen or the wallpaper
+      c.text(16, y, n.pictures == 1 ? "1 picture set" : "pictures set", TS_MED, true);
     }
   } else {
     c.text(16, 524, "nothing sent yet", TS_SMALL, true);
@@ -1382,7 +1402,7 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
                              : host.typefaceName(0),
        true},
       {ACT_APPS, "Apps on the hub", apps, true},
-      {ACT_FILES, "Add over Wi-Fi", "", true},
+      {ACT_FILES, "Add files over Wi-Fi", "", true},
       {ACT_CLOCK, "Clock", clockV, true},
       {ACT_SYNC, "Reading sync",
        !kosync::haveAccount(host.prefs()) ? "off" : kosync::isReadest(host.prefs()) ? "Readest" : "KOReader",
@@ -2211,18 +2231,7 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
 
   if (rowHit(ACT_FILES)) {
     host.beep(1);
-    if (homenet::haveWifi(host.prefs())) {
-      char nm[homenet::SSID_MAX];
-      homenet::wifiName(host.prefs(), nm, sizeof(nm));
-      busy(host, "Joining your Wi-Fi", nm);
-    }
-    _filesOk = _files.start(host, true);  // d37: home Wi-Fi first
-    wifiPrompt(host, _files.homeFailed(), false);
-    _filesSawClient = false;
-    _page = 4;
-    // Full, not differential: a QR code with the last screen ghosted through
-    // it is a QR code a camera may refuse, and this page is mostly QR.
-    host.refresh(true);
+    openFiles(host);
     return false;
   }
 

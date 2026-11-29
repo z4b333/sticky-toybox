@@ -133,7 +133,6 @@ class StickyHost : public ToolsHost {
   void resetFastCount() { _fastCount = 0; }
   void beep(uint8_t kind) override;
   void goHub() override { toybox.goHub(); }
-  void goPairPicture() override { toybox.openPairPicture(); }
   void setCanvasRotation(int r) override {
     epd.setRotation(r);
     touch.setRotation(r);
@@ -242,6 +241,8 @@ class StickyHost : public ToolsHost {
   bool sdMgrOpen() override { return sdcard::mgrOpen(); }
   void sdMgrClose() override { sdcard::mgrClose(); }
   int sdMgrList(SdFile* out, int max) override;
+  int sdMgrListIn(const char* dir, SdFile* out, int max) override;
+  int sdMgrCount(const char* dir) override { return sdcard::mgrCount(dir); }
   bool sdMgrDelete(const char* path) override { return sdcard::mgrDelete(path); }
   bool sdMgrRename(const char* path, const char* bare) override {
     return sdcard::mgrRename(path, bare);
