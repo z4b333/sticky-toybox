@@ -180,6 +180,7 @@ inline void ListServer::sendPage() {
   // Kit "Phone Picker": the wheel as a picture, the choices one a line on
   // ruled paper, Tidy / Sort A-Z / Clear and a count, one black button.
   static const char kPage[] PROGMEM = R"HTML(
+<div class="two"><div>
 <div style="display:flex;gap:18px;align-items:center">
 <svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true" style="flex:none">
 <circle cx="66" cy="66" r="62" fill="#F5F1E6" stroke="#111" stroke-width="3"/>
@@ -190,12 +191,14 @@ inline void ListServer::sendPage() {
 <div><div class="lab">Which list</div>
 <div style="display:flex;gap:8px"><select id="ls" style="flex:1;font:inherit;padding:10px;border:2px solid #111;background:#fff"></select></div>
 <div id="nw" style="display:none;margin-top:8px"><input id="nm" maxlength="__MAXN__" placeholder="Name of the new list, e.g. Lunch" autocapitalize="words"></div></div>
+</div><div>
 <div><div class="lab">Choices, one per line</div>
 <textarea id="t" autocapitalize="words" spellcheck="false" style="min-height:230px"></textarea></div>
 <div class="chips"><button class="chip" onclick="tidy()">Tidy</button><button class="chip" onclick="sortAZ()">Sort A&ndash;Z</button>
 <button class="chip" onclick="t.value='';count()">Clear</button><span class="eye" id="c" style="margin-left:auto"></span></div>
 <div class="hint">Up to <b id="mi"></b> choices, <b id="ml"></b> characters each, and up to <b id="mx"></b> lists. Blank lines are skipped; longer lines are trimmed. Saving replaces that list on the Sticky.</div>
 <div class="ok" id="ok"></div>
+</div></div>
 </main>
 <div class="go"><button id="g" onclick="save()">Save to device &rarr;</button></div>
 <script>

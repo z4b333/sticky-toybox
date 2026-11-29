@@ -123,7 +123,7 @@ class CityServer {
     WebServer& s = _portal.server();
     phonekit::begin(s, "Add a city", "World clock", "Add a city");
     s.sendContent(F(
-        "<div class=\"card\"><div class=\"lab\">City</div>"
+        "<div class=\"card find\"><div class=\"lab\">City</div>"
         "<input id=\"c\" maxlength=\"40\" autocapitalize=\"words\" autocomplete=\"off\" "
         "placeholder=\"Start typing, e.g. Chiang\">"
         "<div id=\"s\" style=\"display:flex;flex-direction:column;gap:6px;margin-top:8px\"></div>"

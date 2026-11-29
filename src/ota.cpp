@@ -331,11 +331,14 @@ button:disabled{background:#F5F1E6;border-style:dashed;box-shadow:none;color:#4D
 .warn p{margin:0;padding:10px 12px;font-size:15px}
 .msg{font-size:15px;min-height:1.5em}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.two{display:flex;flex-direction:column;gap:18px}.two>div{display:flex;flex-direction:column;gap:18px;min-width:0}
+@media(min-width:900px){main{max-width:1000px}.two{display:grid;grid-template-columns:2fr 3fr;gap:28px;align-items:start}}
 </style></head><body>
 <header><span class="tile"><svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true"><path d="M48 6Q48 20 62 20Q48 20 48 34Q48 20 34 20Q48 20 48 6ZM73 19.5Q73 30 83.5 30Q73 30 73 40.5Q73 30 62.5 30Q73 30 73 19.5ZM24 21.5Q24 30 32.5 30Q24 30 24 38.5Q24 30 15.5 30Q24 30 24 21.5Z" fill="#111"/><path d="M12 46H84L78 90H18Z" fill="#111" stroke="#111" stroke-width="5" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#111" stroke-width="5" stroke-linecap="round"/><g transform="translate(47 69) scale(0.78) translate(-48 -71)" fill="none" stroke="#FFD84D" stroke-width="5" stroke-linecap="square" stroke-linejoin="round"><path d="M25 58H45M35 58V84M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53"/></g></svg></span>
 <div><div class="lbl">SERVED BY YOUR STICKY</div><h1>Update the firmware</h1></div></header>
-<main>
+<main><div class="two"><div>
 <div class="card"><span class="lbl">ON THE DEVICE NOW</span><span class="mono">%VER%</span></div>
+</div><div>
 <div class="card" id="step1"><label for="code">The six digits on the Sticky's screen</label>
 <form id="f1" style="display:contents"><input id="code" type="text" inputmode="numeric" enterkeyhint="go" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" autofocus>
 <button id="go1" type="submit">Pair</button></form><div class="msg" id="m1" role="status"></div></div>
@@ -344,7 +347,7 @@ button:disabled{background:#F5F1E6;border-style:dashed;box-shadow:none;color:#4D
 <div class="warn"><b class="s"></b><p>Keep the Sticky awake and nearby until it restarts. Your notes, books and settings stay.</p></div>
 <button id="go2" disabled>Send to the Sticky</button>
 <div class="bar"><i id="bar"></i></div><div class="msg" id="m2" role="status"></div></div>
-</main>
+</div></div></main>
 <script>
 var code='';
 function $(i){return document.getElementById(i)}

@@ -53,6 +53,12 @@ a{color:#111}
 .go button{display:block;width:100%;max-width:524px;margin:0 auto;height:54px;border:0;background:#111;color:#fff;
 font:700 17px system-ui;letter-spacing:1px;box-shadow:4px 4px 0 #FFD84D,4px 4px 0 2px #111}
 .go button:disabled{opacity:.5}
+.two{display:flex;flex-direction:column;gap:16px}.two>div{display:flex;flex-direction:column;gap:16px;min-width:0}
+@media(min-width:900px){main:has(.two),main:has(.find){max-width:1040px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.card.find{display:grid;grid-template-columns:1fr 1fr;column-gap:28px;align-items:start}
+.find>*{grid-column:1}.find>#s{grid-column:2;grid-row:1/span 4;margin-top:0!important}
+.find>#s:empty:before{content:"Suggestions appear here as you type";display:block;padding:12px;border:2px dashed #D9D2BF;color:#4D483D;font-size:13px}}
 )CSS";
 
 // Starts a page: everything up to and including <main>. Sent in pieces, so

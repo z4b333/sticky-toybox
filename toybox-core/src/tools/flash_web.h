@@ -271,6 +271,7 @@ inline void ImportServer::sendPage() {
   // button at the foot.
   static const char kBody[] PROGMEM = R"HTML(
 <form method="POST" action="/save" id="f" style="display:flex;flex-direction:column;gap:16px">
+<div class="two"><div>
 <div style="display:flex;gap:18px;align-items:center">
 <div style="position:relative;width:150px;height:110px;flex:none" aria-hidden="true">
 <div style="position:absolute;left:12px;top:0;width:134px;height:92px;background:#fff;border:2px solid #111;transform:rotate(5deg)"></div>
@@ -288,6 +289,7 @@ inline void ImportServer::sendPage() {
 <input id="file" type="file" accept=".csv,.tsv,.txt,text/plain,text/csv" style="display:none">
 <div class="hint" style="margin-top:6px">Read here in your browser and put in the box below, so you can check it first.</div></div>
 
+</div><div>
 <div><div class="lab"><span class="num">3</span>Or type the cards</div>
 <textarea id="data" name="data" spellcheck="false" placeholder="cat | แมว&#10;dog | หมา&#10;elephant | ช้าง"></textarea>
 <div id="warn" class="hint" style="display:none;margin-top:8px;padding:10px 12px;border:2px solid #111;background:#FFD84D;color:#111"></div>
@@ -305,6 +307,7 @@ inline void ImportServer::sendPage() {
 <p>Blank lines and lines with no separator are skipped, so headings in an export do no harm.</p>
 <p>Up to 300 cards a deck. Front up to 128 characters, back up to 256; a long card shows in smaller type, never cut.</p>
 <p>Sending a deck name that already exists replaces it but keeps your progress on cards whose front has not changed.</p></details>
+</div></div>
 <div class="go"><button type="submit" id="go">Send to device &rarr;</button></div>
 </form></main>
 <script>

@@ -341,6 +341,7 @@ inline void RecipeServer::sendPage() {
   // a card to confirm; one black button at the foot that does the next thing
   // (find it, then keep it).
   static const char kBody[] PROGMEM = R"HTML(
+<div class="two"><div>
 <div class="seg" role="tablist"><button id="tabW" class="on" onclick="tab(0)">From a website</button><button id="tabT" onclick="tab(1)">Type it in</button></div>
 <div id="web">
 <div class="lab">A link, or the page pasted</div>
@@ -353,6 +354,7 @@ inline void RecipeServer::sendPage() {
 <div><div class="lab">Steps, one per line</div><textarea id="st" style="min-height:120px" placeholder="Rinse the lentils.&#10;Fry the garlic."></textarea></div>
 </div>
 <div class="err" id="err"></div>
+</div><div>
 <div id="preview" class="card" style="display:none">
 <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
 <div><div class="eye">Found on the page</div><div id="pvName" style="font-size:20px;font-weight:700;line-height:1.25"></div></div>
@@ -367,6 +369,7 @@ inline void RecipeServer::sendPage() {
 </div>
 <div class="ok" id="ok"></div>
 <div class="hint">On the Sticky: one step at a time, in big type. Up to twelve phone-sent recipes; the same name replaces the old one. More go on the card as .json in /recipes.</div>
+</div></div>
 </main>
 <div class="go"><button id="go" onclick="go()">FIND THE RECIPE &rarr;</button></div>
 <script>

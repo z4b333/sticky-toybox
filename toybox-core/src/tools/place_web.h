@@ -130,7 +130,7 @@ class PlaceServer {
     // phone has the internet, and Open-Meteo's place list answers a browser
     // directly. On the Sticky's own Wi-Fi there is no internet; the name is
     // then sent as typed and looked up on the first Refresh.
-    String body = F("<div class=\"card\"><div class=\"lab\">Town or city</div>"
+    String body = F("<div class=\"card find\"><div class=\"lab\">Town or city</div>"
                     "<input id=\"c\" maxlength=\"47\" autocapitalize=\"words\" autocomplete=\"off\" "
                     "placeholder=\"Start typing, e.g. Bangk\" value=\"");
     body += now;
