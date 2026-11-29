@@ -69,6 +69,46 @@ inline void url(Preferences& p, char* out, size_t n) {
   if (p.isKey(K_URL)) p.getString(K_URL, out, n);
 }
 
+// d59 (owner): Readest and a KOReader server can both stay signed in; the
+// sync page chooses which one syncs. Each keeps a saved copy of its own
+// (ko_* and rd_*); the one in use is also in ks_*, which is all a sync reads.
+inline constexpr const char* KO_URL = "ko_url";
+inline constexpr const char* KO_USER = "ko_user";
+inline constexpr const char* KO_KEY = "ko_key";
+inline constexpr const char* RD_USER = "rd_user";
+inline constexpr const char* RD_KEY = "rd_key";
+enum class Use : uint8_t { Off, Readest, KOReader };
+
+inline bool isReadestUrl(Preferences& p) {
+  char u[URL_MAX];
+  url(p, u, sizeof(u));
+  return !strcmp(u, READEST_URL);
+}
+inline void copyKey(Preferences& p, const char* from, const char* to) {
+  char b[URL_MAX];
+  if (p.isKey(from)) {
+    p.getString(from, b, sizeof(b));
+    p.putString(to, b);
+  } else if (p.isKey(to)) {
+    p.remove(to);
+  }
+}
+// The account in use, copied into its own saved slot -- so choosing the other
+// one, or signing in to it, never loses this one.
+inline void park(Preferences& p) {
+  if (!haveAccount(p)) return;
+  if (isReadestUrl(p)) {
+    copyKey(p, K_USER, RD_USER);
+    copyKey(p, K_KEY, RD_KEY);
+  } else {
+    char b[URL_MAX];
+    url(p, b, sizeof(b));
+    p.putString(KO_URL, b);
+    copyKey(p, K_USER, KO_USER);
+    copyKey(p, K_KEY, KO_KEY);
+  }
+}
+
 inline void user(Preferences& p, char* out, size_t n) {
   out[0] = 0;
   if (p.isKey(K_USER)) p.getString(K_USER, out, n);
@@ -91,16 +131,84 @@ inline bool saveAccount(Preferences& p, const char* server, const char* name,
     if ((uint8_t)*s < 0x20 || *s == '"' || *s == '\\') return false;  // headers and JSON
   char key[33];
   md5t::hex(password, key);
+  park(p);  // the account in use until now keeps its own slot
   p.putString(K_URL, base);
   p.putString(K_USER, name);
   p.putString(K_KEY, key);
+  park(p);
   return true;
 }
 
+// Signs out of everything: the account in use and both saved ones.
 inline void forgetAccount(Preferences& p) {
-  if (p.isKey(K_URL)) p.remove(K_URL);
-  if (p.isKey(K_USER)) p.remove(K_USER);
-  if (p.isKey(K_KEY)) p.remove(K_KEY);
+  for (const char* k : {K_URL, K_USER, K_KEY, KO_URL, KO_USER, KO_KEY, RD_USER, RD_KEY})
+    if (p.isKey(k)) p.remove(k);
+}
+
+// Which saved account syncs, or none. The one in use is the ks_* keys (every
+// sync reads only those); choosing copies a saved one there.
+inline Use use(Preferences& p) {
+  if (!haveAccount(p)) return Use::Off;
+  return isReadestUrl(p) ? Use::Readest : Use::KOReader;
+}
+inline bool haveSaved(Preferences& p, Use u) {
+  if (u == Use::Readest) return p.isKey(RD_KEY) || use(p) == Use::Readest;
+  if (u == Use::KOReader) return p.isKey(KO_KEY) || use(p) == Use::KOReader;
+  return true;
+}
+inline void savedUser(Preferences& p, Use u, char* out, size_t n) {
+  out[0] = 0;
+  if (use(p) == u && u != Use::Off) {
+    user(p, out, n);
+    return;
+  }
+  const char* k = u == Use::Readest ? RD_USER : u == Use::KOReader ? KO_USER : nullptr;
+  if (k && p.isKey(k)) p.getString(k, out, n);
+}
+// The KOReader server saved, for the page to name (the public one when blank).
+inline void savedKoUrl(Preferences& p, char* out, size_t n) {
+  if (use(p) == Use::KOReader) {
+    url(p, out, n);
+    return;
+  }
+  snprintf(out, n, "%s", DEFAULT_URL);
+  if (p.isKey(KO_URL)) p.getString(KO_URL, out, n);
+}
+// False when that account was never signed in (nothing changes then).
+inline bool select(Preferences& p, Use u) {
+  park(p);
+  if (u == Use::Off) {
+    for (const char* k : {K_URL, K_USER, K_KEY})
+      if (p.isKey(k)) p.remove(k);
+    return true;
+  }
+  if (!haveSaved(p, u)) return false;
+  if (u == Use::Readest) {
+    p.putString(K_URL, READEST_URL);
+    copyKey(p, RD_USER, K_USER);
+    copyKey(p, RD_KEY, K_KEY);
+  } else {
+    char b[URL_MAX];
+    savedKoUrl(p, b, sizeof(b));
+    p.putString(K_URL, b);
+    copyKey(p, KO_USER, K_USER);
+    copyKey(p, KO_KEY, K_KEY);
+  }
+  return true;
+}
+// Signs out of one account; if it was the one in use, sync is off after.
+inline void forget(Preferences& p, Use u) {
+  if (u == Use::Off) return;
+  if (use(p) == u)
+    for (const char* k : {K_URL, K_USER, K_KEY})
+      if (p.isKey(k)) p.remove(k);
+  if (u == Use::Readest) {
+    for (const char* k : {RD_USER, RD_KEY})
+      if (p.isKey(k)) p.remove(k);
+  } else {
+    for (const char* k : {KO_URL, KO_USER, KO_KEY})
+      if (p.isKey(k)) p.remove(k);
+  }
 }
 
 // --- naming a book -----------------------------------------------------------

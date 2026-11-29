@@ -197,6 +197,55 @@ int main(int argc, char** argv) {
           name);
   }
 
+  // --- d59: both accounts saved, one in use -----------------------------------
+  {
+    Preferences p;
+    p.begin("two", false);
+    using U = kosync::Use;
+    CHECK(kosync::use(p) == U::Off && !kosync::haveSaved(p, U::Readest) && !kosync::haveSaved(p, U::KOReader),
+          "a new device has an account");
+    CHECK(kosync::saveAccount(p, "https://ko.example.org", "ko-me", "kopw"), "KOReader refused");
+    CHECK(kosync::use(p) == U::KOReader, "KOReader not in use after saving it");
+    CHECK(kosync::takeToken(p, 200, "{\"access_token\":\"rk\",\"username\":\"rd-me\"}") == kosync::Poll::Approved,
+          "Readest refused");
+    CHECK(kosync::use(p) == U::Readest && kosync::haveSaved(p, U::KOReader), "signing in to Readest lost KOReader");
+    char n[64], u[96];
+    kosync::savedUser(p, U::KOReader, n, sizeof(n));
+    kosync::savedKoUrl(p, u, sizeof(u));
+    CHECK(!strcmp(n, "ko-me") && !strcmp(u, "https://ko.example.org"), "KOReader slot '%s' '%s'", n, u);
+    CHECK(kosync::select(p, U::KOReader) && kosync::use(p) == U::KOReader, "could not switch to KOReader");
+    kosync::user(p, n, sizeof(n));
+    kosync::url(p, u, sizeof(u));
+    char key[40], want[33];
+    p.getString(kosync::K_KEY, key, sizeof(key));
+    md5t::hex("kopw", want);
+    CHECK(!strcmp(n, "ko-me") && !strcmp(u, "https://ko.example.org") && !strcmp(key, want),
+          "KOReader in use is not the saved one");
+    CHECK(kosync::select(p, U::Readest) && kosync::isReadest(p), "could not switch back to Readest");
+    kosync::user(p, n, sizeof(n));
+    p.getString(kosync::K_KEY, key, sizeof(key));
+    md5t::hex("rk", want);
+    CHECK(!strcmp(n, "rd-me") && !strcmp(key, want), "Readest in use is not the saved one");
+    CHECK(kosync::select(p, U::Off) && kosync::use(p) == U::Off && kosync::haveSaved(p, U::Readest) &&
+              kosync::haveSaved(p, U::KOReader),
+          "Off lost a saved account");
+    kosync::forget(p, U::KOReader);
+    CHECK(!kosync::haveSaved(p, U::KOReader) && kosync::haveSaved(p, U::Readest), "forget took the wrong one");
+    CHECK(!kosync::select(p, U::KOReader) && kosync::use(p) == U::Off, "chose an account that was signed out");
+    CHECK(kosync::select(p, U::Readest), "Readest gone");
+    kosync::forget(p, U::Readest);
+    CHECK(kosync::use(p) == U::Off && !kosync::haveSaved(p, U::Readest), "signing out of the one in use left it on");
+    // a device updated with one account (ks_* only) gets it as a saved one too
+    Preferences q;
+    q.begin("old", false);
+    q.putString(kosync::K_URL, kosync::READEST_URL);
+    q.putString(kosync::K_USER, "old");
+    q.putString(kosync::K_KEY, "0123456789abcdef0123456789abcdef");
+    CHECK(kosync::haveSaved(q, U::Readest) && kosync::use(q) == U::Readest, "an old account was not seen");
+    CHECK(kosync::select(q, U::Off) && kosync::select(q, U::Readest) && kosync::isReadest(q),
+          "an old account did not survive Off and back");
+  }
+
   // --- xpointers --------------------------------------------------------------
   FileIO io;
   io.f = fopen(argv[1], "rb");

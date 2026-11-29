@@ -2590,6 +2590,75 @@ int main() {
     tapRect(setui::setupNext());
     setScreen("setup_wifi");
     stickyHost.refresh(true);
+    // d59 (owner): Clock, Weather place and Reading sync follow the Wi-Fi.
+    tapRect(setui::setupNext());
+    if (toybox.hostSettings().hostClockStep() == 1) {  // Wi-Fi saved: it asks the internet by itself
+      setScreen("setup_clock_asking");
+      stickyHost.refresh(true);
+      toybox.tick();
+    }
+    setScreen("setup_clock");
+    stickyHost.refresh(true);
+    tapRect(setui::setupNext());
+    setScreen("setup_place");
+    stickyHost.refresh(true);
+    tapRect(setui::setupNext());
+    {
+      Preferences& pr = stickyHost.prefs();
+      kosync::forgetAccount(pr);
+      setScreen("setup_sync");
+      stickyHost.refresh(true);
+      const bool hadWifi = homenet::haveWifi(pr);
+      if (!hadWifi) homenet::saveWifi(pr, "HomeNet", "password1", 0);
+      kosync::g_server.polls = 0;
+      kosync::g_server.expire = false;
+      tapRect(setui::setupRow(0));  // Readest, not signed in: its code
+      if (!toybox.hostSettings().hostSignIn().active()) {
+        printf("SETUP FAIL: Readest did not start a sign-in\n");
+        abort();
+      }
+      setScreen("setup_sync_asking");
+      stickyHost.refresh(true);
+      toybox.tick();
+      setScreen("setup_sync_code");
+      stickyHost.refresh(true);
+      for (int k = 0; k < 5 && toybox.hostSettings().hostSignIn().stage == syncpg::ReadestSignIn::SHOWN; k++)
+        toybox.tick();
+      setScreen("setup_sync_done");
+      stickyHost.refresh(true);
+      tapRect(syncpg::ReadestSignIn::wideBtn());
+      if (toybox.hostSettings().hostSignIn().active() || kosync::use(pr) != kosync::Use::Readest) {
+        printf("SETUP FAIL: the Readest sign-in did not end with Readest in use\n");
+        abort();
+      }
+      setScreen("setup_sync_readest");
+      stickyHost.refresh(true);
+      tapRect(setui::setupRow(2));  // Off: Readest stays saved
+      if (kosync::use(pr) != kosync::Use::Off || !kosync::haveSaved(pr, kosync::Use::Readest)) {
+        printf("SETUP FAIL: Off did not turn sync off and keep Readest\n");
+        abort();
+      }
+      tapRect(setui::setupRow(1));  // KOReader, not signed in: the phone page
+      if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_SYNC) {
+        printf("SETUP FAIL: KOReader did not open the phone page for sync\n");
+        abort();
+      }
+      setScreen("setup_sync_phone");
+      stickyHost.refresh(true);
+      toybox.hostSettings().hostClock().hostSendAccount("", "ko-reader", "secret");
+      toybox.tick();
+      setScreen("setup_sync_phone_saved");
+      stickyHost.refresh(true);
+      back();
+      if (toybox.hostSettings().hostPage() != 10 + setui::SU_SYNC || kosync::use(pr) != kosync::Use::KOReader) {
+        printf("SETUP FAIL: back from the KOReader page did not return to the step with KOReader in use\n");
+        abort();
+      }
+      setScreen("setup_sync_both");
+      stickyHost.refresh(true);
+      kosync::forgetAccount(pr);
+      if (!hadWifi) homenet::forgetWifi(pr);  // the tests below expect none
+    }
     g_dumpEnabled = false;
     for (int i = 0; i < setui::SETUP_STEPS - 1 - setui::SETUP_FIRST; i++) back();  // to step 1
     back();                                                    // to the settings root
@@ -2601,7 +2670,10 @@ int main() {
     auto walk = [] {
       tapRect(setui::setupNext());  // language
       tapRect(setui::setupRow(setui::HOW_DEVICE));  // how: on this device
-      for (int i = setui::SU_FONT; i < setui::SU_WIFI; i++) tapRect(setui::setupNext());
+      for (int i = setui::SU_FONT; i < setui::SU_SYNC; i++) {
+        tapRect(setui::setupNext());
+        toybox.tick();  // the clock step may ask the internet by itself
+      }
     };
     auto atHub = [] { return !toybox.hostInSettings() && !toybox.hostInApp(); };
     toybox.openSetup(true);
@@ -2627,9 +2699,14 @@ int main() {
       printf("SETUP FAIL: With my phone did not open the clock page\n");
       abort();
     }
-    back();
+    back();  // d59: back from it goes on to Reading sync, on the device
+    if (toybox.hostSettings().hostPage() != 10 + setui::SU_SYNC) {
+      printf("SETUP FAIL: back from the phone page did not go on to Reading sync\n");
+      abort();
+    }
+    tapRect(setui::setupDone());
     if (!atHub()) {
-      printf("SETUP FAIL: back from the phone page did not end the setup\n");
+      printf("SETUP FAIL: Done on Reading sync after the phone did not end the setup\n");
       abort();
     }
     toybox.openSettings();
@@ -2638,6 +2715,69 @@ int main() {
     printf("setup steps ok (%d steps, how/home/sleep/beep write, skip and phone end)\n",
            setui::SETUP_STEPS);
     g_dumpEnabled = wasDump;
+  }
+
+  // --- d59: CONNECT's Home Wi-Fi row, its phone page, and the sync chooser -------
+  {
+    const bool wasDump = g_dumpEnabled;
+    g_dumpEnabled = true;
+    Preferences& pr = stickyHost.prefs();
+    const bool hadWifi = homenet::haveWifi(pr);
+    toybox.openSettings();
+    tapRect(setui::tabRect(setui::TAB_CONNECT));
+    setScreen("settings_connect");
+    stickyHost.refresh(true);
+    tapAct(setui::ACT_WIFI);
+    if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_WIFI) {
+      printf("CONNECT FAIL: Home Wi-Fi did not open the phone page for Wi-Fi\n");
+      abort();
+    }
+    toybox.hostSettings().hostWifiPromptClear();
+    setScreen("settings_wifi_phone");
+    stickyHost.refresh(true);
+    toybox.hostSettings().hostClock().hostSendWifi("Somchai Home", "correct horse");
+    toybox.tick();
+    setScreen("settings_wifi_saved");
+    stickyHost.refresh(true);
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    if (toybox.hostSettings().hostPage() != 0) {
+      printf("CONNECT FAIL: back from the Wi-Fi page did not return to the settings\n");
+      abort();
+    }
+    kosync::forgetAccount(pr);
+    tapAct(setui::ACT_SYNC);
+    setScreen("settings_sync_off");
+    stickyHost.refresh(true);
+    kosync::g_server.polls = 0;
+    tapRect(syncpg::segRect(0));  // Readest: its code, on this page
+    toybox.tick();
+    setScreen("settings_sync_code");
+    stickyHost.refresh(true);
+    for (int k = 0; k < 5 && toybox.hostSettings().hostSignIn().stage == syncpg::ReadestSignIn::SHOWN; k++)
+      toybox.tick();
+    tapRect(syncpg::ReadestSignIn::wideBtn());
+    setScreen("settings_sync_readest");
+    stickyHost.refresh(true);
+    kosync::saveAccount(pr, "https://sync.example.org", "ko-reader", "secret");  // as the phone page does
+    tapRect(syncpg::segRect(0));  // back to Readest: no new sign-in
+    if (kosync::use(pr) != kosync::Use::Readest || toybox.hostSettings().hostSignIn().active()) {
+      printf("CONNECT FAIL: switching back to a saved Readest asked again\n");
+      abort();
+    }
+    tapRect(syncpg::segRect(1));
+    setScreen("settings_sync_koreader");
+    stickyHost.refresh(true);
+    if (kosync::use(pr) != kosync::Use::KOReader) {
+      printf("CONNECT FAIL: KOReader segment did not switch\n");
+      abort();
+    }
+    kosync::forgetAccount(pr);
+    if (!hadWifi) homenet::forgetWifi(pr);
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    tapRect(setui::tabRect(setui::TAB_LOOK));
+    toybox.onTap(16, 16);
+    g_dumpEnabled = wasDump;
+    printf("connect ok (Home Wi-Fi row and page, sync chooser, Readest code, switch without asking)\n");
   }
 
   // --- v2 home styles: Books, Calendar and Today; Settings > Home screen; the
@@ -3785,12 +3925,14 @@ int main() {
     homenet::forgetWifi(prefs);
     toybox.openSettings();
     tapAct(setui::ACT_CLOCK);
-    // No home Wi-Fi: the button is not there, and its spot does nothing.
+    // No home Wi-Fi: the button is not there; its spot is Done's (d59: Done
+    // takes the whole width then, and all of it works).
     tapRect(setui::clockNetRect());
-    if (toybox.hostSettings().hostNetStage() != 0 || toybox.hostSettings().hostPage() != 6) {
+    if (toybox.hostSettings().hostNetStage() != 0 || toybox.hostSettings().hostPage() == 6) {
       printf("NET FAIL: the internet button answered with no home wifi saved\n");
       abort();
     }
+    tapAct(setui::ACT_CLOCK);
     auto& cs = toybox.hostSettings().hostClock();
     if (cs.hostSendWifi("Home", "short") || homenet::haveWifi(prefs)) {
       printf("NET FAIL: a 5-character WPA password was stored\n");

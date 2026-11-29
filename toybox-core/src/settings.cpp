@@ -156,6 +156,14 @@ inline void draw(ToolsCanvas& c, int act, int cx, int cy, bool dark) {
       c.drawLine(cx - 11, cy + 1, cx - 7, cy + 6, 2, dark);
       c.drawLine(cx - 11, cy + 1, cx - 15, cy + 6, 2, dark);
       break;
+    case ACT_WIFI:  // three arcs over a dot
+      for (int r = 6; r <= 16; r += 5)
+        for (int t = -r * 7 / 10; t <= r * 7 / 10; t++) {
+          const int yy = (int)sqrtf((float)(r * r - t * t));
+          c.fillRect(cx + t - 1, cy + 8 - yy - 1, 2, 2, dark);
+        }
+      c.fillCircle(cx, cy + 8, 3, dark);
+      break;
     case ACT_CLOCK:  // a clock face, hands at ten past ten
       c.drawCircle(cx, cy, 14, 2, dark);
       c.drawLine(cx, cy, cx, cy - 8, 2, dark);
@@ -252,6 +260,10 @@ void SettingsScreen::enter() {
 bool SettingsScreen::back() {
   if (_page == 0) return false;
   _wifiPromptTitle = nullptr;
+  if (_rsi.active()) {  // a Readest sign-in on its way: back stops it, the page stays
+    _rsi.cancel();
+    return true;
+  }
   if (inTour()) {  // the tour came from the How step and goes back there
     _page = 10 + setui::SU_HOW;
     return true;
@@ -269,23 +281,18 @@ bool SettingsScreen::back() {
     _page = 0;
     return true;
   }
-  if (_page == 6 && _setupWifi) {
-    // The clock page, opened from the setup's Wi-Fi step, goes back to it --
-    // or, chosen as "With my phone", that was the setup: it is over.
+  if (_page == 6) {
+    // d59: the phone page goes back where it was opened from -- a setup
+    // step, the sync page, or the top. "With my phone" goes on to the
+    // Reading sync step: Readest signs in on the device, not the phone.
     leaveClock();
     _netStage = 0;
-    _setupWifi = false;
     if (_setupPhone) {
       _setupPhone = false;
-      if (_setupBoot) {
-        _setupBoot = false;
-        _page = 0;
-        return false;  // the shell takes a new device to the hub
-      }
-      _page = 0;
+      _page = 10 + setui::SU_SYNC;
       return true;
     }
-    _page = 10 + setui::SU_WIFI;
+    _page = _phoneBack;
     return true;
   }
   leaveFiles();  // no-op unless the files page was the one being left
@@ -329,6 +336,16 @@ void SettingsScreen::leave() {
 
 bool SettingsScreen::tick(ToolsHost& host) {
   if (_page == 9) return tickUpdate(host);
+  if (_rsi.wantsTick()) return _rsi.step(host);
+  if (_clockStep == 1) {
+    // The setup's clock step: the "asking" screen went up first; this is
+    // the wait it promised.
+    _clockRes = homenet::syncClock(host.prefs());
+    if (homenet::g_joined[0]) snprintf(_netName, sizeof(_netName), "%s", homenet::g_joined);
+    _clockStep = 2;
+    host.beep(_clockRes == homenet::Result::Ok ? 1 : 2);
+    return true;
+  }
   if (_page == 6) {
     if (_netStage == 1) {
       // The "connecting" screen went up with the tap; this is the wait it
@@ -344,7 +361,7 @@ bool SettingsScreen::tick(ToolsHost& host) {
     _clock.loop();
     // Two repaints, both of which the screen learns about rather than causes:
     // a phone joining (step one becomes step two), and the time arriving.
-    if (!_clockSawSet && (_clock.wasSet() || _clock.wasRefused())) {
+    if (!_clockSawSet && phoneDone()) {
       _clockSawSet = true;
       return true;
     }
@@ -399,7 +416,7 @@ void SettingsScreen::wifiPrompt(ToolsHost& host, bool homeFailed, bool clockPage
   _wifiPromptTitle = _wifiPromptSub = nullptr;
   if (!homenet::haveWifi(host.prefs())) {
     _wifiPromptTitle = "No home Wi-Fi saved";
-    _wifiPromptSub = clockPage ? "You can save yours on the phone page." : "Save yours: Settings > CONNECT > Clock";
+    _wifiPromptSub = clockPage ? "You can save yours on the phone page." : "Save yours: Settings > Home Wi-Fi";
   } else if (homeFailed) {
     _wifiPromptTitle = "Home Wi-Fi didn't connect";
     _wifiPromptSub = "Check the router, or try again later.";
@@ -1057,6 +1074,16 @@ bool SettingsScreen::tapFont(ToolsHost& host, int x, int y) {
   return false;
 }
 
+// d59: what scanning the phone page's code does, by what it was opened for.
+const char* SettingsScreen::scanLine() const {
+  switch (_phoneMode) {
+    case cweb::M_CLOCK: return "Scan to send your phone's time";
+    case cweb::M_PLACE: return "Scan to set the weather place";
+    case cweb::M_SYNC: return "Scan to sign in to KOReader";
+    default: return "Scan to add your home Wi-Fi";
+  }
+}
+
 // --- the clock page -----------------------------------------------------------
 // The same two pairing steps as the files page, because it is the same act,
 // and then a third state the files page has no equivalent of: the phone's page
@@ -1064,8 +1091,10 @@ bool SettingsScreen::tapFont(ToolsHost& host, int x, int y) {
 // without anybody pressing anything.
 void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
-  drawTopBar(c, "CLOCK");
+  static const char* kBar[] = {"HOME WI-FI", "CLOCK", "WEATHER PLACE", "KOREADER SYNC", "WITH MY PHONE"};
+  drawTopBar(c, kBar[_phoneMode <= cweb::M_ALL ? _phoneMode : 0]);
   char buf[72];
+  const bool clockMode = _phoneMode == cweb::M_CLOCK;
 
   if (_netStage == 1) {
     c.textCentered(SCREEN_W / 2, 260, "CONNECTING", TS_MED, true, true);
@@ -1108,7 +1137,40 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     return;
   }
 
-  if (_clock.wasRefused()) {
+  if (!clockMode && phoneDone()) {
+    // d59: what the page was for has arrived; the time came along unasked.
+    Preferences& p = host.prefs();
+    char v[72] = "";
+    const char* head = "SAVED";
+    const char* l1 = "";
+    const char* l2 = "";
+    if (_phoneMode == cweb::M_PLACE) {
+      head = "WEATHER PLACE SAVED";
+      wx::city(p, v, sizeof(v));
+      l1 = "Climate fetches the weather there";
+      l2 = "over the home Wi-Fi";
+    } else if (_phoneMode == cweb::M_SYNC) {
+      head = "SIGNED IN TO KOREADER";
+      kosync::user(p, v, sizeof(v));
+      l1 = "KOReader syncs your reading now;";
+      l2 = "switch in Settings > Reading sync";
+    } else {
+      head = "HOME WI-FI SAVED";
+      homenet::wifiName(p, v, sizeof(v));
+      l1 = "the clock, sync and updates";
+      l2 = "use it from now on";
+    }
+    c.textCentered(SCREEN_W / 2, 160, head, TS_MED, true, true);
+    const TSize vs = c.textWidth(v, TS_LARGE, true) <= SCREEN_W - 32 ? TS_LARGE : TS_MED;
+    c.textCentered(SCREEN_W / 2, 230, v, vs, true, true);
+    c.fillRect(48, 320, SCREEN_W - 96, 1, true);
+    c.textCentered(SCREEN_W / 2, 350, l1, TS_SMALL, true);
+    c.textCentered(SCREEN_W / 2, 378, l2, TS_SMALL, true);
+    if (_phoneMode == cweb::M_WIFI || _phoneMode == cweb::M_ALL) {
+      c.textCentered(SCREEN_W / 2, 440, "a backup Wi-Fi can go on the", TS_SMALL, true);
+      c.textCentered(SCREEN_W / 2, 468, "same page, if you want one", TS_SMALL, true);
+    }
+  } else if (_clock.wasRefused() && clockMode) {
     // The phone did its half. Saying "waiting for the phone" here would send
     // somebody back to a QR code that was never the problem.
     c.textCentered(SCREEN_W / 2, 120, "THE PHONE SENT THE TIME", TS_MED, true, true);
@@ -1121,7 +1183,7 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     c.textCentered(SCREEN_W / 2, 440, "Restart the device. The time is usually", TS_SMALL, true);
     c.textCentered(SCREEN_W / 2, 468, "there afterwards, and right -- the chip", TS_SMALL, true);
     c.textCentered(SCREEN_W / 2, 496, "kept what it was given.", TS_SMALL, true);
-  } else if (_clock.wasSet()) {
+  } else if (_clock.wasSet() && clockMode) {
     c.textCentered(SCREEN_W / 2, 120, "THE CLOCK IS SET", TS_MED, true, true);
     int hh = 0, mm = 0;
     if (host.clockHHMM(hh, mm)) {
@@ -1151,9 +1213,22 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     static const char* kDay[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     static const char* kMon[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    c.textTrackedCentered(SCREEN_W / 2, 60, "NOW", TS_SMALL, true, true, 1);
+    const char* what = clockMode ? "NOW" : _phoneMode == cweb::M_PLACE ? "PLACE NOW"
+                                       : _phoneMode == cweb::M_SYNC    ? "ACCOUNT"
+                                                                        : "SAVED NOW";
+    c.textTrackedCentered(SCREEN_W / 2, 60, what, TS_SMALL, true, true, 1);
     int y = 0, mo = 0, d = 0, hh = 0, mm = 0;
-    if (host.clockDate(y, mo, d) && host.clockHHMM(hh, mm) && mo >= 1 && mo <= 12) {
+    Preferences& pp = host.prefs();
+    if (_phoneMode == cweb::M_PLACE) {
+      if (wx::haveCity(pp)) wx::city(pp, buf, sizeof(buf));
+      else snprintf(buf, sizeof(buf), "none yet");
+    } else if (_phoneMode == cweb::M_SYNC) {
+      if (kosync::haveSaved(pp, kosync::Use::KOReader)) kosync::savedUser(pp, kosync::Use::KOReader, buf, sizeof(buf));
+      else snprintf(buf, sizeof(buf), "not signed in");
+    } else if (!clockMode) {
+      if (homenet::haveWifi(pp)) homenet::wifiName(pp, buf, sizeof(buf));
+      else snprintf(buf, sizeof(buf), "none saved yet");
+    } else if (host.clockDate(y, mo, d) && host.clockHHMM(hh, mm) && mo >= 1 && mo <= 12) {
       // Day of the week, Sakamoto's way: no table of years needed.
       static const int t[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
       const int yy = mo < 3 ? y - 1 : y;
@@ -1173,7 +1248,7 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
       char nm[homenet::SSID_MAX];
       homenet::wifiName(host.prefs(), nm, sizeof(nm));
       fqr::draw(c, qx, qy, FILES_QR, _clock.homeUrl());
-      c.textCentered(SCREEN_W / 2, 404, "Scan to send your phone's time", TS_MED, true, true);
+      c.textCentered(SCREEN_W / 2, 404, scanLine(), TS_MED, true, true);
       snprintf(buf, sizeof(buf), "phone on %s", nm);
       c.textCentered(SCREEN_W / 2, 444, buf, TS_SMALL, true);
       c.textCentered(SCREEN_W / 2, 472, "or open toybox.local", TS_SMALL, true);
@@ -1182,7 +1257,7 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     } else if (!joined) {
       const String wifi = _clock.wifiPayload();
       fqr::draw(c, qx, qy, FILES_QR, wifi.c_str());
-      c.textCentered(SCREEN_W / 2, 404, "Scan to send your phone's time", TS_MED, true, true);
+      c.textCentered(SCREEN_W / 2, 404, scanLine(), TS_MED, true, true);
       snprintf(buf, sizeof(buf), "or join the Wi-Fi %s", _clock.ssid());
       c.textCentered(SCREEN_W / 2, 444, buf, TS_SMALL, true);
       snprintf(buf, sizeof(buf), "key %s", _clock.password());
@@ -1190,10 +1265,11 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     } else {
       fqr::draw(c, qx, qy, FILES_QR, _clock.url());
       c.textCentered(SCREEN_W / 2, 404, "Phone joined", TS_MED, true, true);
-      c.textCentered(SCREEN_W / 2, 444, "its page sends the time by itself;", TS_SMALL, true);
+      c.textCentered(SCREEN_W / 2, 444, clockMode ? "its page sends the time by itself;" : "fill in its page on the phone;",
+                     TS_SMALL, true);
       c.textCentered(SCREEN_W / 2, 472, "if it did not open, scan this", TS_SMALL, true);
     }
-    const bool net = !joined && netReady(host);
+    const bool net = clockMode && !joined && netReady(host);
     if (net) {
       const TRect n = clockNetRect();
       c.button(n.x, n.y, n.w, n.h, "From the internet", false, TS_SMALL);
@@ -1226,7 +1302,7 @@ bool SettingsScreen::tapClock(ToolsHost& host, int x, int y) {
     host.refresh(true);
     return false;
   }
-  if (_netStage == 0 && _clockOk && !_clock.hasClient() && !_clock.wasSet() &&
+  if (_netStage == 0 && _clockOk && _phoneMode == cweb::M_CLOCK && !_clock.hasClient() && !_clock.wasSet() &&
       !_clock.wasRefused() && netReady(host) && setui::clockNetRect().hit(x, y)) {
     host.beep(1);
     leaveClock();  // the device's own access point down before joining the router
@@ -1236,15 +1312,60 @@ bool SettingsScreen::tapClock(ToolsHost& host, int x, int y) {
     return false;
   }
   if (_netStage == 1) return false;  // nothing to press while it connects
-  if (setui::clockDoneRect().hit(x, y) && !setui::clockNetRect().hit(x, y)) {
-    _netStage = 0;
-    leaveClock();
-    _page = 0;
-    host.beep(1);
-    host.refresh(true);  // the page was mostly QR; a difference of one is worse
+  const bool netOffered = _netStage == 0 && _clockOk && _phoneMode == cweb::M_CLOCK && !_clock.hasClient() &&
+                          !_clock.wasSet() && !_clock.wasRefused() && netReady(host);
+  if (setui::clockDoneRect().hit(x, y) && !(netOffered && setui::clockNetRect().hit(x, y))) {
+    leavePhone(host);
     return false;
   }
   return false;
+}
+
+// d59: the phone page, opened for one thing (cweb::M_*), going back to `back`.
+void SettingsScreen::openPhone(ToolsHost& host, uint8_t mode, uint8_t back, bool tryHome) {
+  host.beep(1);
+  clockInfo(host);
+  _phoneMode = mode;
+  _phoneBack = back;
+  _wifiPromptTitle = nullptr;
+  if (tryHome && homenet::haveWifi(host.prefs())) {
+    char nm[homenet::SSID_MAX];
+    homenet::wifiName(host.prefs(), nm, sizeof(nm));
+    busy(host, "Joining your Wi-Fi", nm);
+  }
+  _clockOk = _clock.start(host.prefs(), tryHome, mode);
+  // Setup's own phone steps use the Sticky's own Wi-Fi by design: no popup.
+  if (tryHome) wifiPrompt(host, _clock.homeFailed(), mode == cweb::M_WIFI || mode == cweb::M_ALL);
+  _netStage = 0;
+  _clockSawClient = false;
+  _clockSawSet = false;
+  _page = 6;
+  // Full: a QR code with the last screen ghosted through it is one a camera
+  // may refuse.
+  host.refresh(true);
+}
+
+void SettingsScreen::leavePhone(ToolsHost& host) {
+  _netStage = 0;
+  leaveClock();
+  if (_setupPhone) {
+    _setupPhone = false;
+    _page = 10 + setui::SU_SYNC;
+  } else {
+    _page = _phoneBack;
+  }
+  host.beep(1);
+  host.refresh(true);  // the page was mostly QR; a difference of one is worse
+}
+
+// What the phone page was opened for has arrived.
+bool SettingsScreen::phoneDone() const {
+  switch (_phoneMode) {
+    case cweb::M_CLOCK: return _clock.wasSet() || _clock.wasRefused();
+    case cweb::M_PLACE: return _clock.placeSaved();
+    case cweb::M_SYNC: return _clock.accountSaved();
+    default: return _clock.wifiSaved();
+  }
 }
 
 // Both ways out of the clock page go through here: the access point comes down
@@ -1372,6 +1493,9 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
     else
       snprintf(clockV, sizeof(clockV), "not set");
   }
+  // d59: the Home Wi-Fi row names the network saved, or says there is none.
+  char wifiV[homenet::SSID_MAX] = "none";
+  if (homenet::haveWifi(host.prefs())) homenet::wifiName(host.prefs(), wifiV, sizeof(wifiV));
   // The version, as far as it fits beside the row's name: a development
   // build's "-7-gab89111" tail is for the service screen, not this row.
   char upV[24] = "";
@@ -1404,6 +1528,7 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
       {ACT_APPS, "Apps on the hub", apps, true},
       {ACT_FILES, "Add files over Wi-Fi", "", true},
       {ACT_CLOCK, "Clock", clockV, true},
+      {ACT_WIFI, "Home Wi-Fi", wifiV, true},
       {ACT_SYNC, "Reading sync",
        !kosync::haveAccount(host.prefs()) ? "off" : kosync::isReadest(host.prefs()) ? "Readest" : "KOReader",
        true},
@@ -1514,11 +1639,47 @@ void SettingsScreen::renderApps(ToolsHost& host, ToolsCanvas& c) {
 // The page itself is shared with the reader's Book settings (sync_page.h).
 void SettingsScreen::renderSync(ToolsHost& host, ToolsCanvas& c) {
   drawTopBar(c, "READING SYNC");
+  if (_rsi.active()) {
+    _rsi.render(c, host.prefs());
+    return;
+  }
   syncpg::render(c, host.prefs(), _armed, _note);
 }
 
+// d59: a segment that needs a sign-in starts it here -- Readest with a code
+// on this screen, KOReader on the phone page.
+bool SettingsScreen::wantSignIn(ToolsHost& host, syncpg::Want want, uint8_t back) {
+  if (want == syncpg::WANT_READEST) {
+    if (!homenet::haveWifi(host.prefs())) {
+      _note = "Readest needs the home Wi-Fi: save it first";
+      host.beep(2);
+      return true;
+    }
+    _rsi.start();
+    host.refresh(true);  // the code page: a clean paint, and the tick asks next
+    return false;
+  }
+  if (want == syncpg::WANT_KOREADER) {
+    openPhone(host, cweb::M_SYNC, back, true);
+    return false;
+  }
+  return false;
+}
+
 bool SettingsScreen::tapSync(ToolsHost& host, int x, int y) {
-  return syncpg::tap(host, x, y, _armed, _note);
+  if (_rsi.active()) {
+    bool changed = false;
+    if (_rsi.tap(host, x, y, changed)) {
+      if (kosync::use(host.prefs()) == kosync::Use::Readest) _note = "Readest syncs now";
+      host.refresh(true);
+      return false;
+    }
+    return changed;
+  }
+  syncpg::Want want = syncpg::WANT_NONE;
+  const bool changed = syncpg::tap(host, x, y, _armed, _note, want);
+  if (want != syncpg::WANT_NONE) return wantSignIn(host, want, 21);
+  return changed;
 }
 
 // --- the charging dashboard page (C6) ---------------------------------------------
@@ -2247,22 +2408,11 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
   }
 
   if (rowHit(ACT_CLOCK)) {
-    host.beep(1);
-    clockInfo(host);
-    if (homenet::haveWifi(host.prefs())) {
-      char nm[homenet::SSID_MAX];
-      homenet::wifiName(host.prefs(), nm, sizeof(nm));
-      busy(host, "Joining your Wi-Fi", nm);
-    }
-    _clockOk = _clock.start(host.prefs(), true);  // d37: home Wi-Fi first (not in setup)
-    wifiPrompt(host, _clock.homeFailed(), true);
-    _netStage = 0;
-    _clockSawClient = false;
-    _clockSawSet = false;
-    _page = 6;
-    // Full, for the same reason the files page is: a QR code with the last
-    // screen ghosted through it is one a camera may refuse.
-    host.refresh(true);
+    openPhone(host, cweb::M_CLOCK, 0, true);  // d37: home Wi-Fi first (not in setup)
+    return false;
+  }
+  if (rowHit(ACT_WIFI)) {
+    openPhone(host, cweb::M_WIFI, 0, true);
     return false;
   }
 
@@ -2966,8 +3116,10 @@ void SettingsScreen::startSetup(bool fromBoot) {
   _note = nullptr;
   _setupBoot = fromBoot;
   _setupLeft = false;
-  _setupWifi = false;
   _setupPhone = false;
+  _clockStep = 0;
+  _clockTried = false;
+  _rsi.cancel();
   _lock = lock::config();
   // d30 (owner): the UI is English only, so setup opens on How.
   _page = 10 + setui::SETUP_FIRST;
@@ -3016,9 +3168,15 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
   char corner[12];
   snprintf(corner, sizeof(corner), "%d / %d", step - SETUP_FIRST + 1, SETUP_STEPS - SETUP_FIRST);
   drawTopBar(c, "SETUP", false, "", corner);
+  if (step == SU_SYNC && _rsi.active()) {  // d59: Readest's code, under the setup's bar
+    _rsi.render(c, host.prefs());
+    return;
+  }
 
-  static const char* kTitle[SETUP_STEPS] = {"Language", "How do you want to set up?", "Font",
-                                            "Home screen", "Sleep after", "Beep level", "Wi-Fi"};
+  static const char* kTitle[SETUP_STEPS] = {"Language",    "How do you want to set up?", "Font",
+                                            "Home screen", "Sleep after",                "Beep level",
+                                            "Home Wi-Fi",  "Clock",                      "Weather place",
+                                            "Reading sync"};
   static const char* kSub[SETUP_STEPS] = {
       "For menus and help. Books keep their own.",
       "You can change it all later.",
@@ -3026,7 +3184,10 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
       "What you see when it wakes.",
       "No taps for this long, it sleeps.",
       "Tap one to hear it.",
-      "For the clock, sync and updates. Optional."};
+      "For the clock, sync and updates. Optional.",
+      "From the internet, over your Wi-Fi.",
+      "For Climate's outdoor weather. Optional.",
+      "Your place in step with Readest or KOReader."};
   const TSize tts = c.textWidth(kTitle[step], TS_LARGE, true) <= SCREEN_W - 32 ? TS_LARGE : TS_MED;
   c.text(16, SU_TITLE_Y, kTitle[step], tts, true, true);
   c.text(16, SU_TITLE_Y + c.textHeight(TS_LARGE) + 6, kSub[step], TS_SMALL, true);
@@ -3099,18 +3260,72 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
     const int lv = host.soundLevel();
     for (int i = 0; i < 4; i++) setupRowDraw(c, setupRow(i), kLab[i], kNote[i], lv == i);
     hint = "Timers and games use this too";
-  } else {
+  } else if (step == SU_WIFI) {
     char name[homenet::SSID_MAX] = {};
     const bool have = homenet::haveWifi(host.prefs());
     if (have) homenet::wifiName(host.prefs(), name, sizeof(name));
     setupRowDraw(c, setupRow(0), have ? name : "No home Wi-Fi yet", have ? "saved" : nullptr,
                  have);
-    setupRowDraw(c, setupRow(1), have ? "Change it with my phone" : "Set it up with my phone",
+    setupRowDraw(c, setupRow(1), have ? "Change it with my phone" : "Add it with my phone",
                  "Scan a code, type it there", false);
-    hint = "Or later: Settings > CONNECT > Clock";
+    hint = "Or later: Settings > CONNECT > Home Wi-Fi";
+  } else if (step == SU_CLOCK) {
+    if (_clockStep == 1) {
+      char wifi[homenet::SSID_MAX];
+      homenet::wifiName(host.prefs(), wifi, sizeof(wifi));
+      c.textCentered(SCREEN_W / 2, 280, "ASKING THE INTERNET", TS_MED, true, true);
+      char line[72];
+      snprintf(line, sizeof(line), "through %s", wifi);
+      c.textCentered(SCREEN_W / 2, 330, line, TS_MED, true);
+      c.textCentered(SCREEN_W / 2, 370, "this takes up to half a minute", TS_SMALL, true);
+    } else {
+      char now[40], sub[64] = "";
+      int hh = 0, mm = 0;
+      const bool set = host.clockHHMM(hh, mm);
+      if (set) snprintf(now, sizeof(now), "%02d:%02d", hh, mm);
+      else snprintf(now, sizeof(now), "Not set yet");
+      if (_clockStep == 2)
+        snprintf(sub, sizeof(sub), "%s", _clockRes == homenet::Result::Ok ? "set from the internet"
+                                                                          : homenet::describe(_clockRes));
+      else if (set)
+        snprintf(sub, sizeof(sub), "the time now");
+      setupRowDraw(c, setupRow(0), now, sub[0] ? sub : nullptr, set);
+      int r = 1;
+      if (netReady(host)) {
+        char wifi[homenet::SSID_MAX], via[72];
+        homenet::wifiName(host.prefs(), wifi, sizeof(wifi));
+        snprintf(via, sizeof(via), "through %s", wifi);
+        setupRowDraw(c, setupRow(r++), "From the internet", via, false);
+      }
+      setupRowDraw(c, setupRow(r), "From my phone", "Scan a code; it sends its time", false);
+      hint = netReady(host) ? "It keeps time by itself from now on" : "No home Wi-Fi: the phone sends the time";
+    }
+  } else if (step == SU_PLACE) {
+    char city[48] = {};
+    const bool have = wx::haveCity(host.prefs());
+    if (have) wx::city(host.prefs(), city, sizeof(city));
+    setupRowDraw(c, setupRow(0), have ? city : "No place yet", have ? "saved" : nullptr, have);
+    setupRowDraw(c, setupRow(1), have ? "Change it with my phone" : "Set it with my phone",
+                 "Scan a code, type the town there", false);
+    hint = "Or later: in Climate";
+  } else if (step == SU_SYNC) {
+    Preferences& p = host.prefs();
+    const kosync::Use use = kosync::use(p);
+    char rd[kosync::USER_MAX] = "", ko[kosync::USER_MAX] = "";
+    if (kosync::haveSaved(p, kosync::Use::Readest)) kosync::savedUser(p, kosync::Use::Readest, rd, sizeof(rd));
+    if (kosync::haveSaved(p, kosync::Use::KOReader)) kosync::savedUser(p, kosync::Use::KOReader, ko, sizeof(ko));
+    setupRowDraw(c, setupRow(0), "Readest",
+                 rd[0] ? rd : homenet::haveWifi(p) ? "Sign in with a code" : "Needs the home Wi-Fi",
+                 use == kosync::Use::Readest);
+    setupRowDraw(c, setupRow(1), "KOReader sync", ko[0] ? ko : "Sign in with my phone",
+                 use == kosync::Use::KOReader);
+    setupRowDraw(c, setupRow(2), "Off", "No reading sync", use == kosync::Use::Off);
+    hint = _note ? _note : "Or later: Settings > Reading sync";
   }
   if (hint) c.textCentered(SCREEN_W / 2, setupNext().y - 34, hint, TS_SMALL, true);
-  if (step == SU_WIFI) {
+  if (step == SU_CLOCK && _clockStep == 1) {
+    // nothing to press while it asks
+  } else if (step == SU_SYNC) {
     c.button(setupLater().x, setupLater().y, setupLater().w, setupLater().h, "Later", false);
     c.button(setupDone().x, setupDone().y, setupDone().w, setupDone().h, "Done", true);
   } else if (step != SU_HOW) {
@@ -3133,22 +3348,51 @@ bool SettingsScreen::tapSetup(ToolsHost& host, int x, int y) {
     _page = 0;
     return true;
   };
-  auto openPhone = [&] {
-    host.beep(1);
-    _setupWifi = true;
-    clockInfo(host);
-    _wifiPromptTitle = nullptr;  // setup's phone step: the Sticky's own, by design
-    _clockOk = _clock.start(host.prefs());
-    _netStage = 0;
-    _clockSawClient = false;
-    _clockSawSet = false;
-    _page = 6;
-    return true;
-  };
-  if (step == SU_WIFI) {
-    if (setupLater().hit(x, y) || setupDone().hit(x, y)) return finish();
-    if (setupRow(1).hit(x, y)) return openPhone();
+  // Setup's phone steps use the Sticky's own Wi-Fi, by design.
+  auto phone = [&](uint8_t mode) {
+    openPhone(host, mode, (uint8_t)(10 + step), false);
     return false;
+  };
+  if (step == SU_SYNC && _rsi.active()) {
+    bool changed = false;
+    if (_rsi.tap(host, x, y, changed)) {
+      host.refresh(true);
+      return false;
+    }
+    return changed;
+  }
+  if (step == SU_CLOCK && _clockStep == 1) return false;  // nothing to press while it asks
+  if (step == SU_SYNC) {
+    if (setupLater().hit(x, y) || setupDone().hit(x, y)) {
+      _note = nullptr;
+      return finish();
+    }
+    Preferences& p = host.prefs();
+    _note = nullptr;
+    for (int i = 0; i < 3; i++) {
+      if (!setupRow(i).hit(x, y)) continue;
+      const kosync::Use u = i == 0 ? kosync::Use::Readest : i == 1 ? kosync::Use::KOReader : kosync::Use::Off;
+      if (u == kosync::use(p)) return false;
+      if (u == kosync::Use::Off || kosync::haveSaved(p, u)) {
+        kosync::select(p, u);
+        host.beep(1);
+        return true;
+      }
+      return wantSignIn(host, u == kosync::Use::Readest ? syncpg::WANT_READEST : syncpg::WANT_KOREADER,
+                        (uint8_t)(10 + step));
+    }
+    return false;
+  }
+  if (step == SU_WIFI && setupRow(1).hit(x, y)) return phone(cweb::M_WIFI);
+  if (step == SU_PLACE && setupRow(1).hit(x, y)) return phone(cweb::M_PLACE);
+  if (step == SU_CLOCK) {
+    const bool net = netReady(host);
+    if (net && setupRow(1).hit(x, y)) {
+      host.beep(1);
+      _clockStep = 1;
+      return true;
+    }
+    if (setupRow(net ? 2 : 1).hit(x, y)) return phone(cweb::M_CLOCK);
   }
   if (step == SU_HOW) {
     if (setupRow(HOW_TOUR).hit(x, y)) {
@@ -3163,8 +3407,11 @@ bool SettingsScreen::tapSetup(ToolsHost& host, int x, int y) {
       return true;
     }
     if (setupRow(HOW_PHONE).hit(x, y)) {
-      _setupPhone = true;  // the phone page is the whole setup
-      return openPhone();
+      // The phone page takes the Wi-Fi, the place and the time; Reading
+      // sync follows on the device (d59: Readest signs in here, not there).
+      _setupPhone = true;
+      openPhone(host, cweb::M_ALL, 0, false);
+      return false;
     }
     if (setupRow(HOW_SKIP).hit(x, y)) return finish();
     return false;
@@ -3172,6 +3419,11 @@ bool SettingsScreen::tapSetup(ToolsHost& host, int x, int y) {
   if (setupNext().hit(x, y)) {
     host.beep(1);
     _page++;
+    // d59 (owner): the clock comes from the Wi-Fi by itself, once per setup.
+    if (_page == 10 + SU_CLOCK && !_clockTried && netReady(host)) {
+      _clockTried = true;
+      _clockStep = 1;
+    }
     return true;
   }
   if (step == SU_FONT) {

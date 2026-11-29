@@ -32,7 +32,7 @@ inline void setWifiPopup(Preferences& p, bool homeFailed) {
 inline void drawWifiPopup(ToolsCanvas& c) {
   if (g_wifiPopup == 1)
     chrome2::wifiPopup(c, "No home Wi-Fi saved", "Using the Sticky's own Wi-Fi.",
-                       "Save yours: Settings > CONNECT > Clock");
+                       "Save yours: Settings > Home Wi-Fi");
   else if (g_wifiPopup == 2)
     chrome2::wifiPopup(c, "Home Wi-Fi didn't connect", "Using the Sticky's own Wi-Fi.",
                        "Check the router, or try again later.");

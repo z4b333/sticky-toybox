@@ -38,6 +38,7 @@ enum Action : int {
   ACT_HOME,    // v2: the home screen's style (kit "Settings > Home screen")
   ACT_SLEEP,   // d18: Sleep & wake, moved off the lock screen page
   ACT_DOWN,    // d32: what holding DOWN on Home opens (owner)
+  ACT_WIFI,    // d59: Home Wi-Fi, its own row (the clock no longer carries it)
   ACT_COUNT
 };
 // Visual order groups the rows by what they are about (LOOK first -- the
@@ -60,9 +61,10 @@ inline constexpr int TAB_LOOK = 0, TAB_CONNECT = 1, TAB_DEVICE = 2, TAB_COUNT = 
 // are one row of Off / Low / Mid / High, and Sleep & wake has its own page.
 // VOLUME is in no tab (-1): the Sound row's segments do its work.
 // d32: DEVICE 7 -- Hold DOWN sits under Sleep & wake (both are about the buttons).
-//                                      APPS WALL LOCK FILES SOUND UPDATE CLOCK FONT VOLUME SETUP CARE DASH SYNC HOME SLEEP DOWN
-inline constexpr int TAB_OF[ACT_COUNT] = {2,   0,   0,   1,    2,    2,     1,    0,   -1,    2,    2,   0,   1,   0,   2,    2};
-inline constexpr int TAB_POS[ACT_COUNT] = {4,  1,   2,   2,    0,    6,     0,    3,   0,     5,    1,   4,   1,   0,   2,    3};
+// d59: CONNECT 4 -- Home Wi-Fi first, then the clock it feeds, sync, files.
+//                                      APPS WALL LOCK FILES SOUND UPDATE CLOCK FONT VOLUME SETUP CARE DASH SYNC HOME SLEEP DOWN WIFI
+inline constexpr int TAB_OF[ACT_COUNT] = {2,   0,   0,   1,    2,    2,     1,    0,   -1,    2,    2,   0,   1,   0,   2,    2,   1};
+inline constexpr int TAB_POS[ACT_COUNT] = {4,  1,   2,   3,    0,    6,     1,    3,   0,     5,    1,   4,   2,   0,   2,    3,   0};
 inline constexpr int TAB_Y = TOPBAR_H + 12, TAB_H = 48, TAB_GAP = 8;
 inline constexpr int TAB_W = (SCREEN_W - 32 - 2 * TAB_GAP) / TAB_COUNT;
 inline constexpr int TAB_ROWS_Y = TAB_Y + TAB_H + 14;
@@ -106,8 +108,10 @@ inline constexpr int SWITCH_W = syncpg::SWITCH_W, SWITCH_H = syncpg::SWITCH_H;
 // The setup steps (v2, kit "Setup"): language, how, font, home screen,
 // sleep, beep, Wi-Fi. Big outlined rows, the chosen one filled, and Next at
 // the foot.
-inline constexpr int SETUP_STEPS = 7;
-enum : int { SU_LANG = 0, SU_HOW, SU_FONT, SU_HOME, SU_SLEEP, SU_BEEP, SU_WIFI };
+// d59 (owner): then the clock (from the Wi-Fi), the weather place and
+// reading sync, each a step of its own after the Wi-Fi.
+inline constexpr int SETUP_STEPS = 10;
+enum : int { SU_LANG = 0, SU_HOW, SU_FONT, SU_HOME, SU_SLEEP, SU_BEEP, SU_WIFI, SU_CLOCK, SU_PLACE, SU_SYNC };
 // d30 (owner): English only -- there is no language step; setup starts here.
 inline constexpr int SETUP_FIRST = SU_HOW;
 // Home screen step: four tiles, two by two.
@@ -399,7 +403,9 @@ class SettingsScreen {
   // The files page runs a web server, so settings needs loop time -- the only
   // page here that does. Returns true when the screen wants repainting after
   // the tick (the card was let go and the summary has changed).
-  bool wantsTick() const { return _page == 4 || _page == 6 || _page == 9; }
+  bool wantsTick() const {
+    return _page == 4 || _page == 6 || _page == 9 || _rsi.wantsTick() || _clockStep == 1;
+  }
 
   // The setup steps, from the first boot of a new device (fromBoot: the last
   // step and the back corner on the first one lead to the hub) or from
@@ -428,6 +434,10 @@ class SettingsScreen {
   fweb::FilesServer& hostFiles() { return _files; }
   cweb::ClockServer& hostClock() { return _clock; }
   uint8_t hostNetStage() const { return _netStage; }
+  uint8_t hostPhoneMode() const { return _phoneMode; }
+  syncpg::ReadestSignIn& hostSignIn() { return _rsi; }
+  uint8_t hostClockStep() const { return _clockStep; }
+  void hostWifiPromptClear() { _wifiPromptTitle = nullptr; }
   uint8_t hostUpStage() const { return _upStage; }
 #endif
 
@@ -446,6 +456,7 @@ class SettingsScreen {
   void renderDash(ToolsHost& host, ToolsCanvas& c);
   void renderSync(ToolsHost& host, ToolsCanvas& c);
   bool tapSync(ToolsHost& host, int x, int y);
+  bool wantSignIn(ToolsHost& host, syncpg::Want want, uint8_t back);
   bool tapDash(ToolsHost& host, int x, int y);
   void renderFiles(ToolsHost& host, ToolsCanvas& c);
   bool tapFiles(ToolsHost& host, int x, int y);
@@ -481,8 +492,21 @@ class SettingsScreen {
   uint8_t _tab = 0;  // which settings tab is open (v2)
   bool _setupBoot = false;  // the setup steps were started by a new device
   bool _setupLeft = false;  // ...and have just been left: go to the hub
-  bool _setupWifi = false;  // the clock page was opened from setup's Wi-Fi step
-  bool _setupPhone = false; // ...as "With my phone": leaving it ends the setup
+  bool _setupPhone = false; // ...as "With my phone": leaving it goes on to Reading sync
+  // d59: the phone page's cards (cweb::M_*) and the page it goes back to.
+  uint8_t _phoneMode = 0;
+  uint8_t _phoneBack = 0;
+  void openPhone(ToolsHost& host, uint8_t mode, uint8_t back, bool tryHome);
+  void leavePhone(ToolsHost& host);
+  bool phoneDone() const;
+  const char* scanLine() const;
+  // Readest's code sign-in, on the sync page and the setup's sync step.
+  syncpg::ReadestSignIn _rsi;
+  // The setup's clock step: 0 idle, 1 asking the internet (the next tick
+  // blocks on it), 2 answered (_clockRes). Tried by itself once per setup.
+  uint8_t _clockStep = 0;
+  bool _clockTried = false;
+  homenet::Result _clockRes = homenet::Result::Ok;
   void renderHomeStyle(ToolsHost& host, ToolsCanvas& c);
   void renderDown(ToolsHost& host, ToolsCanvas& c);
   bool tapDown(ToolsHost& host, int x, int y);

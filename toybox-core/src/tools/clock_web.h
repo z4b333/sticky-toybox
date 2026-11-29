@@ -20,6 +20,14 @@
 
 namespace cweb {
 
+// d59 (owner): one phone page, showing only what it was opened for. The
+// device's own screen says which; the page asks /i and shows those cards.
+enum : uint8_t { M_WIFI = 0, M_CLOCK, M_PLACE, M_SYNC, M_ALL };
+inline const char* modeName(uint8_t m) {
+  static const char* k[] = {"wifi", "clock", "place", "sync", "all"};
+  return m <= M_ALL ? k[m] : "wifi";
+}
+
 // The page's "Your Sticky" card (v2, kit "PhoneHub"): what the device is
 // running, its battery and its font, and the home Wi-Fi it knows. Built by the
 // settings page before the portal starts, served at /i as JSON.
@@ -46,12 +54,15 @@ inline void infoJson(char* out, size_t n, const char* fw, int battery, const cha
 // the first poll and its page sends the time a couple of polls later.
 class ClockServer {
  public:
-  bool start(Preferences& prefs, bool tryHome = false) {
+  bool start(Preferences& prefs, bool tryHome = false, uint8_t mode = M_WIFI) {
     _prefs = &prefs;
+    _mode = mode;
     _ticks = 0;
     _set = false;
     _refused = false;
     _wifiSaved = false;
+    _placeSaved = false;
+    _acctSaved = false;
     _homeFailed = false;
     if (tryHome && homenet::haveWifi(prefs)) {
       if (_portal.beginHome(prefs, "/")) return true;
@@ -84,13 +95,22 @@ class ClockServer {
     if (ok) _wifiSaved = true;
     return ok;
   }
-  bool hostSendPlace(const char* city) { return _prefs && wx::saveCity(*_prefs, city); }
-  bool hostSendAccount(const char* server, const char* user, const char* pass) {
-    return _prefs && kosync::saveAccount(*_prefs, server, user, pass);
+  bool hostSendPlace(const char* city) {
+    const bool ok = _prefs && wx::saveCity(*_prefs, city);
+    if (ok) _placeSaved = true;
+    return ok;
   }
+  bool hostSendAccount(const char* server, const char* user, const char* pass) {
+    const bool ok = _prefs && kosync::saveAccount(*_prefs, server, user, pass);
+    if (ok) _acctSaved = true;
+    return ok;
+  }
+  uint8_t mode() const { return _mode; }
   bool wasSet() const { return _set; }
   bool wasRefused() const { return _refused; }
   bool wifiSaved() const { return _wifiSaved; }
+  bool placeSaved() const { return _placeSaved; }
+  bool accountSaved() const { return _acctSaved; }
   bool hasClient() const { return _portal.hasClient(); }
   bool home() const { return _portal.home(); }
   const char* homeUrl() const { return _portal.homeUrl(); }
@@ -105,7 +125,8 @@ class ClockServer {
   portal::Portal _portal;
   bool _homeFailed = false;
   Preferences* _prefs = nullptr;
-  bool _set = false, _refused = false, _wifiSaved = false;
+  bool _set = false, _refused = false, _wifiSaved = false, _placeSaved = false, _acctSaved = false;
+  uint8_t _mode = M_WIFI;
   int _ticks = 0;
   char _info[256] = "{}";
 };
@@ -116,12 +137,15 @@ class ClockServer {
  public:
   // d37 (owner): from Settings, the home Wi-Fi first; setup's phone step
   // keeps the Sticky's own access point (there may be no home Wi-Fi yet).
-  bool start(Preferences& prefs, bool tryHome = false) {
+  bool start(Preferences& prefs, bool tryHome = false, uint8_t mode = M_WIFI) {
     if (_portal.running()) return true;
     _prefs = &prefs;
+    _mode = mode;
     _set = false;
     _refused = false;
     _wifiSaved = false;
+    _placeSaved = false;
+    _acctSaved = false;
     _homeFailed = false;
     bool up = false;
     if (tryHome && homenet::haveWifi(prefs)) {
@@ -135,12 +159,14 @@ class ClockServer {
     _portal.on("/k", HTTP_POST, [this] { takeAccount(); });
     _portal.on("/l", HTTP_POST, [this] { takePlace(); });
     _portal.on("/s", HTTP_GET, [this] { sendScan(); });
-    _portal.on("/i", HTTP_GET, [this] { _portal.server().send(200, "application/json", _info); });
+    _portal.on("/i", HTTP_GET, [this] { sendInfo(); });
     // The networks around, for the page's pick list: the station half of the
     // radio scans while the access point keeps serving. Started now, so the
     // list is usually ready by the time the page asks.
-    if (!_portal.home()) WiFi.mode(WIFI_AP_STA);  // on the home Wi-Fi the station is up already
-    WiFi.scanNetworks(true);
+    if (_mode == M_WIFI || _mode == M_ALL) {  // only a page with Wi-Fi forms wants the list
+      if (!_portal.home()) WiFi.mode(WIFI_AP_STA);  // on the home Wi-Fi the station is up already
+      WiFi.scanNetworks(true);
+    }
     return true;
   }
   void stop() { _portal.end(); }
@@ -154,6 +180,9 @@ class ClockServer {
   // back to scan a QR code that was never the problem.
   bool wasRefused() const { return _refused; }
   bool wifiSaved() const { return _wifiSaved; }
+  bool placeSaved() const { return _placeSaved; }
+  bool accountSaved() const { return _acctSaved; }
+  uint8_t mode() const { return _mode; }
   bool hasClient() const { return _portal.hasClient(); }
   bool home() const { return _portal.home(); }
   const char* homeUrl() const { return _portal.homeUrl(); }
@@ -165,6 +194,18 @@ class ClockServer {
   String wifiPayload() const { return _portal.wifiPayload(); }
 
  private:
+  // The device's details, and which cards this page is for.
+  void sendInfo() {
+    String j = _info;
+    if (j.length() > 1 && j[j.length() - 1] == '}') {
+      j.remove(j.length() - 1);
+      j += j.length() > 1 ? ",\"m\":\"" : "\"m\":\"";
+      j += modeName(_mode);
+      j += "\"}";
+    }
+    _portal.server().send(200, "application/json", j);
+  }
+
   void takeTime() {
     WebServer& s = _portal.server();
     // The zone rides along with the time: the phone is the only thing here
@@ -199,6 +240,7 @@ class ClockServer {
   void takePlace() {
     WebServer& s = _portal.server();
     const bool ok = _prefs && s.hasArg("c") && wx::saveCity(*_prefs, s.arg("c").c_str());
+    if (ok) _placeSaved = true;
     s.send(200, "application/json", ok ? "{\"ok\":1}" : "{\"ok\":0}");
   }
 
@@ -209,6 +251,7 @@ class ClockServer {
     const bool ok = _prefs && s.hasArg("u") && s.hasArg("p") &&
                     kosync::saveAccount(*_prefs, s.hasArg("s") ? s.arg("s").c_str() : "",
                                         s.arg("u").c_str(), s.arg("p").c_str());
+    if (ok) _acctSaved = true;
     s.send(200, "application/json", ok ? "{\"ok\":1}" : "{\"ok\":0}");
   }
 
@@ -276,7 +319,8 @@ class ClockServer {
   portal::Portal _portal;
   bool _homeFailed = false;
   Preferences* _prefs = nullptr;
-  bool _set = false, _refused = false, _wifiSaved = false;
+  bool _set = false, _refused = false, _wifiSaved = false, _placeSaved = false, _acctSaved = false;
+  uint8_t _mode = M_WIFI;
   char _info[256] = "{}";
 };
 

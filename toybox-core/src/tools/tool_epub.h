@@ -4428,7 +4428,21 @@ class EpubTool : public ToolApp {
       return;
     }
     if (_menu == rmenu::Page::SyncSet) {
-      if (syncpg::tap(host(), x, y, _spArmed, _spNote)) paint();
+      syncpg::Want want = syncpg::WANT_NONE;
+      const bool changed = syncpg::tap(host(), x, y, _spArmed, _spNote, want);
+      if (want == syncpg::WANT_READEST) {
+        // d59: the Readest segment, not signed in yet: the reader's own
+        // sign-in, which goes straight on to a sync of this book.
+        if (!syncReady()) {
+          _spNote = "save a home Wi-Fi first: Settings > CONNECT";
+        } else {
+          _menu = rmenu::Page::Sync;
+          _syncStage = 3;
+        }
+      } else if (want == syncpg::WANT_KOREADER) {
+        _spNote = "sign in to KOReader in Settings > Reading sync";
+      }
+      if (changed) paint();
       return;
     }
 

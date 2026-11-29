@@ -29,6 +29,7 @@ input,select{font-size:17px;font-family:inherit;padding:11px;width:100%;border:2
 margin-bottom:10px;background:#fff;color:#111;border-radius:0}
 #wm,#bm,#lm,#km{margin-top:8px;color:#111;font-weight:600}.band{font-size:14px}
 small{color:#4D483D;display:block;margin:8px 0 28px}
+.grp{display:none}.grp.on{display:block}
 footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
 @media (min-width:900px){
 main{max-width:1060px;columns:2;column-gap:28px}
@@ -37,56 +38,55 @@ main>.sec{break-after:avoid}
 }
 </style></head><body>
 <header><div class="logo"><svg width="32" height="32" aria-hidden="true" viewBox="0 0 100 100"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#111"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#111"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#111"/><path d="M12 46H84L78 90H18Z" fill="#111" stroke="#111" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#111" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linecap="square"><path d="M25 58H45M35 58V84"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" stroke-linejoin="round"/></g></svg></div><div><div class="lab">Served by your Sticky</div>
-<h1>Toybox on your phone</h1></div></header>
+<h1 id="ttl">Toybox on your phone</h1></div></header>
 <main>
 <div class="card dev"><h2>Your Sticky</h2>
 <div class="lab" id="ifw">FIRMWARE &hellip;</div><div class="lab" id="iwifi">WI-FI &hellip;</div>
 <div class="lab" id="ifont">FONT &hellip;</div><div class="bar"><i id="ibat" style="width:0"></i></div>
 <div class="lab" id="ibatt" style="text-align:right">&nbsp;</div></div>
 
-<div class="sec"><b>01</b><span class="lab">Clock</span></div>
+<div class="grp" data-m="clock"><div class="sec"><b>01</b><span class="lab">Clock</span></div>
 <div class="card"><h3>The time, from this phone</h3>
 <p>Sent as soon as this page opened, with the time zone.</p>
 <div id="now">--:--</div>
 <div id="msg">Sending&hellip;</div>
-<button id="again">Send this time again</button></div>
+<button id="again">Send this time again</button></div></div>
 
-<div class="sec"><b>02</b><span class="lab">Home Wi-Fi</span></div>
-<div class="card"><h3>Home Wi-Fi <span>(optional)</span></h3>
-<p>Lets the device set its own clock from the internet later, and sync your
-reading. The password stays on the device.</p>
+<div class="grp" data-m="wifi all"><div class="sec"><b>02</b><span class="lab">Home Wi-Fi</span></div>
+<div class="card"><h3>Home Wi-Fi</h3>
+<p>Lets the device set its own clock from the internet, sync your reading
+and check for updates. The password stays on the device.</p>
 <p class="band">This device uses <b>2.4&nbsp;GHz</b> Wi-Fi only &mdash; it cannot join a
 5&nbsp;GHz network. A router that gives both bands one name is fine. Only networks it
 can join are listed.</p>
 <form id="wf"><select id="wl"><option value="">Looking for networks&hellip;</option></select>
 <input id="ws" placeholder="Wi-Fi name" autocapitalize="off" autocomplete="off" maxlength="32">
 <input id="wp" type="password" placeholder="Password" autocomplete="off" maxlength="63">
-<button>Save home Wi-Fi</button></form><div id="wm"></div></div>
+<button>Save home Wi-Fi</button></form><div id="wm"></div></div></div>
 
-<div class="sec"><b>03</b><span class="lab">Backup Wi-Fi</span></div>
+<div class="grp" data-m="wifi all"><div class="sec"><b>03</b><span class="lab">Backup Wi-Fi</span></div>
 <div class="card"><h3>Backup Wi-Fi <span>(optional)</span></h3>
 <p>Tried when the home Wi-Fi is not there: a phone hotspot, a second router.</p>
 <form id="bf"><select id="bl"><option value="">Looking for networks&hellip;</option></select>
 <input id="bs" placeholder="Wi-Fi name" autocapitalize="off" autocomplete="off" maxlength="32">
 <input id="bp" type="password" placeholder="Password" autocomplete="off" maxlength="63">
-<button>Save backup Wi-Fi</button></form><div id="bm"></div></div>
+<button>Save backup Wi-Fi</button></form><div id="bm"></div></div></div>
 
-<div class="sec"><b>04</b><span class="lab">Weather place</span></div>
+<div class="grp" data-m="place all"><div class="sec"><b>04</b><span class="lab">Weather place</span></div>
 <div class="card"><h3>Weather place <span>(optional)</span></h3>
 <p>For Climate's outdoor reading: a town or city name.</p>
 <form id="lf"><input id="lc" placeholder="City, e.g. Bangkok" autocomplete="off" maxlength="47">
-<button>Save place</button></form><div id="lm"></div></div>
+<button>Save place</button></form><div id="lm"></div></div></div>
 
-<div class="sec"><b>05</b><span class="lab">Other sync server</span></div>
-<div class="card"><h3>Other sync server <span>(optional)</span></h3>
-<p>For Readest, skip this: on the device open a book, then More &rarr;
-Reading sync, and scan its code. Here only for a KOReader sync server
-(matching: Binary).</p>
+<div class="grp" data-m="sync"><div class="sec"><b>05</b><span class="lab">KOReader sync</span></div>
+<div class="card"><h3>KOReader sync account</h3>
+<p>Your KOReader sync server account (in KOReader, document matching:
+Binary). Readest signs in on the device itself, with a code.</p>
 <form id="kf"><input id="ku" placeholder="User name" autocapitalize="off" autocomplete="off" maxlength="63">
 <input id="kp" type="password" placeholder="Password" autocomplete="off">
 <input id="ks" placeholder="Server (blank = sync.koreader.rocks)" autocapitalize="off" autocomplete="off" maxlength="95">
-<button>Save sync account</button></form><div id="km"></div></div>
-<small>Your time zone is sent with the time. If you travel, open this page
+<button>Save sync account</button></form><div id="km"></div></div></div>
+<small id="foot">Your time zone is sent with the time. If you travel, open this page
 again and send.</small>
 </main>
 <footer>This page is served by your Sticky &mdash; nothing leaves your Wi-Fi.</footer>
@@ -121,11 +121,20 @@ function send(){
     'Could not reach the device. Still connected to its wifi?'});
 }
 document.getElementById('again').addEventListener('click',send);
+var TT={wifi:'Add home Wi-Fi',all:'Set up your Sticky',clock:'Set the clock',place:'Weather place',sync:'KOReader sync'};
+var FT={wifi:'This phone also sent its time and time zone to the device.',all:'This phone also sent its time and time zone to the device.',
+ clock:'Your time zone is sent with the time. If you travel, open this page again and send.',
+ place:'The weather is fetched over the home Wi-Fi.',sync:'The password is turned into a key on the device and never kept as typed.'};
+function mode(m){if(!TT[m])m='wifi';document.getElementById('ttl').textContent=TT[m];
+ document.getElementById('foot').textContent=FT[m];document.title=TT[m];var n=0;
+ [].forEach.call(document.querySelectorAll('.grp'),function(g){var on=(' '+g.getAttribute('data-m')+' ').indexOf(' '+m+' ')>=0;
+  g.className=on?'grp on':'grp';if(on)g.querySelector('.sec b').textContent=(++n<10?'0':'')+n})}
 fetch('/i').then(function(r){return r.json()}).then(function(j){
  function t(id,v){document.getElementById(id).textContent=v}
+ mode(j.m);
  if(j.fw)t('ifw','FIRMWARE '+j.fw);t('iwifi','WI-FI '+(j.wifi||'none yet'));
  if(j.font)t('ifont','FONT '+j.font);
- if(j.bat>=0){document.getElementById('ibat').style.width=j.bat+'%';t('ibatt',j.bat+'%')}}).catch(function(){});
+ if(j.bat>=0){document.getElementById('ibat').style.width=j.bat+'%';t('ibatt',j.bat+'%')}}).catch(function(){mode('wifi')});
 send();
 document.getElementById('kf').addEventListener('submit',function(e){
  e.preventDefault();var m=document.getElementById('km'),u=document.getElementById('ku').value,
@@ -135,7 +144,7 @@ document.getElementById('kf').addEventListener('submit',function(e){
  fetch('/k',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
   body:'u='+encodeURIComponent(u)+'&p='+encodeURIComponent(k)+'&s='+encodeURIComponent(v)})
  .then(function(r){return r.json()}).then(function(j){m.textContent=j.ok?
-  'Saved. Open a book, then More \u2192 Reading sync.':'The device did not accept that.'})
+  'Saved. KOReader sync is now the one in use on the device.':'The device did not accept that.'})
  .catch(function(){m.textContent='Could not reach the device. Still connected to its wifi?'})});
 document.getElementById('lf').addEventListener('submit',function(e){
  e.preventDefault();var m=document.getElementById('lm'),c=document.getElementById('lc').value.trim();
