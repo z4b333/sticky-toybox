@@ -68,4 +68,18 @@ bool makeThumb(ToolsHost& host, epubc::Book& book, const char* bookFile, bool* t
   return ok;
 }
 
+bool makeGreyBig(ToolsHost& host, epubc::Book& book, const char* bookFile) {
+  if (book.coverType() == epubc::Book::COVER_NONE) return false;
+  uint8_t* g = (uint8_t*)malloc((size_t)epubart::W * epubart::H);
+  if (!g) return false;
+  bool ok = epubart::coverGrey(book, g, nullptr);
+  if (ok) {
+    char p[bstore::PATH_CAP];
+    bthumb::bigGreyPath(bookFile, p, sizeof(p));
+    ok = epubart::writeG2(host, g, p);
+  }
+  free(g);
+  return ok;
+}
+
 }  // namespace epubcov

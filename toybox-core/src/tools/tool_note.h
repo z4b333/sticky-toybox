@@ -251,7 +251,8 @@ class NoteTool : public ToolApp {
     if (const char* pic = _net.takePicture()) {
       // d44 (owner): ...unless its copy was just kept on the card -- then
       // that file IS the picture in use, and Settings ticks it.
-      const char* key = strcmp(pic, wallimg::PATH) == 0 ? "wp_src" : "lk_src";
+      const char* key = strcmp(pic, wallimg::PATH) == 0 || strcmp(pic, wallimg::G2_PATH) == 0 ? "wp_src"
+                                                                                               : "lk_src";
       const char* card = _net.takeCardName();
       if (card[0]) prefs().putString(key, card);
       else prefs().remove(key);

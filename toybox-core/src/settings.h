@@ -251,6 +251,8 @@ inline constexpr int CUR_Y = 92;                           // the preview block
 inline constexpr int CUR_PV_W = 96, CUR_PV_H = 160;        // 480x800 at 1:5
 inline TRect wallPreviewRect() { return TRect{16, CUR_Y, CUR_PV_W, CUR_PV_H}; }
 inline TRect wallRemoveRect() { return TRect{SCREEN_W - 16 - 140, CUR_Y + CUR_PV_H - 48, 140, 48}; }
+// d47 (owner): "Greys on Home" Off / On, beside the preview, left of Remove.
+inline TRect homeGreyChip(int k) { return TRect{16 + CUR_PV_W + 20 + k * 84, CUR_Y + CUR_PV_H - 48, 84, 48}; }
 inline constexpr int WALL_Y0 = 316, WALL_ROW_H = 56, WALL_ROW_STEP = 62;
 inline TRect wallRect(int i) { return TRect{16, WALL_Y0 + i * WALL_ROW_STEP, SCREEN_W - 32, WALL_ROW_H}; }
 // The pager sits where the rows stop: after six on the wallpaper page, after
@@ -309,7 +311,9 @@ enum LockRow : int {
 // then the Cover style's own rows (Size, what See-thru shows, Page text), then a note.
 inline constexpr int LOCK_ROW_Y[LR_COUNT] = {96, 92, 290, 210, 282, 900, 900, 900};
 inline constexpr int LOCK_ROW_H[LR_COUNT] = {56, 180, 56, 56, 62, 0, 0, 0};
-inline constexpr int COVER_SIZE_Y = 356, INK_SRC_Y = 416, PAGE_TEXT_Y = 476, PAGE_TEXT_H = 56, PAGE_SEG_W = 76;
+// d47: Tones (black & white / 4 greys) under the picture, then the Cover rows.
+inline constexpr int TONES_Y = 356;
+inline constexpr int COVER_SIZE_Y = 416, INK_SRC_Y = 476, PAGE_TEXT_Y = 536, PAGE_TEXT_H = 56, PAGE_SEG_W = 76;
 inline constexpr int LOCK_NOTE_Y = 552;
 inline TRect pageTextChip(int k) {
   return TRect{LOCK_X + LOCK_W - 4 * PAGE_SEG_W + k * PAGE_SEG_W, PAGE_TEXT_Y + 6, PAGE_SEG_W, 44};
@@ -317,6 +321,9 @@ inline TRect pageTextChip(int k) {
 inline constexpr int SIZE_SEG_W = 100;
 inline TRect coverSizeChip(int k) {  // Full, On page, See-thru
   return TRect{LOCK_X + LOCK_W - 3 * SIZE_SEG_W + k * SIZE_SEG_W, COVER_SIZE_Y + 6, SIZE_SEG_W, 44};
+}
+inline TRect toneChip(int k) {  // B & W, 4 greys
+  return TRect{LOCK_X + LOCK_W - 2 * SIZE_SEG_W + k * SIZE_SEG_W, TONES_Y + 6, SIZE_SEG_W, 44};
 }
 inline TRect inkSrcChip(int k) {  // Cover, Picture
   return TRect{LOCK_X + LOCK_W - 2 * SIZE_SEG_W + k * SIZE_SEG_W, INK_SRC_Y + 6, SIZE_SEG_W, 44};

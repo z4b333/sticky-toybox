@@ -111,5 +111,8 @@ bool coverGrey(epubc::Book& book, uint8_t* g, bool* transient = nullptr);
 // faces, hair lines and the small credit text that Floyd-Steinberg turned to
 // grain (compared side by side on the bench).
 bool writeB1(ToolsHost& host, const uint8_t* g, const char* path);
+// The same grey page in the panel's four greys (2 bits a pixel, high pair
+// first, 0 black), for the lock screen's grey cover (d47).
+bool writeG2(ToolsHost& host, const uint8_t* g, const char* path);
 
 }  // namespace epubart

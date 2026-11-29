@@ -790,4 +790,14 @@ bool writeB1(ToolsHost& host, const uint8_t* g, const char* path) {
   return ditherAtkinson(host, g, tone, path);
 }
 
+bool writeG2(ToolsHost& host, const uint8_t* g, const char* path) {
+  static uint8_t tone[256];
+  static bool made = false;
+  if (!made) {
+    for (int v = 0; v < 256; v++) tone[v] = (uint8_t)v;
+    made = true;
+  }
+  return dither(host, g, tone, 4, path);
+}
+
 }  // namespace epubart

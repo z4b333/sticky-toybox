@@ -81,6 +81,11 @@ inline bool usesCover(uint8_t e) {
 }
 inline uint8_t emptyAt(int i) { return kEmptyOffered[i < 0 ? 0 : (i >= EMPTY_COUNT ? 0 : i)]; }
 // The three sizes of the one Cover style.
+// The styles whose picture or cover can be in greys (d47).
+inline bool usesTones(uint8_t e) {
+  return e == EMPTY_PICTURE || e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK ||
+         e == EMPTY_READING;
+}
 inline bool coverMode(uint8_t e) { return e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK; }
 inline int emptyIndexOf(uint8_t v) {
   if (v == EMPTY_COVER_ON_PAGE || v == EMPTY_COVER_INK) v = EMPTY_COVER;
@@ -132,6 +137,9 @@ struct Config {
   // d41 (owner): See-thru lays your picture's ink over the page instead of
   // the cover's.
   bool inkPicture = false;
+  // d47 (owner): Tones -- the lock picture and the book covers in the panel's
+  // four greys, or dithered to black and white.
+  bool grey = true;
 };
 
 inline Config load(Preferences& p) {
@@ -159,6 +167,7 @@ inline Config load(Preferences& p) {
   if (c.wake > WAKE_APP) c.wake = WAKE_NOTE;
   c.pageDim = (uint8_t)p.getInt("ls_pdim", PAGE_SOFT);
   c.inkPicture = p.getBool("ls_inkpic", false);
+  c.grey = p.getBool("ls_grey", true);
   if (c.pageDim > PAGE_GHOST) c.pageDim = PAGE_SOFT;
   return c;
 }
@@ -174,6 +183,7 @@ inline void save(Preferences& p, const Config& c) {
   p.putInt("ls_wake", c.wake);
   p.putInt("ls_pdim", c.pageDim);
   p.putBool("ls_inkpic", c.inkPicture);
+  p.putBool("ls_grey", c.grey);
 }
 
 // The live copy. The settings page writes NVS and updates this in the same

@@ -18,6 +18,9 @@
 #include "tools/tools_ui.h"
 
 namespace lockface {
+// The Reading card's cover, where the grey sleep paint lays the grey one (d47).
+inline constexpr int COVER_W = 288, COVER_H = 480, COVER_X = (480 - COVER_W) / 2, COVER_Y = 22;
+
 
 // Up to `max` lines of `s` no wider than `w`, broken at spaces.
 inline int wrap(ToolsCanvas& c, const char* s, TSize sz, bool bold, int w, char out[][64], int max) {
@@ -59,7 +62,7 @@ inline bool reading(ToolsCanvas& c, ToolsHost& host) {
   // d40 (owner): the cover at the size On page uses -- 3/5 of the panel,
   // 288 x 480, the page's own shape -- from the lock copy of the full cover;
   // the Books home's 168 x 280 when that copy is not there.
-  const int cw = 288, ch = 480, cx = (W - cw) / 2, cy = 22;
+  const int cw = COVER_W, ch = COVER_H, cx = COVER_X, cy = COVER_Y;
   c.fillRect(cx + 6, cy + 6, cw, ch, true);  // the On page shadow
   c.fillRect(cx, cy, cw, ch, false);
   if (!tbimg::drawScaled(c, bthumb::LOCK_PATH, cx, cy, 3, 5)) {

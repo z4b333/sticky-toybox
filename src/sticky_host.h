@@ -86,6 +86,15 @@ class StickyHost : public ToolsHost {
     _paints++;  // so a guard can count what a flow costs the panel
 #endif
     const uint32_t t0 = millis();
+    // d47 (owner): "Greys on Home" -- a full paint of Home itself shows the
+    // wallpaper in four greys. Quick paints after it are 1-bit as ever (the
+    // driver makes the first of them a full one, which clears the greys).
+    if (full && greyHome()) {
+      char line[48];
+      snprintf(line, sizeof(line), "paint grey home %lu ms", (unsigned long)(millis() - t0));
+      perfLog(line);
+      return;
+    }
     epd.clear();
     toybox.render(_canvas);
     const uint32_t t1 = millis();
@@ -99,6 +108,7 @@ class StickyHost : public ToolsHost {
              (unsigned long)(t1 - t0), (unsigned long)(t2 - t1));
     perfLog(line);
   }
+  bool greyHome();
   uint32_t nowMs() override { return millis(); }
   void perfLog(const char* line) override;
   // One full refresh every `cleanEvery` fast ones. The caller decides the

@@ -32,6 +32,7 @@
 #include "touch.h"
 #include "tour.h"
 #include "lock_faces.h"
+#include "sleep_grey.h"
 #include "welcome.h"
 
 Preferences prefs;
@@ -184,41 +185,6 @@ void showPinned() {
   epd.displayFull();
 }
 
-// The grey way down. A picture painted at the four levels the panel really
-// has, straight through the grey path -- no canvas, no footer, nothing on it
-// but the picture, because a photograph the panel does justice to deserves
-// the whole panel. Card art first, matcha's convention (/sleep.bmp, else a
-// random face from /.sleep or /sleep), then the grey lock picture a card
-// .bmp was turned into. False means nothing grey to show; the 1-bit canvas
-// path takes over as it always did.
-bool paintGreySleep() {
-  uint8_t* gray = (uint8_t*)ps_malloc((size_t)bmpg::OUT_W * bmpg::OUT_H);
-  uint8_t* packed = (uint8_t*)ps_malloc(tbg2::BITS);
-  bool done = false;
-  if (gray && packed) {
-    // sleepArtGray borrows the card bus and re-initialises the panel on the
-    // way out -- which suits the grey render, whose first pass is a full
-    // scrub anyway.
-    if (sdcard::sleepArtGray(gray)) {
-      bmpg::atkinson(gray, 4);
-      bmpg::pack2(gray, packed);
-      done = epd.displayGrey2bpp(packed);
-    }
-    if (!done && lockimg::haveG2()) {
-      size_t len = 0;
-      char* buf = tfs::readAlloc(lockimg::G2_PATH, len);
-      if (buf) {
-        if (len == tbg2::FILE_SIZE)
-          done = epd.displayGrey2bpp((const uint8_t*)buf + tbg2::HEADER);
-        free(buf);
-      }
-    }
-  }
-  free(gray);
-  free(packed);
-  return done;
-}
-
 // Light sleep for up to `ms`, ended early by either side button, the power
 // button or the touch controller's interrupt line (all active low).
 void lightNap(uint32_t ms) {
@@ -283,6 +249,9 @@ void powerOff(bool lowBattery = false, bool announce = false) {
   bool pinned = false;
   char pin[note::NAME_LEN + 1];
   pinned = !lowBattery && note::getPinned(pin);
+  // d47: a face built on the canvas with a grey picture laid into it.
+  const char* greyPath = nullptr;
+  int greyX = 0, greyY = 0, greyNum = 1, greyDen = 1, greyInset = 0;
   const bool keepPage = !g_dashUp && lock::keepsPage(lock::config(), pinned, lowBattery,
                                         toybox.showingOwnPage(), epd.rotation());
   if (keepPage) {
@@ -307,6 +276,14 @@ void powerOff(bool lowBattery = false, bool announce = false) {
         break;
       case lock::EMPTY_COVER_ON_PAGE:
         bthumb::drawOverPage(c, lock::config().empty);
+        // d47: in four greys, the cover is laid in grey over the page.
+        if (lock::config().grey && bthumb::haveLockGrey()) {
+          greyPath = bthumb::LOCK_G2;
+          greyX = (EPD_W - tbg2::W * 3 / 5) / 2;
+          greyY = (EPD_H - tbg2::H * 3 / 5) / 2 - 20;
+          greyNum = 3;
+          greyDen = 5;
+        }
         break;
       default:
         lockimg::drawOver(c);
@@ -326,8 +303,10 @@ void powerOff(bool lowBattery = false, bool announce = false) {
   // The one screen that gets the panel's real greys: an unpinned power-off
   // set to show a picture. paintGreySleep paints the panel itself, so the
   // whole canvas path -- footer included -- is skipped.
-  const bool paintedGrey = !keepPage && !lowBattery && !pinned &&
-                           lock::config().empty == lock::EMPTY_PICTURE && paintGreySleep();
+  // d47 (owner): only when Tones is 4 greys; in black and white the picture
+  // is dithered onto the canvas below like everything else.
+  bool paintedGrey = !keepPage && !lowBattery && !pinned && lock::config().grey &&
+                     lock::config().empty == lock::EMPTY_PICTURE && sgrey::pictureGrey(epd);
   if (keepPage) {
     // Already done above: the page is on the panel with the picture over it.
   } else if (paintedGrey) {
@@ -345,18 +324,38 @@ void powerOff(bool lowBattery = false, bool announce = false) {
     // picture when there is no book page (or no book at all) to show, and
     // everything ends at Goodbye rather than at an empty panel.
     const uint8_t e = lock::config().empty;
+    const bool grey = lock::config().grey;
     bool done = false;
-    if (e == lock::EMPTY_READING) done = lockface::reading(c, stickyHost);
-    else if (e == lock::EMPTY_COMING) done = lockface::comingUp(c, stickyHost);
-    else if (e == lock::EMPTY_COVER) done = tbimg::draw(c, bthumb::LOCK_PATH);
-    // Not in a book when it sleeps: the page faces show your picture first.
-    if (!done && e != lock::EMPTY_GOODBYE) done = lockimg::draw(c);
+    if (e == lock::EMPTY_READING) {
+      done = lockface::reading(c, stickyHost);
+      if (done && grey && bthumb::haveLockGrey()) {
+        greyPath = bthumb::LOCK_G2;
+        greyX = lockface::COVER_X;
+        greyY = lockface::COVER_Y;
+        greyNum = 3;
+        greyDen = 5;
+        greyInset = 2;  // the card's frame stays
+      }
+    } else if (e == lock::EMPTY_COMING) {
+      done = lockface::comingUp(c, stickyHost);
+    } else if (e == lock::EMPTY_COVER) {
+      done = (grey && (paintedGrey = sgrey::paintFile(epd, bthumb::LOCK_G2))) ||
+             tbimg::draw(c, bthumb::LOCK_PATH);
+    }
+    // Not in a book when it sleeps: the page faces show your picture first --
+    // in greys too, when Tones says so (d47: before, only a 1-bit picture
+    // could stand in, and a grey one fell through to Goodbye).
+    if (!done && e != lock::EMPTY_GOODBYE) {
+      done = (grey && (paintedGrey = sgrey::paintFile(epd, lockimg::G2_PATH))) || sgrey::picture1(c);
+    }
     if (!done && lock::usesCover(e)) done = tbimg::draw(c, bthumb::LOCK_PATH);
     if (!done) {
       c.textTrackedCentered(EPD_W / 2, 200, "GOODBYE!", TS_HUGE, true, true, 4);
       c.textCentered(EPD_W / 2, 260, "press the power button to play again", TS_MED, true);
     }
   }
+  if (!paintedGrey && greyPath)
+    paintedGrey = sgrey::paintWith(epd, greyPath, greyX, greyY, greyNum, greyDen, greyInset);
   if (!paintedGrey) epd.displayFull();
   epd.deepSleep();
   delay(50);

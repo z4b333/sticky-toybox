@@ -87,7 +87,7 @@ main>.card:nth-child(2){grid-row:span 2}
   <div class="sec"><b>3</b><span class="lab">Where files go</span></div>
   <div class="g"><span class="dir">/books</span><div><b>Books</b> &middot; .epub<br>
     Folders inside become shelves.</div></div>
-  <div class="g"><span class="dir">/wallpapers</span><div><b>Wallpapers and the lock picture</b> &middot; .bmp .tbi<br>
+  <div class="g"><span class="dir">/wallpapers</span><div><b>Wallpapers and the lock picture</b> &middot; .bmp<br>
     Pictures sent from the phone are kept here too.</div></div>
   <div class="g"><span class="dir">/fonts</span><div><b>Reading fonts</b> &middot; .tfp font packs</div></div>
   <div class="g"><span class="dir">/decks</span><div><b>Flashcards</b> &middot; .tsv .csv .txt<br>
@@ -183,7 +183,7 @@ async function send(files){
   busy=false;load();
 }
 
-const KINDS={books:['.epub','Choose books or drop them here'],wallpapers:['.bmp · .tbi','Choose wallpapers or drop them here'],
+const KINDS={books:['.epub','Choose books or drop them here'],wallpapers:['.bmp','Choose wallpapers or drop them here'],
   fonts:['.tfp','Choose font packs or drop them here'],decks:['.tsv · .csv · .txt','Choose flashcard decks or drop them here'],
   notes:['.md · .txt','Choose notes or drop them here'],recipes:['.json','Choose recipes or drop them here'],
   root:['any file','Choose files or drop them here']};

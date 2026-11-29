@@ -22,6 +22,7 @@
 #include "quick_open.h"
 #include "welcome.h"
 #include "sticky_host.h"
+#include "sleep_grey.h"
 #include "toybox.h"
 #include "tools/tool_calendar.h"
 #include "tools/tool_focus.h"
@@ -229,7 +230,31 @@ void Epd::dim(uint8_t level) {
 }
 // No grey waveform on a PC: the reader falls back to its 1-bit dither, which
 // is also the only rendering a .pgm can hold.
-bool Epd::displayGrey2bpp(const uint8_t*) { return false; }
+static bool g_hostGrey = false;  // d47: a guard turns the grey path on to look at it
+static int g_greyCount = 0;
+bool Epd::displayGrey2bpp(const uint8_t* packed) {
+  if (!g_hostGrey || !packed) return false;
+  g_greyCount++;
+  if (g_dumpEnabled) {
+    g_screenPainted = true;
+    char name[128];
+    snprintf(name, sizeof(name), "preview_%02d_%s.pgm", g_dumpCounter++, g_dumpName);
+    FILE* f = fopen(name, "wb");
+    fprintf(f, "P5\n%d %d\n255\n", PANEL_W, PANEL_H);
+    // Back from the logical page to the panel's frame, as dumpFrame writes.
+    static uint8_t img[PANEL_W * PANEL_H];
+    for (int y = 0; y < 800; y++)
+      for (int x = 0; x < 480; x++) {
+        int px, py;
+        epdMapPixel(0, panelFlipX(), panelFlipY(), x, y, px, py);
+        img[py * PANEL_W + px] = (uint8_t)(((packed[(size_t)y * 120 + (x >> 2)] >> (6 - 2 * (x & 3))) & 3) * 85);
+      }
+    fwrite(img, 1, sizeof(img), f);
+    fclose(f);
+    printf("wrote %s\n", name);
+  }
+  return true;
+}
 void Epd::drawPixel(int x, int y, uint8_t color) {
   // Not a copy of the device mapping -- the same function. See epd.h.
   if (x < 0 || y < 0 || x >= logicalW() || y >= logicalH()) return;
@@ -3413,6 +3438,24 @@ int main() {
     tapRect(setui::wallThumbRect(0));  // "mountains.tbi"
     if (!wallimg::have()) {
       printf("WALLPAPER FAIL: choosing a file did not store a wallpaper\n");
+      abort();
+    }
+    // d47 (owner): Greys on Home, beside the preview.
+    tapRect(setui::homeGreyChip(1));
+    if (!wallimg::greyHome(stickyHost.prefs())) {
+      printf("WALLPAPER FAIL: Greys on Home did not turn on\n");
+      abort();
+    }
+    {
+      const bool wasDump = g_dumpEnabled;
+      g_dumpEnabled = true;
+      setScreen("settings_wallpaper_set");
+      stickyHost.refresh(true);
+      g_dumpEnabled = wasDump;
+    }
+    tapRect(setui::homeGreyChip(0));
+    if (wallimg::greyHome(stickyHost.prefs())) {
+      printf("WALLPAPER FAIL: Greys on Home did not turn off\n");
       abort();
     }
     // The chosen picture must actually reach the home screen.
@@ -12275,6 +12318,104 @@ int main() {
       cal::save(*was);
       delete st;
       delete was;
+      {
+        // d47 (owner): Tones at 4 greys -- the covers and the picture in the
+        // panel's greys, built on the canvas and painted through the grey path.
+        auto g2file = [](const char* path, int kind) {
+          std::vector<uint8_t> f(tbg2::FILE_SIZE, 0);
+          const uint8_t h[8] = {'T', 'B', 'G', '1', 480 & 255, 480 >> 8, 800 & 255, 800 >> 8};
+          memcpy(f.data(), h, 8);
+          for (int y = 0; y < 800; y++)
+            for (int x = 0; x < 480; x++) {
+              const int lv = kind == 0 ? y * 4 / 800 : (x / 60 + y / 100) % 4;
+              f[8 + (size_t)y * 120 + (x >> 2)] |= (uint8_t)(lv << (6 - 2 * (x & 3)));
+            }
+          tfs::write(path, (const char*)f.data(), f.size());
+        };
+        auto keep = [](const char* path, std::vector<char>& out) {
+          size_t n = 0;
+          char* b = tfs::readAlloc(path, n);
+          out.assign(b, b ? b + n : b);
+          free(b);
+        };
+        std::vector<char> was1, wasG;
+        keep(lockimg::PATH, was1);
+        keep(lockimg::G2_PATH, wasG);
+        const bool wasHostGrey = g_hostGrey;
+        g_hostGrey = true;
+        ToolsCanvas& gc = stickyHost.sharedCanvas();
+        g2file(bthumb::LOCK_G2, 1);
+        int greys = g_greyCount;
+        setScreen("lock_reading_grey");
+        epd.clear();
+        if (!lockface::reading(gc, stickyHost) ||
+            !sgrey::paintWith(epd, bthumb::LOCK_G2, lockface::COVER_X, lockface::COVER_Y, 3, 5, 2) ||
+            g_greyCount != greys + 1) {
+          printf("LOCK FAIL: the Reading card did not paint in greys\n");
+          abort();
+        }
+        setScreen("lock_onpage_grey");
+        epd.clear();
+        for (int i = 0; i < 26; i++)
+          gc.text(24, 20 + i * 30, "The rain had not stopped for three days", TS_MED, true);
+        epd.dim(1);
+        bthumb::drawOverPage(gc, lock::EMPTY_COVER_ON_PAGE);
+        if (!sgrey::paintWith(epd, bthumb::LOCK_G2, 96, 140, 3, 5)) {
+          printf("LOCK FAIL: On page did not paint in greys\n");
+          abort();
+        }
+        setScreen("lock_cover_grey");
+        if (!sgrey::paintFile(epd, bthumb::LOCK_G2)) {
+          printf("LOCK FAIL: the grey cover did not paint\n");
+          abort();
+        }
+        // Black and white: a grey lock picture dithered to one bit.
+        g2file(lockimg::G2_PATH, 0);
+        tfs::remove(lockimg::PATH);
+        setScreen("lock_picture_bw");
+        epd.clear();
+        if (!sgrey::picture1(gc)) {
+          printf("LOCK FAIL: a grey lock picture did not come out in black and white\n");
+          abort();
+        }
+        epd.displayFull();
+        tfs::remove(bthumb::LOCK_G2);
+        tfs::remove(lockimg::G2_PATH);
+        if (!was1.empty()) tfs::write(lockimg::PATH, was1.data(), was1.size());
+        if (!wasG.empty()) tfs::write(lockimg::G2_PATH, wasG.data(), wasG.size());
+        // Greys on Home: the wallpaper in greys, Home's own ink and boxes kept.
+        std::vector<char> wasW;
+        keep(wallimg::PATH, wasW);
+        {
+          std::vector<uint8_t> w1(tbimg::FILE_SIZE, 0xFF);
+          const uint8_t h[8] = {'T', 'B', 'I', '1', 480 & 255, 480 >> 8, 800 & 255, 800 >> 8};
+          memcpy(w1.data(), h, 8);
+          tfs::write(wallimg::PATH, (const char*)w1.data(), w1.size());
+        }
+        g2file(wallimg::G2_PATH, 0);
+        stickyHost.prefs().putBool("wp_grey", true);
+        const uint8_t wasStyle = homestyle::get(stickyHost.prefs());
+        homestyle::set(stickyHost.prefs(), homestyle::WALL);
+        toybox.hostGoHome();
+        greys = g_greyCount;
+        setScreen("home_grey");
+        stickyHost.refresh(true);
+        // ...and nowhere the wallpaper is covered: another home style.
+        homestyle::set(stickyHost.prefs(), homestyle::BOOKS);
+        stickyHost.refresh(true);
+        homestyle::set(stickyHost.prefs(), wasStyle);
+        if (g_greyCount != greys + 1) {
+          printf("LOCK FAIL: Home did not paint in greys (home %d, style %d, g2 %d, greys %d)\n",
+                 (int)toybox.atHubHome(), (int)homestyle::get(stickyHost.prefs()), (int)wallimg::haveG2(),
+                 g_greyCount - greys);
+          abort();
+        }
+        stickyHost.prefs().putBool("wp_grey", false);
+        tfs::remove(wallimg::G2_PATH);
+        if (!wasW.empty()) tfs::write(wallimg::PATH, wasW.data(), wasW.size());
+        else tfs::remove(wallimg::PATH);
+        g_hostGrey = wasHostGrey;
+      }
       // The page-text row shows with a face over the page.
       lock::Config lc = lock::config();
       const uint8_t wasEmpty = lc.empty;
@@ -12287,6 +12428,21 @@ int main() {
         setScreen("settings_lock_busy");
         tapRect(setui::chipRect(lock::emptyIndexOf(lock::EMPTY_COVER)));
         g_dumpEnabled = wasDump;
+      }
+      {
+        // d47: Tones, on the Cover style -- black and white, then back.
+        tapRect(setui::toneChip(0));
+        if (lock::config().grey) {
+          printf("LOCK FAIL: Tones B & W did not take\n");
+          abort();
+        }
+        setScreen("settings_lock_tones");
+        stickyHost.refresh(true);
+        tapRect(setui::toneChip(1));
+        if (!lock::config().grey) {
+          printf("LOCK FAIL: Tones 4 greys did not take\n");
+          abort();
+        }
       }
       tapRect(setui::coverSizeChip(2));  // See-thru
       tapRect(setui::inkSrcChip(1));     // ...showing the picture

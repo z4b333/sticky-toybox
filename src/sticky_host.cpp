@@ -1,5 +1,7 @@
 #include "ota.h"
 #include "sticky_host.h"
+#include "sleep_grey.h"
+#include "home_style.h"
 
 #include "cardfonts.h"
 
@@ -125,11 +127,74 @@ bool isBmpExt(const char* n) {
 }
 }  // namespace
 
+// Home with the wallpaper in greys: Home drawn twice -- once with the
+// wallpaper left out, once with its area black -- which tells the home's own
+// ink (black in the first) and its own white boxes (white in the second) from
+// the wallpaper showing through. Those keep their black and white; everything
+// else takes the grey wallpaper's level. One grey paint.
+bool StickyHost::greyHome() {
+  // Only where the wallpaper shows: Home itself, in the Wallpaper style. The
+  // drawers and the other home styles cover it, and a grey paint there would
+  // be a second spent on nothing.
+  if (!toybox.atHubHome() || homestyle::get(prefs()) != homestyle::WALL || !wallimg::greyHome(prefs()) ||
+      !wallimg::haveG2())
+    return false;
+  size_t len = 0;
+  char* wall = tfs::readAlloc(wallimg::G2_PATH, len);
+  if (!wall) return false;
+  uint8_t* packed = sgrey::big(tbg2::BITS);
+  uint8_t* first = sgrey::big(EPD_BUF_SIZE);
+  bool ok = len == tbg2::FILE_SIZE && packed && first;
+  if (ok) {
+    wallimg::g_mode = 1;
+    epd.clear();
+    toybox.render(_canvas);
+    memcpy(first, epd.fb(), EPD_BUF_SIZE);
+    wallimg::g_mode = 2;
+    epd.clear();
+    toybox.render(_canvas);
+    wallimg::g_mode = 0;
+    const uint8_t* fb = epd.fb();
+    const uint8_t* wl = (const uint8_t*)wall + tbg2::HEADER;
+    for (int y = 0; y < tbg2::H; y++)
+      for (int x = 0; x < tbg2::W; x++) {
+        int px, py;
+        epdMapPixel(0, epd.panelFlipX(), epd.panelFlipY(), x, y, px, py);
+        const uint32_t bi = (uint32_t)py * EPD_WB + (px >> 3);
+        const uint8_t m = 0x80 >> (px & 7);
+        const size_t gi = (size_t)y * (tbg2::W / 4) + (x >> 2);
+        const int s = 6 - 2 * (x & 3);
+        int lv;
+        if (!(first[bi] & m)) lv = 0;    // the home's own ink
+        else if (fb[bi] & m) lv = 3;     // a white box of the home's
+        else lv = (wl[gi] >> s) & 3;     // the wallpaper
+        packed[gi] = (uint8_t)((packed[gi] & ~(3 << s)) | (lv << s));
+      }
+    ok = epd.displayGrey2bpp(packed);
+    if (!ok) {  // nothing grey went out: the usual 1-bit paint follows
+      epd.clear();
+    }
+  }
+  wallimg::g_mode = 0;
+  free(first);
+  free(packed);
+  free(wall);
+  return ok;
+}
+
 bool StickyHost::sdWallpaperTake(const char* name) {
   // A .bmp -- the format the CrossPoint/CrossInk/Xteink family trades art in
   // -- is dithered on the way through; the home screen stays 1-bit.
-  if (isBmpExt(name)) return sdcard::takeBmp(name, wallimg::PATH, 2);
-  return sdcard::takeTbi(name, wallimg::PATH);
+  // d47: a .bmp is also kept in four greys, for "Greys on Home"; a picture
+  // with no greys (a .tbi) leaves no grey file behind.
+  if (isBmpExt(name)) {
+    if (!sdcard::takeBmp(name, wallimg::PATH, 2)) return false;
+    if (!sdcard::takeBmp(name, wallimg::G2_PATH, 4)) tfs::remove(wallimg::G2_PATH);
+    return true;
+  }
+  if (!sdcard::takeTbi(name, wallimg::PATH)) return false;
+  tfs::remove(wallimg::G2_PATH);
+  return true;
 }
 
 bool StickyHost::sdLockTake(const char* name) {

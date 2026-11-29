@@ -98,6 +98,42 @@ inline constexpr uint32_t BAND_BYTES = 4800;  // 80 rows of the big cover
 inline constexpr int BAND_ROW_BYTES = BIG_W / 8;  // 60, one row of a 1-bit cover
 
 inline bool haveLock() { return tbimg::have(LOCK_PATH); }
+// d47: the grey cover, on the card beside the 1-bit one and in flash for the
+// lock screen. Kept only while Tones is 4 greys; the flash copy always
+// belongs to the same book as the 1-bit one, or is not there.
+inline constexpr const char* LOCK_G2 = "/lockcover.g2";
+inline constexpr const char* LOCK_G2_TMP = "/lockcover.gtmp";
+inline void bigGreyPath(const char* file, char* out, int cap) { bstore::file(file, "cover.g2", out, cap); }
+inline bool haveLockGrey() { return tbg2::have(LOCK_G2); }
+inline bool haveBigGrey(ToolsHost& h, const char* file) {
+  char p[bstore::PATH_CAP];
+  bigGreyPath(file, p, sizeof(p));
+  uint8_t probe[4];
+  return h.sdReadSlice(p, tbg2::BITS - sizeof(probe), probe, sizeof(probe)) == (int)sizeof(probe);
+}
+inline bool stashGreyForLock(ToolsHost& h, const char* file) {
+  char p[bstore::PATH_CAP];
+  bigGreyPath(file, p, sizeof(p));
+  uint8_t* buf = (uint8_t*)malloc(BAND_BYTES);
+  bool ok = buf && tfs::appendOpen(LOCK_G2_TMP);
+  if (ok) {
+    const uint8_t hdr[tbg2::HEADER] = {'T', 'B', 'G', '1', (uint8_t)(tbg2::W & 255), (uint8_t)(tbg2::W >> 8),
+                                       (uint8_t)(tbg2::H & 255), (uint8_t)(tbg2::H >> 8)};
+    ok = tfs::appendChunk(hdr, sizeof(hdr));
+    for (uint32_t off = 0; ok && off < tbg2::BITS; off += BAND_BYTES) {
+      const uint32_t n = tbg2::BITS - off < BAND_BYTES ? tbg2::BITS - off : BAND_BYTES;
+      ok = h.sdReadSlice(p, off, buf, n) == (int)n && tfs::appendChunk(buf, n);
+    }
+    tfs::appendClose();
+  }
+  free(buf);
+  if (ok) ok = tfs::rename(LOCK_G2_TMP, LOCK_G2);
+  if (!ok) {
+    tfs::remove(LOCK_G2_TMP);
+    tfs::remove(LOCK_G2);
+  }
+  return ok;
+}
 
 // The two v2 covers laid over the (already faded) page the reader left on
 // the panel. COVER_INK: the full cover's black only, its white leaving the
@@ -151,6 +187,10 @@ inline bool stashForLock(ToolsHost& h, const char* file) {
     ok = tfs::rename(LOCK_TMP, LOCK_PATH);
   else
     tfs::remove(LOCK_TMP);  // half a picture is not a lock screen
+  // d47: the grey cover follows, from the same book -- or none, never the
+  // last book's.
+  if (ok && lock::load(h.prefs()).grey && haveBigGrey(h, file)) stashGreyForLock(h, file);
+  else tfs::remove(LOCK_G2);
   return ok;
 }
 

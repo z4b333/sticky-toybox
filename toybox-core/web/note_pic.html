@@ -72,8 +72,8 @@ canvas{max-width:340px}
     </div>
     <canvas id="c" width="480" height="800"></canvas>
     <p class="hint" id="dragh" style="text-align:center">Drag to move it, pinch to zoom.</p>
-    <p class="hint" id="wallg" style="text-align:center;display:none">The home screen shows it in black and white;
-    the card copy keeps the greys.</p>
+    <p class="hint" id="wallg" style="text-align:center;display:none">Home shows the greys when it first appears
+    if Greys on Home is on (Settings &rsaquo; Wallpaper); otherwise black and white.</p>
   </div>
 </div>
 
@@ -257,6 +257,10 @@ $('send').addEventListener('click',function(){
   else if(tones===4){q='?g2=1';body=g2(lv)}
   else body=tbi(bw);
   return post('/pic'+q,body,'pic');
+ }).then(function(t){
+  // A grey wallpaper also leaves its greys on the device, for Greys on Home.
+  if(t==='ok'&&dest==='wall'&&tones===4)return post('/pic?to=wall&g2=1',g2(lv),'pic');
+  return t;
  }).then(function(t){
   if(t!=='ok'){done('The device did not take it. Try sending again.');return}
   done((dest==='wall'?'Sent: it is behind the home screen now':'Sent: choose Picture in Settings › Lock screen to show it')

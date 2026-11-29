@@ -178,7 +178,28 @@ inline bool drawOver(ToolsCanvas& c) {
 
 namespace wallimg {
 inline constexpr const char* PATH = "/wallimg.tbi";
+// d47 (owner): the same wallpaper in four greys, kept beside the 1-bit one
+// when it came with greys. Home paints it when it first appears (if the
+// owner turned that on); every quick update in between uses the 1-bit file.
+inline constexpr const char* G2_PATH = "/wallimg.g2";
 inline bool have() { return tbimg::have(PATH); }
-inline void remove() { tfs::remove(PATH); }
-inline bool draw(ToolsCanvas& c) { return tbimg::draw(c, PATH); }
+inline bool haveG2() { return tbg2::have(G2_PATH); }
+inline void remove() {
+  tfs::remove(PATH);
+  tfs::remove(G2_PATH);
+}
+inline bool greyHome(Preferences& p) { return p.getBool("wp_grey", false); }
+// How the next home paint draws the wallpaper. 0 as it is; the grey home
+// paints the screen twice to learn which pixels are the home's own -- once
+// with the wallpaper left out (1), once with its area black (2).
+inline int g_mode = 0;
+inline bool draw(ToolsCanvas& c) {
+  if (g_mode == 1) return have();
+  if (g_mode == 2) {
+    if (!have()) return false;
+    c.fillRect(0, 0, c.width(), c.height(), true);
+    return true;
+  }
+  return tbimg::draw(c, PATH);
+}
 }  // namespace wallimg

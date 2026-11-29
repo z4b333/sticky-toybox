@@ -19,4 +19,8 @@ namespace epubcov {
 bool makeThumb(ToolsHost& host, epubc::Book& book, const char* bookFile,
                bool* transient = nullptr);
 
+// d47: the cover in four greys beside the 1-bit one on the card, for the
+// lock screen's grey Tones. Made only when that is in use.
+bool makeGreyBig(ToolsHost& host, epubc::Book& book, const char* bookFile);
+
 }  // namespace epubcov

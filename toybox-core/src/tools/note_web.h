@@ -143,7 +143,7 @@ class NoteServer {
       // The lock screen may be holding its picture as either file -- the
       // phone's 1-bit or a card .bmp's grey -- so removing means both.
       if (_portal.server().arg("to") == "wall")
-        tfs::remove(wallimg::PATH);
+        wallimg::remove();  // both files (d47)
       else
         lockimg::remove();
       _portal.server().send(200, "text/plain", "ok");
@@ -194,12 +194,15 @@ class NoteServer {
   // the upload, because the arg is the same for every chunk and asking the
   // server again mid-stream buys nothing.
   const char* picPath() {
-    if (_portal.server().arg("to") == "wall") return wallimg::PATH;
-    // d44 (owner): a 4-grey picture goes to the lock screen's grey file.
-    return _portal.server().arg("g2") == "1" ? lockimg::G2_PATH : lockimg::PATH;
+    // d45/d47 (owner): a 4-grey picture goes to the grey file -- the lock
+    // screen's, or the wallpaper's beside its 1-bit one.
+    const bool g2 = _portal.server().arg("g2") == "1";
+    if (_portal.server().arg("to") == "wall") return g2 ? wallimg::G2_PATH : wallimg::PATH;
+    return g2 ? lockimg::G2_PATH : lockimg::PATH;
   }
   static uint32_t picSize(const char* path) {
-    return strcmp(path, lockimg::G2_PATH) == 0 ? tbg2::FILE_SIZE : tbimg::FILE_SIZE;
+    return strcmp(path, lockimg::G2_PATH) == 0 || strcmp(path, wallimg::G2_PATH) == 0 ? tbg2::FILE_SIZE
+                                                                                       : tbimg::FILE_SIZE;
   }
 
   // Streamed straight to the filesystem as it arrives. Buffering 48 KB in RAM
@@ -227,7 +230,12 @@ class NoteServer {
       // the grey file and a grey one the 1-bit file.
       if (_picOk && strcmp(_picPath, lockimg::PATH) == 0) tfs::remove(lockimg::G2_PATH);
       if (_picOk && strcmp(_picPath, lockimg::G2_PATH) == 0) tfs::remove(lockimg::PATH);
-      if (_picOk) _picNew = _picPath;
+      // A black-and-white wallpaper has no greys: the old grey copy goes. The
+      // phone sends a grey one after its 1-bit one, never before.
+      if (_picOk && strcmp(_picPath, wallimg::PATH) == 0) tfs::remove(wallimg::G2_PATH);
+      // The grey wallpaper is the second half of one picture: the first half
+      // already said a picture arrived.
+      if (_picOk && strcmp(_picPath, wallimg::G2_PATH) != 0) _picNew = _picPath;
     } else {
       if (_picFile) _picFile.close();
       tfs::remove(_picPath);

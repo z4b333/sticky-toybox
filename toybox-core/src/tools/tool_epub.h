@@ -1281,6 +1281,14 @@ class EpubTool : public ToolApp {
     // ...and, if the sleeping panel is set to wear a cover, this book's goes
     // into flash now. After the decode above, so the very first open of a
     // book still gets one.
+    {
+      // d47: with Tones at 4 greys, the cover is also kept in greys on the
+      // card -- made once per book, here, where the book is open anyway.
+      const lock::Config lc = lock::load(host().prefs());
+      if (lc.grey && lock::usesCover(lc.empty) && bthumb::haveBig(host(), _books[i].file) &&
+          !bthumb::haveBigGrey(host(), _books[i].file))
+        epubcov::makeGreyBig(host(), _book, _books[i].file);
+    }
     bthumb::noteForLock(host(), _books[i].file);
     // The Books home's cover, made from the full-size one (once per book).
     if (bthumb::haveBig(host(), _books[i].file)) bthumb::makeHome(host(), _books[i].file);

@@ -502,10 +502,25 @@ void renderPicturePage(ToolsHost& host, ToolsCanvas& c, const char* title, bool 
 }
 }  // namespace
 
+namespace {
+void segment(ToolsCanvas& c, const TRect& r, const char* label, bool on, bool lastEdge);
+}
+
 void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
   renderPicturePage(host, c, "WALLPAPER", wallimg::have(), wallimg::PATH, wallimg::PATH,
                     "wp_src", "none set - the home screen is plain", nullptr, 0, 0);
+  if (wallimg::have()) {
+    // d47 (owner): the wallpaper in four greys when Home first appears; the
+    // first tap after goes back to black and white, as Home always is.
+    const int tx = 16 + CUR_PV_W + 20;
+    const bool on = wallimg::greyHome(host.prefs());
+    c.text(tx, CUR_Y + 52, "Greys on Home", TS_SMALL, true, true);
+    c.textClipped(tx, CUR_Y + 76, SCREEN_W - tx - 16,
+                  wallimg::haveG2() ? "when Home appears" : "this picture has no greys", TS_SMALL, true);
+    segment(c, homeGreyChip(0), "Off", !on, false);
+    segment(c, homeGreyChip(1), "On", on, false);
+  }
 
   c.textTracked(16, WALL_Y0 - 44, "ON THE SD CARD", TS_SMALL, true, false, 1);
   c.fillRect(16, WALL_Y0 - 22, SCREEN_W - 32, 1, true);
@@ -576,6 +591,13 @@ void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
 bool SettingsScreen::tapWall(ToolsHost& host, int x, int y) {
   using namespace setui;
   _note = nullptr;
+  if (wallimg::have())
+    for (int k = 0; k < 2; k++)
+      if (homeGreyChip(k).hit(x, y)) {
+        host.prefs().putBool("wp_grey", k == 1);
+        host.beep(0);
+        return true;
+      }
   if (wallimg::have() && wallRemoveRect().hit(x, y)) {
     wallimg::remove();
     host.prefs().remove("wp_src");
@@ -1845,6 +1867,14 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
     if (on) c.fillRect(lx - 4, ly - 2, lw + 8, c.textHeight(TS_SMALL) + 4, true);
     c.textClipped(lx, ly, lw, name, TS_SMALL, !on, true);
   }
+  if (lock::usesTones(_lock.empty)) {
+    // d47 (owner): the lock picture and the book covers in four greys, or in
+    // black and white.
+    c.text(LOCK_X + 4, TONES_Y + 2, "Tones", TS_MED, true);
+    c.textClipped(LOCK_X + 4, TONES_Y + 30, toneChip(0).x - LOCK_X - 12, "picture, covers", TS_SMALL, true);
+    segment(c, toneChip(0), "B & W", !_lock.grey, false);
+    segment(c, toneChip(1), "4 greys", _lock.grey, false);
+  }
   if (lock::coverMode(_lock.empty)) {
     // d41 (owner): the one Cover style's size -- the whole screen, 3/5 over
     // the page you are reading, or its ink straight on the page.
@@ -1905,6 +1935,7 @@ void SettingsScreen::renderLock(ToolsHost& host, ToolsCanvas& c) {
       // d42: under the last row showing, not at one fixed place.
       const int ny = lock::overPage(e)      ? PAGE_TEXT_Y + PAGE_TEXT_H + 20
                      : lock::coverMode(e) ? COVER_SIZE_Y + 56 + 20
+                     : lock::usesTones(e) ? TONES_Y + 56 + 20
                                           : lockRect(LR_PICTURE).y + lockRect(LR_PICTURE).h + 20;
       c.textClipped(LOCK_X + 4, ny, LOCK_W - 8, l1, TS_SMALL, true);
       c.textClipped(LOCK_X + 4, ny + c.textHeight(TS_SMALL) + 4, LOCK_W - 8, l2, TS_SMALL, true);
@@ -1966,6 +1997,24 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
     _page = 5;
     host.refresh(true);
     return false;
+  }
+  if (lock::usesTones(_lock.empty)) {
+    for (int k = 0; k < 2; k++) {
+      if (!toneChip(k).hit(x, y) || _lock.grey == (k == 1)) continue;
+      busy(host, "Setting the lock screen", k ? "4 greys" : "black & white");
+      _lock.grey = k == 1;
+      lock::save(host.prefs(), _lock);
+      lock::setConfig(_lock);
+      // The grey cover of the book in hand, if the card has it; otherwise it
+      // is made the next time that book opens.
+      if (lock::usesCover(_lock.empty)) {
+        recents::Entry rec[recents::MAX];
+        if (recents::list(host.prefs(), rec) > 0) bthumb::stashForLock(host, rec[0].file);
+      }
+      host.beep(0);
+      host.refresh(true);
+      return false;
+    }
   }
   if (lock::coverMode(_lock.empty)) {
     static const uint8_t kMode[3] = {lock::EMPTY_COVER, lock::EMPTY_COVER_ON_PAGE, lock::EMPTY_COVER_INK};
