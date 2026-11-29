@@ -24,6 +24,50 @@ inline TRect segRect(int i) {
 inline int rowY(int i) { return LINE_Y + LINE_H + 46 + i * (ROW_H + 4) + (i >= 2 ? 34 : 0); }
 inline TRect row(int i) { return TRect{X, rowY(i), W, ROW_H}; }
 inline TRect signOutRect() { return TRect{SCREEN_W - 16 - 120, LINE_Y + 4, 120, 48}; }
+// d60 (owner): switching from one service to another -- or to Off -- asks
+// first, saying what happens to each server. The page draws it; its buttons
+// are kept from the last paint for the tap that follows.
+inline bool g_switchAsk = false;
+inline kosync::Use g_switchTo = kosync::Use::Off;
+inline TRect g_popNo{}, g_popGo{};
+inline void resetPopup() { g_switchAsk = false; }
+inline const char* useName(kosync::Use u) {
+  return u == kosync::Use::Readest ? "Readest" : u == kosync::Use::KOReader ? "KOReader" : "Off";
+}
+inline void renderSwitch(ToolsCanvas& c, kosync::Use from) {
+  const kosync::Use to = g_switchTo;
+  char title[40], l1[64] = "", l2[64] = "", l3[64] = "";
+  const char* go = "Switch";
+  if (to == kosync::Use::Off) {
+    snprintf(title, sizeof(title), "Turn sync off?");
+    snprintf(l1, sizeof(l1), "Each server keeps its last place");
+    snprintf(l2, sizeof(l2), "Both accounts stay signed in");
+    snprintf(l3, sizeof(l3), "Your reading stays on this Sticky");
+    go = "Turn off";
+  } else {
+    snprintf(title, sizeof(title), "Sync with %s?", useName(to));
+    if (from != kosync::Use::Off) snprintf(l1, sizeof(l1), "%s keeps its last place, unchanged", useName(from));
+    else snprintf(l1, sizeof(l1), "Nothing on either server changes now");
+    snprintf(l2, sizeof(l2), "Your place goes to %s from now on", useName(to));
+    if (to == kosync::Use::KOReader) snprintf(l3, sizeof(l3), "Highlights stay with Readest");
+    else snprintf(l3, sizeof(l3), "Further on there? You'll be asked");
+  }
+  const int sh = c.textHeight(TS_SMALL);
+  const int extra = 3 * (sh + 6) + 16 + 56;
+  const int bottom = chrome2::banner(c, c.height() / 2, chrome2::BI_NONE, "READING SYNC", title, nullptr, extra);
+  int y = bottom - 28 - extra + 6;
+  for (const char* l : {l1, l2, l3}) {
+    c.text(28, y, l, TS_SMALL, true);
+    y += sh + 6;
+  }
+  y += 10;
+  const int bw = (c.width() - 56 - 16) / 2;
+  g_popNo = TRect{28, y, bw, 56};
+  g_popGo = TRect{28 + bw + 16, y, bw, 56};
+  c.button(g_popNo.x, g_popNo.y, g_popNo.w, g_popNo.h, "Cancel", false, TS_MED);
+  c.button(g_popGo.x, g_popGo.y, g_popGo.w, g_popGo.h, go, true, TS_MED);
+}
+
 // What a tap asked the caller to do: nothing more, or sign in to one.
 enum Want : uint8_t { WANT_NONE = 0, WANT_READEST, WANT_KOREADER };
 inline kosync::Use segUse(int i) {
@@ -125,6 +169,7 @@ inline void render(ToolsCanvas& c, Preferences& p, bool armed, const char* note)
     c.fillRect(r.x, r.y + r.h + 1, r.w, 1, true);
   }
   if (note) c.textCentered(SCREEN_W / 2, 776, note, TS_SMALL, true);
+  if (g_switchAsk) renderSwitch(c, use);
 }
 
 // True when the page changed. `armed` and `note` are the caller's to keep;
@@ -136,6 +181,19 @@ inline bool tap(ToolsHost& host, int x, int y, bool& armed, const char*& note, W
   note = nullptr;
   want = WANT_NONE;
   const kosync::Use use = kosync::use(p);
+  if (g_switchAsk) {  // the popup is up: its buttons, and any other tap takes it down
+    g_switchAsk = false;
+    if (g_popGo.hit(x, y)) {
+      kosync::select(p, g_switchTo);
+      note = g_switchTo == kosync::Use::Off ? "sync is off - accounts are kept"
+             : g_switchTo == kosync::Use::Readest ? "Readest syncs now"
+                                                  : "KOReader syncs now";
+      host.beep(1);
+    } else {
+      host.beep(0);
+    }
+    return true;
+  }
   for (int i = 0; i < 3; i++) {
     if (!segRect(i).hit(x, y)) continue;
     const kosync::Use u = segUse(i);
@@ -145,11 +203,9 @@ inline bool tap(ToolsHost& host, int x, int y, bool& armed, const char*& note, W
       host.beep(1);
       return true;
     }
-    kosync::select(p, u);
-    note = u == kosync::Use::Off ? "sync is off - accounts are kept"
-           : u == kosync::Use::Readest ? "Readest syncs now"
-                                       : "KOReader syncs now";
-    host.beep(1);
+    g_switchAsk = true;  // d60: asked first, in the popup
+    g_switchTo = u;
+    host.beep(0);
     return true;
   }
   if (use != kosync::Use::Off && signOutRect().hit(x, y)) {

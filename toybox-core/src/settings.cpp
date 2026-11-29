@@ -2471,6 +2471,7 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
   if (rowHit(ACT_SYNC)) {
     _page = 21;
     _armed = false;
+    syncpg::resetPopup();
     host.beep(1);
     return true;
   }

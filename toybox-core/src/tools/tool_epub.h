@@ -3506,6 +3506,7 @@ class EpubTool : public ToolApp {
         _menu = rmenu::Page::SyncSet;
         _spArmed = false;
         _spNote = nullptr;
+        syncpg::resetPopup();
         host().beep(0);
         show(t);
         return;

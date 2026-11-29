@@ -2759,14 +2759,32 @@ int main() {
     setScreen("settings_sync_readest");
     stickyHost.refresh(true);
     kosync::saveAccount(pr, "https://sync.example.org", "ko-reader", "secret");  // as the phone page does
-    tapRect(syncpg::segRect(0));  // back to Readest: no new sign-in
+    tapRect(syncpg::segRect(0));  // back to Readest: no new sign-in, a popup asks first (d60)
+    if (!syncpg::g_switchAsk || kosync::use(pr) != kosync::Use::KOReader) {
+      printf("CONNECT FAIL: switching did not ask first\n");
+      abort();
+    }
+    setScreen("settings_sync_switch_ask");
+    stickyHost.refresh(true);
+    tapRect(syncpg::g_popGo);
     if (kosync::use(pr) != kosync::Use::Readest || toybox.hostSettings().hostSignIn().active()) {
       printf("CONNECT FAIL: switching back to a saved Readest asked again\n");
       abort();
     }
     tapRect(syncpg::segRect(1));
+    setScreen("settings_sync_switch_koreader");
+    stickyHost.refresh(true);
+    tapRect(syncpg::g_popGo);
     setScreen("settings_sync_koreader");
     stickyHost.refresh(true);
+    tapRect(syncpg::segRect(2));  // Off, then Cancel: nothing changes
+    setScreen("settings_sync_switch_off");
+    stickyHost.refresh(true);
+    tapRect(syncpg::g_popNo);
+    if (syncpg::g_switchAsk || kosync::use(pr) != kosync::Use::KOReader) {
+      printf("CONNECT FAIL: Cancel on the switch popup changed something\n");
+      abort();
+    }
     if (kosync::use(pr) != kosync::Use::KOReader) {
       printf("CONNECT FAIL: KOReader segment did not switch\n");
       abort();
