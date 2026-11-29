@@ -31,7 +31,7 @@ margin-bottom:6px}
 .num{background:#111;color:#FFD84D;padding:0 6px}
 input,textarea{width:100%;padding:12px;border:2px solid #111;border-radius:0;background:#fff;font:inherit;color:#111;
 -webkit-appearance:none}
-textarea{min-height:170px;line-height:24px;background:#fff repeating-linear-gradient(#fff 0 23px,#E9E4D6 23px 24px);
+textarea{min-height:170px;line-height:24px;background:#fff;
 background-attachment:local}
 .seg{display:grid;grid-template-columns:1fr 1fr;border:2px solid #111;background:#fff}
 .seg button{height:42px;border:0;background:#fff;color:#111;font:600 14px system-ui}
