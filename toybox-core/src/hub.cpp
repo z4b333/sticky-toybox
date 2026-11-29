@@ -527,7 +527,7 @@ void renderCalendarHome(ToolsHost& host, ToolsCanvas& c, int off) {
     else c.drawRect(cx, CAL_HEAD_Y, CAL_CW, CAL_HEAD_H, 1, true);
     c.textInBox(cx, CAL_HEAD_Y, CAL_CW, CAL_HEAD_H, H[k], TS_SMALL, k < 5, true);
   }
-  static cal::Store store;
+  cal::Store& store = calStore();  // d63: the one shared buffer
   cal::load(store);
   const int lead = (cal::weekday(vy, vm, 1) + 6) % 7;  // Monday = 0
   const int days = cal::daysIn(vy, vm);
@@ -650,18 +650,53 @@ void renderTodayHome(ToolsHost& host, ToolsCanvas& c, const recents::Entry* rec,
     snprintf(sub, sizeof(sub), "%d%% RH", rh);
   } else {
     snprintf(big, sizeof(big), "--");
-    snprintf(sub, sizeof(sub), "no reading");
+    snprintf(sub, sizeof(sub), "no data");  // d63: "no reading" was cut in the tile
   }
   tile(0, "ROOM", big, sub, false, false);
-  const int pct = host.batteryPercent();
-  if (pct >= 0) snprintf(big, sizeof(big), "%d%%", pct);
-  else snprintf(big, sizeof(big), "--");
-  tile(1, "BATTERY", big, pct >= 0 && pct <= 20 ? "charge me" : "", false, false);
+  // d63 (owner): reading, where the battery was (it is in the top bar): books
+  // read past 90% this year, or pages turned today -- a tap swaps them.
+  const bool pagesMode = homestyle::readTilePages(host.prefs());
+  if (y < 2020) {
+    snprintf(big, sizeof(big), "--");
+    snprintf(sub, sizeof(sub), "no clock");
+  } else if (pagesMode) {
+    snprintf(big, sizeof(big), "%d", homestyle::pagesToday(host.prefs(), y, mo, d));
+    snprintf(sub, sizeof(sub), "today");
+  } else {
+    snprintf(big, sizeof(big), "%d", homestyle::finished(host.prefs(), y));
+    snprintf(sub, sizeof(sub), "in %d", y);
+  }
+  tile(1, pagesMode ? "PAGES" : "BOOKS", big, sub, false, false);
   const int run = (y >= 2020) ? homestyle::streak(host.prefs(), y, mo, d) : 0;
-  snprintf(big, sizeof(big), "%d", run);
-  snprintf(sub, sizeof(sub), "best %d", homestyle::best(host.prefs()));
-  tile(2, "STREAK", big, sub, true, false);
-  tile(3, "FOCUS", "", "start", false, true);
+  // d63 (owner): a tap swaps the run now and the best run.
+  const bool bestMode = homestyle::streakTileBest(host.prefs());
+  const int bestRun = homestyle::best(host.prefs());
+  snprintf(big, sizeof(big), "%d", bestMode ? bestRun : run);
+  if (bestMode) snprintf(sub, sizeof(sub), "now %d", run);
+  else snprintf(sub, sizeof(sub), "best %d", bestRun);
+  tile(2, bestMode ? "BEST" : "STREAK", big, sub, true, false);
+  {  // d63 (owner): EVENTS -- what today holds, and the next one with a time
+    cal::Store& store = calStore();  // d63: the one shared buffer
+    cal::load(store);
+    const uint32_t key = cal::dayKey(y, mo, d);
+    int left = 0, nextMin = 24 * 60, allDay = 0;
+    const int nowMin = hh * 60 + mm;
+    for (int i = 0; i < store.n; i++) {
+      const cal::Item& it = store.items[i];
+      if (y < 2020 || !cal::on(it, y, mo, d) || it.doneDay == key) continue;
+      left++;
+      if (it.allDay) allDay++;
+      else if (it.hour * 60 + it.minute >= nowMin && it.hour * 60 + it.minute < nextMin)
+        nextMin = it.hour * 60 + it.minute;
+    }
+    if (y < 2020) snprintf(big, sizeof(big), "--");
+    else snprintf(big, sizeof(big), "%d", left);
+    if (y < 2020) snprintf(sub, sizeof(sub), "no clock");
+    else if (nextMin < 24 * 60) snprintf(sub, sizeof(sub), "next %02d:%02d", nextMin / 60, nextMin % 60);
+    else if (allDay) snprintf(sub, sizeof(sub), "all day");
+    else snprintf(sub, sizeof(sub), left ? "passed" : "free day");
+    tile(3, "EVENTS", big, sub, false, false);
+  }
   // The book being read: a block of its own, cover, title, chapter, how far.
   const TRect b = todayBook();
   c.drawRect(b.x, b.y, b.w, b.h, 2, true);
@@ -1023,7 +1058,9 @@ HubScreen::Tap HubScreen::hit(const ToolsHost& host, int x, int y) const {
     else if (hubui::calNext().hit(x, y)) t.kind = Tap::PageNext;
     else if (y >= hubui::CAL_HEAD_Y && y < DOCK_Y) app(12);
   } else if (_style == homestyle::TODAY) {
-    if (hubui::todayTile(3).hit(x, y)) app(13);
+    if (hubui::todayTile(3).hit(x, y)) app(12);  // d63: EVENTS opens the Calendar
+    else if (hubui::todayTile(1).hit(x, y)) t.kind = Tap::ReadToggle;  // d63 (owner)
+    else if (hubui::todayTile(2).hit(x, y)) t.kind = Tap::StreakToggle;
     else if (hubui::todayBook().hit(x, y)) {
       if (_homeRecN > 0) { t.kind = Tap::Recent; t.idx = 0; }
       else app(10);

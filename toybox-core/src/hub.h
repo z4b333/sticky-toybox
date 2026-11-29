@@ -121,7 +121,9 @@ class HubScreen {
       None, App, Folder, Home, Settings, Exit, Recent, PagePrev, PageNext,
       DueLater, DueDone, DueSwallow,  // v2: the calendar's due popup over home
       Repaint,                        // home styles: something on home changed (a month turned)
-      UpLater, UpOpen                 // v2: the "New: Setup" popup for an updated device
+      UpLater, UpOpen,                // v2: the "New: Setup" popup for an updated device
+      ReadToggle,                     // d63: Today's reading tile, pages today <-> books this year
+      StreakToggle                    // d63: Today's streak tile, now <-> best
     } kind = None;
     // Settings is also the answer for the drawers' "+ add" cell, which exists
     // to bring hidden apps back.

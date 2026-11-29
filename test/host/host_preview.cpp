@@ -2865,8 +2865,68 @@ int main() {
     stickyHost.refresh(true);
     toybox.onTap(hubui::calPrev().x + 20, hubui::calPrev().y + 20);
     homestyle::set(pr, homestyle::TODAY);
+    {  // d63 (owner): BOOKS -- a book counts once a year, however often its end is reached
+      int ty = 0, tm = 0, td = 0;
+      stickyHost.clockDate(ty, tm, td);
+      const bool a = homestyle::noteFinished(pr, ty, "/books/one.epub");
+      const bool b = homestyle::noteFinished(pr, ty, "/books/one.epub");
+      const bool c3 = homestyle::noteFinished(pr, ty, "/books/two.epub");
+      const bool c4 = homestyle::noteFinished(pr, ty, "/books/three.epub");
+      if (!a || b || !c3 || !c4 || homestyle::finished(pr, ty) != 3 || homestyle::finished(pr, ty + 1) != 0) {
+        printf("TODAY FAIL: books finished counted %d (%d %d %d %d)\n", homestyle::finished(pr, ty), a, b, c3, c4);
+        abort();
+      }
+      if (!homestyle::noteFinished(pr, ty + 1, "/books/one.epub") || homestyle::finished(pr, ty + 1) != 1) {
+        printf("TODAY FAIL: a new year did not start the count again\n");
+        abort();
+      }
+      for (const char* k : {"bf_year", "bf_n", "bf_list"}) pr.remove(k);
+      homestyle::noteFinished(pr, ty, "/books/one.epub");
+      homestyle::noteFinished(pr, ty, "/books/two.epub");
+      homestyle::noteFinished(pr, ty, "/books/three.epub");
+      printf("today books ok (once per book, per year)\n");
+    }
+    {
+      int ty = 0, tm = 0, td = 0;
+      stickyHost.clockDate(ty, tm, td);
+      homestyle::addPages(pr, ty, tm, td, 12);
+      homestyle::addPages(pr, ty, tm, td, 30);
+      if (homestyle::pagesToday(pr, ty, tm, td) != 42 || homestyle::pagesToday(pr, ty, tm, td + 1 > 28 ? 1 : td + 1) != 0) {
+        printf("TODAY FAIL: pages today %d\n", homestyle::pagesToday(pr, ty, tm, td));
+        abort();
+      }
+    }
     setScreen("home_today");
     stickyHost.refresh(true);
+    {  // d63 (owner): the reading tile swaps pages today <-> books this year
+      const TRect rt = hubui::todayTile(1);
+      toybox.onTap(rt.x + rt.w / 2, rt.y + rt.h / 2);
+      if (!homestyle::readTilePages(pr)) {
+        printf("TODAY FAIL: the reading tile did not swap to pages\n");
+        abort();
+      }
+      setScreen("home_today_pages");
+      stickyHost.refresh(true);
+      toybox.onTap(rt.x + rt.w / 2, rt.y + rt.h / 2);
+      if (homestyle::readTilePages(pr)) {
+        printf("TODAY FAIL: the reading tile did not swap back\n");
+        abort();
+      }
+      const TRect st = hubui::todayTile(2);
+      toybox.onTap(st.x + st.w / 2, st.y + st.h / 2);
+      if (!homestyle::streakTileBest(pr)) {
+        printf("TODAY FAIL: the streak tile did not swap to best\n");
+        abort();
+      }
+      setScreen("home_today_best");
+      stickyHost.refresh(true);
+      toybox.onTap(st.x + st.w / 2, st.y + st.h / 2);
+      if (homestyle::streakTileBest(pr)) {
+        printf("TODAY FAIL: the streak tile did not swap back\n");
+        abort();
+      }
+      printf("today reading tile ok (books / pages, streak now / best, a tap swaps)\n");
+    }
     // The upgrade popup: Later hides it; Open setup opens setup and marks it.
     pr.remove("su_seen");
     toybox.offerSetup();

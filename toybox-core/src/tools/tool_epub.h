@@ -1145,6 +1145,7 @@ class EpubTool : public ToolApp {
 
   void saveProgress() {
     _saveDue = 0;
+    flushPages();
     if (_cur < 0 || _page >= _lutN) return;
     epubc::Progress p;
     p.spine = (uint16_t)_spine;
@@ -1184,6 +1185,27 @@ class EpubTool : public ToolApp {
   // answer is the START of the chapter you are in, which is honest and never
   // overshoots. Landing a reader slightly behind costs them a page turn;
   // landing them ahead costs them the ending.
+  // d63 (owner): Today's BOOKS tile -- a book counts as read once a page turn
+  // takes it past 90%: notes, appendices and the next volume's preview make
+  // up the rest of many books, and the story is over before them.
+  static constexpr double FINISHED_AT = 0.90;
+  // Forward turns not yet added to today's count (homestyle::addPages).
+  int _pagesTurned = 0;
+  void flushPages() {
+    if (_pagesTurned <= 0 || !_host) return;
+    int y = 0, m = 0, d = 0;
+    if (host().clockDate(y, m, d)) homestyle::addPages(prefs(), y, m, d, _pagesTurned);
+    _pagesTurned = 0;
+  }
+  void noteFinished() {
+    if (_cur < 0) return;
+    int y = 0, m = 0, d = 0;
+    if (host().clockDate(y, m, d) && homestyle::noteFinished(prefs(), y, _books[_cur].file)) {
+      char line[48];
+      snprintf(line, sizeof(line), "books: finished, %d this year", homestyle::finished(prefs(), y));
+      host().perfLog(line);
+    }
+  }
   double bookFraction() const {
     const uint32_t total = _book.spineTotalBytes();
     if (total == 0) return 0;
@@ -2081,6 +2103,8 @@ class EpubTool : public ToolApp {
           _page = _lutN - 1;
           const uint32_t tPage = host().nowMs();
           saveSoon();
+          if (bookFraction() >= FINISHED_AT) noteFinished();  // d63
+          _pagesTurned++;
           perfTurn("next", t0, tPage, host().nowMs());
           host().beep(0);
           paint();
@@ -2097,12 +2121,15 @@ class EpubTool : public ToolApp {
           if (_page != 0) showPageAt(0);
           const uint32_t tPage = host().nowMs();
           saveSoon();
+          if (bookFraction() >= FINISHED_AT) noteFinished();  // d63
+          _pagesTurned++;
           perfTurn("next chapter", t0, tPage, host().nowMs());
           host().beep(0);
           paint();
           return;
         }
       }
+      noteFinished();  // d63: paging past the last page is the end of the book
       host().beep(2);  // the back cover
       return;
     }

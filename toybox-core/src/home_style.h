@@ -50,6 +50,57 @@ inline int streak(Preferences& p, int y, int m, int d) {
   return today - last <= 1 ? p.getInt("rk_run", 0) : 0;
 }
 inline int best(Preferences& p) { return p.getInt("rk_best", 0); }
+
+// --- books finished this year (owner, d63: Today's BOOKS tile) ---------------
+// A book counts once a year, when its end is reached: "bf_year" = the year
+// counted, "bf_n" = how many, "bf_list" = a hash of each one's file (the last
+// 32), so reading the last page twice -- or again next week -- is one book.
+inline constexpr int FIN_LIST = 32;
+inline uint32_t finHash(const char* s) {
+  uint32_t h = 2166136261u;
+  for (; s && *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+  return h ? h : 1;
+}
+// Pages turned forward today, for the same tile. The reader counts in RAM
+// and adds them here when it saves its place (not a flash write per page).
+inline int pagesToday(Preferences& p, int y, int m, int d) {
+  return p.getUInt("pg_day", 0) == (uint32_t)(y * 10000 + m * 100 + d) ? p.getInt("pg_n", 0) : 0;
+}
+inline void addPages(Preferences& p, int y, int m, int d, int n) {
+  if (y < 2020 || n <= 0) return;
+  const uint32_t key = (uint32_t)(y * 10000 + m * 100 + d);
+  const int had = p.getUInt("pg_day", 0) == key ? p.getInt("pg_n", 0) : 0;
+  p.putUInt("pg_day", key);
+  p.putInt("pg_n", had + n);
+}
+// Which the tile shows: books this year (the default) or pages today.
+inline bool readTilePages(Preferences& p) { return p.getBool("td_pages", false); }
+inline void toggleReadTile(Preferences& p) { p.putBool("td_pages", !readTilePages(p)); }
+// The streak tile: the run now (the default) or the best run (owner, d63).
+inline bool streakTileBest(Preferences& p) { return p.getBool("td_best", false); }
+inline void toggleStreakTile(Preferences& p) { p.putBool("td_best", !streakTileBest(p)); }
+inline int finished(Preferences& p, int y) { return p.getInt("bf_year", 0) == y ? p.getInt("bf_n", 0) : 0; }
+// True when this was the first time this year.
+inline bool noteFinished(Preferences& p, int y, const char* file) {
+  if (y < 2020 || !file || !file[0]) return false;  // no clock yet: nothing honest to count
+  const uint32_t h = finHash(file);
+  uint32_t list[FIN_LIST];
+  int n = 0;
+  if (p.getInt("bf_year", 0) == y && p.getBytesLength("bf_list") <= sizeof(list))
+    n = (int)(p.getBytes("bf_list", list, sizeof(list)) / sizeof(uint32_t));
+  for (int i = 0; i < n; i++)
+    if (list[i] == h) return false;
+  if (n == FIN_LIST) {  // full: the oldest makes room
+    memmove(list, list + 1, (FIN_LIST - 1) * sizeof(uint32_t));
+    n--;
+  }
+  list[n++] = h;
+  const int count = finished(p, y) + 1;
+  p.putInt("bf_year", y);
+  p.putInt("bf_n", count);
+  p.putBytes("bf_list", list, n * sizeof(uint32_t));
+  return true;
+}
 // Was day `daysAgo` (0 = today) a reading day?
 inline bool readOn(Preferences& p, int y, int m, int d, int daysAgo) {
   const int32_t last = p.getInt("rk_last", 0);

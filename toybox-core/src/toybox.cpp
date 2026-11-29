@@ -363,6 +363,13 @@ void Toybox::onTap(int x, int y) {
       _hub.goHome();
       _host->refresh(wallimg::have());
       return;
+    case HubScreen::Tap::ReadToggle:
+    case HubScreen::Tap::StreakToggle:
+      if (t.kind == HubScreen::Tap::ReadToggle) homestyle::toggleReadTile(_host->prefs());
+      else homestyle::toggleStreakTile(_host->prefs());
+      _host->beep(0);
+      _host->refresh(false);
+      return;
     case HubScreen::Tap::PagePrev:
     case HubScreen::Tap::PageNext:
       // Turning a drawer's page is tiles over tiles: partial is plenty. On the
