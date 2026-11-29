@@ -263,6 +263,11 @@ class RecipeServer {
       _server.send(400, "text/plain", "That does not look like a link.");
       return;
     }
+    // d56 (owner): a "Jump to recipe" link ends in #recipe. That part is for
+    // the browser and never goes to the site -- so it does not go here either.
+    String page = url;
+    const int hash = page.indexOf('#');
+    if (hash >= 0) page.remove(hash);
     NetworkClientSecure sec;
     sec.setInsecure();  // any recipe site; what comes back is only shown, then checked
     HTTPClient http;
@@ -270,17 +275,20 @@ class RecipeServer {
     http.setConnectTimeout(15000);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36");
-    const bool ok = url.startsWith("https://") ? http.begin(sec, url) : http.begin(url);
+    const bool ok = page.startsWith("https://") ? http.begin(sec, page) : http.begin(page);
     if (!ok) {
       _server.send(502, "text/plain", "The Sticky could not open that link.");
       return;
     }
     http.addHeader("Accept", "text/html,application/xhtml+xml");
+    http.addHeader("Accept-Language", "en-US,en;q=0.9");
     const int code = http.GET();
     if (code != 200) {
       http.end();
       _server.send(502, "text/plain",
-                   code > 0 ? String("The site answered ") + code + ". Some sites only show recipes to a browser -- paste the page instead."
+                   code == 403 || code == 401 || code == 429
+                                ? String("This site only lets a browser in (") + code + "). Open the recipe, copy from Ingredients to the last step, and paste it here."
+                                : code > 0 ? String("The site answered ") + code + ". Some sites only show recipes to a browser -- paste the page instead."
                             : String("The site did not answer. Try again, or paste the page instead."));
       return;
     }
@@ -347,6 +355,7 @@ inline void RecipeServer::sendPage() {
 <div class="lab">A link, or the page pasted</div>
 <textarea id="paste" style="min-height:96px" placeholder="https://... or paste the whole page"></textarea>
 <div class="hint">On your home Wi-Fi a link is enough: the Sticky fetches the page. On the Sticky's own Wi-Fi (no internet), paste the page's text instead.</div>
+<div class="hint" style="margin-top:6px"><b>Link not working?</b> Many sites only let a browser in. Open the recipe, copy from <b>Ingredients</b> to the last step, and paste it here. Text copied from a PDF works too.</div>
 </div>
 <div id="typed" style="display:none;flex-direction:column;gap:14px">
 <div><div class="lab">Name</div><input id="nm" placeholder="Weeknight dal"></div>
@@ -446,6 +455,45 @@ function show(r){
 function restart(){pending=null;el("preview").style.display="none";el("err").textContent="";
   setGo(mode?"CHECK IT":"FIND THE RECIPE")}
 function go(){if(pending)return keep();if(mode)return checkManual();find()}
+function fromText(text){
+  // d56 (owner): words copied from a page or a PDF, read by their headings.
+  var L=text.replace(/\r/g,"").split("\n").map(function(s){
+    return s.replace(/^[\s▢☐□◻▫•·‣⁃*\-–—]+/,"").replace(/\s+/g," ").trim()});
+  var H=function(re){return function(s){return s.length<40&&re.test(s)}};
+  var isIng=H(/^ingredients?\b/i),
+      isSt=H(/^(instructions?|method|directions?|steps|preparation|how to make\b.*)\b/i),
+      isEnd=H(/^(recipe )?(notes?|nutrition|tips?|equipment|video|did you make)\b/i);
+  var a=-1,b=-1,c=L.length,i;
+  for(i=0;i<L.length;i++)if(isIng(L[i])){a=i;break}
+  if(a<0)return null;
+  for(i=a+1;i<L.length;i++)if(isSt(L[i])){b=i;break}
+  if(b<0)return null;
+  for(i=b+1;i<L.length;i++)if(isEnd(L[i])){c=i;break}
+  function lines(from,to,sentences){var out=[];
+    for(var j=from;j<to;j++){var t=L[j];
+      if(sentences)t=t.replace(/^(step\s*)?\d+\s*[.):]?\s*/i,"");
+      if(!t)continue;
+      var prev=out.length?out[out.length-1]:"";
+      if(!sentences&&/^((\d+x\s*)+|us customary|metric|units?)$/i.test(t))continue;
+      var wrap=prev&&(sentences?(/^[a-z(]/.test(t)||!/[.!?:)]$/.test(prev))
+                               :(/^\(/.test(t)||/([,(\-\u2013]|\b(and|or|of|to))$/i.test(prev)));
+      if(wrap)out[out.length-1]=prev+" "+t;else out.push(t)}
+    return out}
+  var ing=lines(a+1,b,false),st=lines(b+1,c,true);
+  if(!ing.length||!st.length)return null;
+  var name="",y="";
+  for(i=0;i<L.length;i++){var m=/^(serves|servings|yield|makes)\b\s*:?\s*(.+)$/i.exec(L[i]);if(m&&m[2].length<30){y=m[2];break}}
+  for(i=a-1;i>=0&&i>=a-15;i--){var n=L[i];
+    if(!n||n.length>70||/:|^\d|^(print|pin|save|rate|jump|share|servings?|serves|yield|prep|cook|total|course|cuisine|author|calories|keyword)\b/i.test(n))continue;
+    name=n;break}
+  return {name:name,yield:y,ing:ing,st:st};
+}
+function useText(t){
+  tab(1);el("nm").value=t.name;el("ing").value=t.ing.join("\n");el("st").value=t.st.join("\n");
+  var ok=el("ok");ok.style.display="block";
+  ok.textContent="Read from the text: "+t.ing.length+" ingredients, "+t.st.length+" steps. Check them"+(t.name?"":", add a name")+", then CHECK IT.";
+  if(!t.name)el("nm").focus();
+}
 function find(){
   var err=el("err");err.textContent="";
   var p=el("paste").value.trim();
@@ -463,7 +511,8 @@ function find(){
     return;
   }
   var r=extract(p);
-  if(!r){err.textContent="No recipe found in the paste. Try a link, or type it in.";return}
+  if(!r){var t=fromText(p);if(t)return useText(t);
+    err.textContent="No Ingredients and Instructions (or Method) headings found. Type it in instead.";return}
   show(compact(r));
 }
 function checkManual(){var r=manual();if(!r){el("err").textContent="Fill in a name and some lines.";return}show(r)}
