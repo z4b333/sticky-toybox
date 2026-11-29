@@ -218,11 +218,14 @@ class EpubTool : public ToolApp {
         return;
       }
       renderPage(c);
+      // d60 (owner): KOReader syncs by itself too -- its place only.
+      const bool rd = kosync::isReadest(prefs());
       if (_auto == AUTO_OPEN)
-        drawAutoStrip(c, "SYNCING", "Checking Readest", "your place and highlights");
+        drawAutoStrip(c, "SYNCING", rd ? "Checking Readest" : "Checking KOReader",
+                      rd && rhl::hl(prefs()) ? "your place and highlights" : "your place");
       else if (_auto != AUTO_NONE) {
         char sub[80] = "no Wi-Fi: it goes on anyway";
-        const int w = rhl::hl(prefs()) ? hlWaiting() : 0;
+        const int w = rd && rhl::hl(prefs()) ? hlWaiting() : 0;
         if (w) snprintf(sub, sizeof(sub), "and %d highlight%s \xc2\xb7 no Wi-Fi: it goes on anyway", w, w == 1 ? "" : "s");
         drawAutoStrip(c, _auto == AUTO_SLEEP ? "SYNCING \xc2\xb7 THEN SLEEP" : "SYNCING \xc2\xb7 CLOSING",
                       "Sending your place", sub);
@@ -803,9 +806,10 @@ class EpubTool : public ToolApp {
   // change of firmware: the visible-codepoint offset of the page's first word.
   uint32_t curOffset() const { return _page < _lutN ? epubui::pageOff(_lut[_page]) : 0; }
 
-  // D: is an automatic sync possible at all? Readest signed in, a home Wi-Fi.
+  // D: is an automatic sync possible at all? An account in use (Readest or,
+  // d60, KOReader: its place only), a home Wi-Fi.
   bool autoReady() {
-    return _host && kosync::isReadest(prefs()) && homenet::haveWifi(prefs());
+    return _host && kosync::haveAccount(prefs()) && homenet::haveWifi(prefs());
   }
   // The kit's banner strip across the page while an automatic sync runs.
   void drawAutoStrip(ToolsCanvas& c, const char* label, const char* title, const char* sub) {
@@ -3292,7 +3296,7 @@ class EpubTool : public ToolApp {
     Preferences& p = prefs();
     const char* syncSub = !kosync::haveAccount(p) ? "off"
                           : kosync::isReadest(p)  ? (rhl::autoOn(p) ? "Readest \xc2\xb7 auto" : "Readest")
-                                                  : "KOReader";
+                                                  : (rhl::autoOn(p) ? "KOReader \xc2\xb7 auto" : "KOReader");
     const char* lab[4] = {"Text", "Highlights", "Reading sync", "Start again"};
     const char* sub[4] = {textSub, markSub, syncSub, "page 1"};
     for (int i = 0; i < 4; i++) {

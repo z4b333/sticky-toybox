@@ -6278,7 +6278,37 @@ int main() {
         }
         toybox.tick();
         stickyHost.prefs().remove(rhl::K_CLOSE);
-        printf("auto sync ok (close, open, sleep, off, open only)\n");
+        // d60 (owner): KOReader in use syncs by itself too -- its place, no
+        // highlights asked for or sent.
+        {
+          Preferences& pr = stickyHost.prefs();
+          kosync::saveAccount(pr, "https://sync.example.org", "ko-reader", "secret");
+          const size_t hlPuts = rhl::g_hostPuts.bodies.size();
+          putsWas = kosync::g_server.puts;
+          toybox.onTap(40, 20);  // close: the place goes to KOReader
+          if (kosync::g_server.puts != putsWas + 1) {
+            printf("AUTO FAIL: KOReader in use, closing sent %d places\n", kosync::g_server.puts - putsWas);
+            abort();
+          }
+          const int getsWas2 = kosync::g_server.gets;
+          et->hostOpen(cur);
+          if (et->hostAuto() != 1) {
+            printf("AUTO FAIL: KOReader in use, opening did not sync\n");
+            abort();
+          }
+          g_dumpEnabled = true;
+          setScreen("tool_epub_sync_opening_koreader");
+          stickyHost.refresh(false);
+          g_dumpEnabled = false;
+          toybox.tick();
+          if (kosync::g_server.gets != getsWas2 + 1 || rhl::g_hostPuts.bodies.size() != hlPuts) {
+            printf("AUTO FAIL: KOReader open: gets %d, highlight puts %d\n", kosync::g_server.gets - getsWas2,
+                   (int)(rhl::g_hostPuts.bodies.size() - hlPuts));
+            abort();
+          }
+          kosync::select(pr, kosync::Use::Readest);  // back to Readest, as the tests below expect
+        }
+        printf("auto sync ok (close, open, sleep, off, open only, KOReader)\n");
       }
 
       // 5. Failures say what failed, and the place on the card stays.

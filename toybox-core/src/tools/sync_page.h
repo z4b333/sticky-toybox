@@ -108,7 +108,14 @@ inline void render(ToolsCanvas& c, Preferences& p, bool armed, const char* note)
     const bool on = p.getBool(kRows[i].key, true);
     const int nameY = r.y + (kRows[i].sub ? 8 : (r.h - c.textHeight(TS_MED)) / 2);
     c.text(r.x, nameY, kRows[i].name, TS_MED, true);
-    if (kRows[i].sub) c.text(r.x, nameY + c.textHeight(TS_MED) + 2, kRows[i].sub, TS_SMALL, true);
+    // d60: KOReader's server keeps a place, not highlights -- the rows say so.
+    const char* sub = kRows[i].sub;
+    if (use == kosync::Use::KOReader) {
+      if (i == 1) sub = "Readest only";
+      else if (i == 3) sub = "gets your place";
+      else if (i == 4) sub = "sends your place";
+    }
+    if (sub) c.text(r.x, nameY + c.textHeight(TS_MED) + 2, sub, TS_SMALL, true);
     const int sx = r.x + r.w - SWITCH_W - 4, sy = r.y + (r.h - SWITCH_H) / 2;
     lightSwitch(c, sx, sy, on && !dim);
     if (dim) {  // the timing switches stand down while auto sync is off: a light screen over them
