@@ -121,7 +121,8 @@ class ClimateTool : public KitGame {
     _haveOut = wx::lastNow(prefs(), _out);
     readNow();
   }
-  const char* corner() override { return _f ? "\xc2\xb0" "F" : "\xc2\xb0" "C"; }
+  // d55 (owner): no unit in the top bar; it is in More > Units, and every
+  // reading on the page already carries its own.
 
   int extraRows(gk::Row* rows) override {
     clim::fmt1(_offLabel, sizeof(_offLabel), clim::OFFSET_DECI[_off]);
