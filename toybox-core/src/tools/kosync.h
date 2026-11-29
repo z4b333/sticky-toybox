@@ -466,15 +466,13 @@ inline const char* describe(Result r) {
 // named none of them. What the last request got: an HTTP status, or the HTTP
 // client's own error (negative). With the server's name, that says which.
 inline int g_lastCode = 0;
-inline void why(Preferences& p, Result r, char* out, size_t n) {
+inline void whyAt(const char* fullUrl, Result r, char* out, size_t n) {
   if (r != Result::NetworkError) {
     snprintf(out, n, "%s", describe(r));
     return;
   }
-  char base[URL_MAX];
-  url(p, base, sizeof(base));
-  const char* h = strstr(base, "://");
-  h = h ? h + 3 : base;
+  const char* h = strstr(fullUrl, "://");
+  h = h ? h + 3 : fullUrl;
   char host[40];
   size_t k = 0;
   while (h[k] && h[k] != '/' && h[k] != ':' && k + 1 < sizeof(host)) {
@@ -487,6 +485,11 @@ inline void why(Preferences& p, Result r, char* out, size_t n) {
   else if (c == -1) snprintf(out, n, "could not reach %s", host);
   else if (c == -5) snprintf(out, n, "%s dropped the line", host);
   else snprintf(out, n, "no answer from %s (%d)", host, c);
+}
+inline void why(Preferences& p, Result r, char* out, size_t n) {
+  char base[URL_MAX];
+  url(p, base, sizeof(base));
+  whyAt(base, r, out, n);
 }
 
 #ifdef TOYBOX_HOST
@@ -590,7 +593,10 @@ class Download {
 
 inline Result requestCode(DeviceCode& c) {
   g_server.codes++;
-  if (g_server.codeFail) return Result::NetworkError;
+  if (g_server.codeFail) {
+    g_lastCode = -11;
+    return Result::NetworkError;
+  }
   parseCode("{\"device_code\":\"dc-secret\",\"user_code\":\"BCDF-GHJK\","
             "\"verification_uri\":\"https://web.readest.com/link\","
             "\"verification_uri_complete\":\"https://web.readest.com/link?code=BCDF-GHJK\","
@@ -645,8 +651,9 @@ extern "C" const uint8_t kosync_bundle_end[] asm("_binary_x509_crt_bundle_end");
 // Returns the status, or <= 0 for no answer at all.
 inline int call(const char* fullUrl, const char* method, const char* body, const char* name,
                 const char* key, String* reply) {
-  // A TLS handshake wants ~40 KB of internal RAM at once.
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 24000) return -100;
+  // d54: mbedTLS now takes its memory from PSRAM (main.cpp), so the internal
+  // RAM a connection still needs is the socket's -- a few KB, not ~40.
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 8000) return -100;
   const bool tls = !strncmp(fullUrl, "https://", 8);
   NetworkClientSecure secure;
   NetworkClient plain;
@@ -715,8 +722,14 @@ inline Result put(Preferences& p, const char* doc, const char* xp, double pct) {
 
 inline Result requestCode(DeviceCode& c) {
   String reply;
-  const int code = call((String(READEST_URL) + "/device/code").c_str(), "POST", "{}", nullptr,
-                        nullptr, &reply);
+  const String u = String(READEST_URL) + "/device/code";
+  int code = call(u.c_str(), "POST", "{}", nullptr, nullptr, &reply);
+  // Asking for a code twice is harmless: one more go when nothing answered.
+  if (code <= 0 && code != -100) {
+    delay(1500);
+    code = call(u.c_str(), "POST", "{}", nullptr, nullptr, &reply);
+  }
+  g_lastCode = code;
   if (code == -100) return Result::LowMemory;
   if (code <= 0) return Result::NetworkError;
   if (code != 200) return Result::ServerError;
@@ -777,7 +790,7 @@ class Download {
     if (r != Result::Ok) return r;
     static char url[1024];  // signed URLs are long; static, off the stack
     if (!jsonField(reply.c_str(), "downloadUrl", url, sizeof(url))) return Result::ServerError;
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 24000)
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 8000)
       return Result::LowMemory;
     _secure = new NetworkClientSecure();
     _http = new HTTPClient();

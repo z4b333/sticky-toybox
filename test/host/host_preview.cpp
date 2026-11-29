@@ -5403,6 +5403,18 @@ int main() {
                  homenet::g_hostOffs, et->hostMenu());
           abort();
         }
+        // d54 (owner): Readest not answering the code request says which
+        // server and why, not one fixed line.
+        kosync::g_server.codeFail = true;
+        et->hostSyncFromPanel();
+        toybox.tick();
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_signin_failed");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        kosync::g_server.codeFail = false;
+        toybox.onTap(240, 560 + 40);  // back to the book
+        toybox.onButton(SideBtn::Ok);
         // An expired code.
         kosync::g_server.polls = 0;
         kosync::g_server.expire = true;

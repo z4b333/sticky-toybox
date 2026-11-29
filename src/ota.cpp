@@ -235,8 +235,9 @@ bool partSha(const esp_partition_t* part, uint32_t bytes, char out[65]) {
 // --- the network ------------------------------------------------------------------
 
 bool lowInternal() {
-  // A TLS handshake wants ~40 KB of internal RAM at once (see kosync.h).
-  return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 24000;
+  // d54: the handshake's memory is PSRAM's now (main.cpp); the socket still
+  // wants a little internal RAM.
+  return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 8000;
 }
 
 void sourceUrl(Preferences& p, const char* path, char* out, size_t n) {

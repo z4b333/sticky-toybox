@@ -33,6 +33,8 @@
 #include "tour.h"
 #include "lock_faces.h"
 #include "sleep_grey.h"
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 #include "welcome.h"
 
 Preferences prefs;
@@ -575,6 +577,18 @@ void handleLowBattery() {
 // restarts instead of telling you why.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
+// d54 (owner: Readest and the weather stopped connecting). The framework
+// builds mbedTLS to take its memory from the ~300 KB of internal RAM, which
+// Wi-Fi, the reader and the panel buffers also live in; a handshake needs
+// 40-50 KB of it at once, and with a book open there was no longer room. The
+// 8 MB PSRAM takes it instead (ESP-IDF's own MBEDTLS_EXTERNAL_MEM_ALLOC
+// arrangement), internal RAM only if PSRAM is ever full.
+static void* tlsCalloc(size_t n, size_t size) {
+  void* p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return p ? p : heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+static void tlsFree(void* p) { heap_caps_free(p); }
+
 void setup() {
   // Power latch FIRST or the board dies when USB is unplugged.
   gpio_hold_dis((gpio_num_t)PIN_PWR_HOLD);
@@ -585,6 +599,7 @@ void setup() {
   digitalWrite(PIN_PWR_LOCK, HIGH);
   // Then the charger: until this pin is driven LOW the battery never charges.
   charger::begin();
+  mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree);  // before any TLS
 
   Serial.begin(115200);
 #if ARDUINO_USB_CDC_ON_BOOT

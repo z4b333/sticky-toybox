@@ -2794,7 +2794,9 @@ class EpubTool : public ToolApp {
       const kosync::Result r = kosync::requestCode(_code);
       if (r != kosync::Result::Ok) {
         homenet::off();
-        syncFail("Readest did not answer");
+        char w[56];  // d54: which server, and why -- not one fixed line
+        kosync::whyAt(kosync::READEST_URL, r, w, sizeof(w));
+        syncFail(w);
         _syncStage = 2;
         return true;
       }
@@ -3178,7 +3180,8 @@ class EpubTool : public ToolApp {
         return;
       default:
         c.textCentered(W / 2, 200, "NOT SYNCED", TS_MED, true, true);
-        c.textCentered(W / 2, 260, _syncMsg, TS_LARGE, true);
+        // d54: a reason naming the server can be long; a size down when so.
+        c.textCentered(W / 2, 260, _syncMsg, c.textWidth(_syncMsg, TS_LARGE) <= W - 32 ? TS_LARGE : TS_MED, true);
         c.textCentered(W / 2, 330, "your place on this device is safe", TS_SMALL, true);
         break;
     }
