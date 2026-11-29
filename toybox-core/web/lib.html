@@ -16,6 +16,9 @@ header h1{font-size:19px;font-weight:800;margin:0;line-height:1.2}
 .hint{font-size:13px;color:#4D483D;margin:6px 0 0}
 a{color:#111}
 footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
+/* The footer stays at the foot of the window on a tall screen. */
+body{min-height:100vh;display:flex;flex-direction:column}
+main{flex:1 0 auto;width:100%}
 main{padding:16px;max-width:600px;margin:0 auto}
 form{display:flex;gap:8px;margin:0}
 input{flex:1;min-width:0;font-weight:600;font-size:16px;font-family:inherit;padding:11px;border:2px solid #111;border-radius:0;
