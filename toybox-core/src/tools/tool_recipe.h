@@ -16,6 +16,7 @@
 #include "help.h"
 #include "recipe_data.h"
 #include "recipe_store.h"
+#include "recipe_time.h"
 #include "reader_menu.h"
 #include "recipe_web.h"
 #include "tools_ui.h"
@@ -83,7 +84,7 @@ class RecipeTool : public ToolApp {
     // list it double-exposes with whatever is underneath, which on glass
     // reads as two screens fighting.
     if (_help && _screen == Screen::List) {
-      host().topBar("RECIPES", true);
+      host().topBar(tmTitle("RECIPES"), true);
       renderHelp(c);
       return;
     }
@@ -100,6 +101,14 @@ class RecipeTool : public ToolApp {
   }
 
   void onTap(int x, int y) override {
+    // A ringing (or rung) timer: any tap quiets it, and does nothing else --
+    // a wet hand reaching for the panel means "I heard".
+    if (_tmAlarm) {
+      _tmAlarm = false;
+      host().beep(1);
+      host().refreshUi();
+      return;
+    }
     // Back first, like everywhere else: the way out works even with the
     // help card up.
     if (_screen == Screen::List && host().isBackTap(x, y)) {
@@ -172,6 +181,7 @@ class RecipeTool : public ToolApp {
   }
 
   void tick() override {
+    tmTick();
     if (_screen != Screen::Import) return;
     _net.loop();
     if (_net.received() && !_gotShown) {
@@ -187,7 +197,12 @@ class RecipeTool : public ToolApp {
       host().refresh(true);  // a QR with ghosting is a QR a camera refuses
     }
   }
-  bool wantsTick() const override { return _screen == Screen::Import; }
+  bool wantsTick() const override {
+    return _screen == Screen::Import || _tmRun || (_tmAlarm && millis() - _tmAlarmAt < TM_RING_MS);
+  }
+  // Counting down needs only its ticks: the chip may nap between them, but
+  // not on the phone page (Wi-Fi) nor while the alarm rings.
+  bool napsOk() const override { return _tmRun && _screen != Screen::Import && tmRemain() > 5000u; }
 
 #ifdef TOYBOX_HOST
   int hostScreen() const { return (int)_screen; }
@@ -222,6 +237,12 @@ class RecipeTool : public ToolApp {
   bool hostTicked(int i) const { return _tick[i]; }
   rweb::RecipeServer& hostNet() { return _net; }
   void hostCloseHelp() { _help = false; }
+  bool hostTimerRunning() const { return _tmRun; }
+  bool hostTimerRinging() const { return _tmAlarm; }
+  uint32_t hostTimerSec() const { return _tmSec; }
+  TRect hostTimerBtn(int i) { return tmBtn(i, rtime::find(_r.steps[_step]).n); }
+  // Brings the end of the countdown to `ms` from now.
+  void hostTimerSkip(uint32_t ms) { _tmEnd = millis() + ms; }
 #endif
 
  private:
@@ -302,7 +323,7 @@ class RecipeTool : public ToolApp {
 
   void renderList(ToolsCanvas& c) {
     using namespace rcpui;
-    host().topBar("RECIPES", true);
+    host().topBar(tmTitle("RECIPES"), true);
     const int total = _nFlash + _nCard;
     if (total == 0) {
       c.textCentered(c.width() / 2, 250, _cardOk ? "no recipes yet" : "no card found", TS_LARGE, true, true);
@@ -524,7 +545,7 @@ class RecipeTool : public ToolApp {
 
   void renderView(ToolsCanvas& c) {
     using namespace rcpui;
-    host().topBar("RECIPE", false, "RECIPES");
+    host().topBar(tmTitle("RECIPE"), false, "RECIPES");
     const TSize its = ingSize(_size);
     const int top = ingTop(), rowH = ingRowH(), per = ingPer();
     const bool land = landscape();
@@ -752,7 +773,7 @@ class RecipeTool : public ToolApp {
       int y = y0 + 6;
       const int x0 = 24 + c.textWidth(num, TS_HUGE, true) + 18;
       const int w = c.width() - x0 - 24;
-      const int floorY = c.height() - COOK_FOOT - lineH;
+      const int floorY = c.height() - COOK_FOOT - (tmRowShown() ? TM_ROW_H : 0) - lineH;
       const char* const step = _r.steps[_step];
       const char* p = step + _partAt[_part];
       _more = false;
@@ -784,6 +805,7 @@ class RecipeTool : public ToolApp {
         c.text(x0, y, line, sts, true);
       }
     }
+    renderTimerRow(c);
     // The foot: two buttons a knuckle can hit, the way on dark.
     const int fy = c.height() - COOK_FOOT + 14;
     const int bw = (c.width() - 48 - 12) / 2;
@@ -806,6 +828,10 @@ class RecipeTool : public ToolApp {
       _screen = Screen::View;
       host().beep(1);
       host().refreshUi();
+      return;
+    }
+    if (tmRowShown() && y >= tmRowY() && y < tmRowY() + TM_ROW_H) {
+      tapTimerRow(x);
       return;
     }
     if (y < host().canvas().height() - rcpui::COOK_FOOT) return;
@@ -946,4 +972,154 @@ class RecipeTool : public ToolApp {
 
   rweb::RecipeServer _net;
   bool _netOk = false, _altQr = false, _gotShown = false;
+
+  // --- the step timer (owner, 29 Nov) -----------------------------------------
+  // One countdown, started from a time a step mentions. It lives as long as
+  // the Recipes app is open, whichever recipe or screen is up; it shows on
+  // the step page and in the top bar elsewhere, and rings for a minute.
+  static constexpr int TM_ROW_H = 76;
+  static constexpr uint32_t TM_RING_MS = 60000u, TM_RING_EVERY = 3000u;
+  bool _tmRun = false, _tmAlarm = false, _tmInk = true;
+  uint32_t _tmEnd = 0, _tmSec = 0, _tmAlarmAt = 0, _tmBeepAt = 0;
+  int _tmStep = 0;  // the step that started it, for "from step 3"
+  char _tmShown[24] = {};
+  char _tmBar[40] = {};
+
+  uint32_t tmRemain() const {
+    if (!_tmRun) return 0;
+    const uint32_t now = millis();
+    return (int32_t)(_tmEnd - now) > 0 ? _tmEnd - now : 0u;
+  }
+  bool tmRowShown() {
+    if (_tmRun || _tmAlarm) return true;
+    return _r.nSteps > 0 && rtime::find(_r.steps[_step]).n > 0;
+  }
+  int tmRowY() { return host().canvas().height() - rcpui::COOK_FOOT - TM_ROW_H + 6; }
+  // A step's buttons share the row; the running timer's Stop sits at its end.
+  TRect tmBtn(int i, int n) {
+    ToolsCanvas& c = host().canvas();
+    const int gap = 12, w = (c.width() - 48 - (n - 1) * gap) / (n < 1 ? 1 : n);
+    return TRect{24 + i * (w + gap), tmRowY(), w, TM_ROW_H - 16};
+  }
+  TRect tmStopBtn() {
+    ToolsCanvas& c = host().canvas();
+    return TRect{c.width() - 24 - 132, tmRowY(), 132, TM_ROW_H - 16};
+  }
+
+  const char* tmTitle(const char* base) {
+    if (_tmAlarm) return "TIME IS UP";
+    if (!_tmRun) return base;
+    char left[24];
+    rtime::left(tmRemain(), left, sizeof(left));
+    snprintf(_tmBar, sizeof(_tmBar), "%s - %s", base, left);
+    for (char* p = _tmBar; *p; p++) *p = (char)toupper((unsigned char)*p);
+    return _tmBar;
+  }
+
+  // A small clock face: the mark that says "this starts a timer".
+  static void clockMark(ToolsCanvas& c, int cx, int cy, bool ink) {
+    c.drawCircle(cx, cy, 13, 3, ink);
+    c.drawLine(cx, cy, cx, cy - 8, 3, ink);
+    c.drawLine(cx, cy, cx + 6, cy, 3, ink);
+    c.fillRect(cx - 4, cy - 20, 8, 4, ink);
+  }
+
+  void renderTimerRow(ToolsCanvas& c) {
+    if (!tmRowShown()) return;
+    const int y = tmRowY(), h = TM_ROW_H - 16;
+    if (_tmAlarm) {
+      // Flashes while it rings: black, white, black -- one paint every few
+      // seconds, which the panel takes in its stride.
+      const bool ink = _tmInk;
+      c.fillRect(24, y, c.width() - 48, h, ink);
+      c.drawRect(24, y, c.width() - 48, h, 3, true);
+      clockMark(c, 24 + 34, y + h / 2, !ink);
+      c.textInBox(24 + 56, y, c.width() - 48 - 56, h, "Time is up - tap", TS_MED, !ink, true);
+      return;
+    }
+    if (_tmRun) {
+      char left[24];
+      rtime::left(tmRemain(), left, sizeof(left));
+      snprintf(_tmShown, sizeof(_tmShown), "%s", left);
+      const TRect stop = tmStopBtn();
+      c.drawRect(24, y, c.width() - 48, h, 3, true);
+      clockMark(c, 24 + 30, y + h / 2, true);
+      const int tx = 24 + 56;
+      if (_tmStep != _step) {
+        char from[24];
+        snprintf(from, sizeof(from), "from step %d", _tmStep + 1);
+        const int th = c.textHeight(TS_MED), sh = c.textHeight(TS_SMALL);
+        const int ty = y + (h - th - sh - 2) / 2;
+        c.text(tx, ty, left, TS_MED, true, true);
+        c.text(tx, ty + th + 2, from, TS_SMALL, true);
+      } else {
+        c.textInBox(tx, y, stop.x - tx - 8, h, left, TS_MED, true, true);
+      }
+      c.button(stop.x, stop.y, stop.w, stop.h, "Stop", true, TS_MED);
+      return;
+    }
+    const rtime::Found f = rtime::find(_r.steps[_step]);
+    for (int i = 0; i < f.n; i++) {
+      const TRect b = tmBtn(i, f.n);
+      char lab[24];
+      rtime::label(f.sec[i], lab, sizeof(lab));
+      c.drawRect(b.x, b.y, b.w, b.h, 3, true);
+      clockMark(c, b.x + 30, b.y + b.h / 2, true);
+      c.textInBox(b.x + 50, b.y, b.w - 56, b.h, lab, TS_MED, true, true);
+    }
+  }
+
+  void tapTimerRow(int x) {
+    const int y = tmRowY() + 1;
+    if (_tmRun) {
+      if (!tmStopBtn().hit(x, y)) return;
+      _tmRun = false;
+      host().beep(1);
+      host().refreshUi();
+      return;
+    }
+    const rtime::Found f = rtime::find(_r.steps[_step]);
+    for (int i = 0; i < f.n; i++) {
+      if (!tmBtn(i, f.n).hit(x, y)) continue;
+      _tmSec = f.sec[i];
+      _tmEnd = millis() + _tmSec * 1000u;
+      _tmRun = true;
+      _tmStep = _step;
+      _tmShown[0] = 0;
+      host().beep(1);
+      host().refreshUi();
+      return;
+    }
+  }
+
+  void tmTick() {
+    const bool visible = _screen != Screen::Import && !_menu;
+    if (_tmRun) {
+      const uint32_t rem = tmRemain();
+      if (rem == 0) {
+        _tmRun = false;
+        _tmAlarm = true;
+        _tmInk = true;
+        _tmAlarmAt = _tmBeepAt = millis();
+        host().beep(3);
+        if (visible) host().refreshUi();
+        return;
+      }
+      char left[24];
+      rtime::left(rem, left, sizeof(left));
+      if (strcmp(left, _tmShown) != 0) {
+        snprintf(_tmShown, sizeof(_tmShown), "%s", left);
+        if (visible) host().refresh(false);
+      }
+      return;
+    }
+    if (_tmAlarm) {
+      const uint32_t now = millis();
+      if (now - _tmAlarmAt >= TM_RING_MS || now - _tmBeepAt < TM_RING_EVERY) return;
+      _tmBeepAt = now;
+      _tmInk = !_tmInk;
+      host().beep(3);
+      if (visible) host().refresh(false);
+    }
+  }
 };

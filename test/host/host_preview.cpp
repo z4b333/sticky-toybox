@@ -8416,6 +8416,76 @@ int main() {
       printf("recipe long step ok (%d screens)\n", parts);
     }
 
+    // d58 (owner): a time in a step offers a timer; the countdown stays in
+    // the recipe while the steps go on, and rings until a tap.
+    {
+      const char* json =
+          "{\"@type\":\"Recipe\",\"name\":\"French Onion Pot Roast\",\"recipeInstructions\":["
+          "\"Add the olive oil and onions to a large pan and cook over medium-low heat until golden, about 25 to 30 minutes.\","
+          "\"Add the sherry wine and cook for 1-2 minutes. Then cook on low for 8 hours or high for 4 hours.\","
+          "\"Slice the roast and serve with the onions.\"]}";
+      g_dumpEnabled = false;
+      if (!rt->hostCook(json)) {
+        printf("RECIPE FAIL: timer recipe did not open\n");
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_offer");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      rt->hostForward();
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_two");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onButton(SideBtn::Up);  // back to step 1
+      stickyHost.refresh(true);
+      if (rt->hostStep() != 0) {
+        printf("RECIPE FAIL: Up did not go back to step 1\n");
+        abort();
+      }
+      const TRect b = rt->hostTimerBtn(0);
+      toybox.onTap(b.x + b.w / 2, b.y + b.h / 2);
+      if (!rt->hostTimerRunning() || rt->hostTimerSec() != 25 * 60) {
+        printf("RECIPE FAIL: the 25 min button did not start a 25 min timer (%u)\n", (unsigned)rt->hostTimerSec());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_running");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      rt->hostForward();
+      stickyHost.refresh(true);
+      rt->hostForward();
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_later_step");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      if (!rt->hostTimerRunning() || rt->hostStep() != 2) {
+        printf("RECIPE FAIL: the timer did not carry on to a later step\n");
+        abort();
+      }
+      rt->hostTimerSkip(0);
+      toybox.tick();
+      if (!rt->hostTimerRinging() || rt->hostTimerRunning()) {
+        printf("RECIPE FAIL: the timer did not ring at zero\n");
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_up");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, 300);
+      if (rt->hostTimerRinging() || rt->hostStep() != 2) {
+        printf("RECIPE FAIL: a tap did not quiet the timer (or it also turned the page)\n");
+        abort();
+      }
+      toybox.onTap(50, 26);  // cooking -> the recipe
+      toybox.onTap(50, 26);  // -> the list
+      g_dumpEnabled = true;
+      printf("recipe timer ok\n");
+    }
+
     // The phone route, through the same store the real page posts to.
     // d37: first with the Wi-Fi popup on -- no home Wi-Fi saved here -- shot,
     // then a tap takes it down and leaves the pairing page as it was.
