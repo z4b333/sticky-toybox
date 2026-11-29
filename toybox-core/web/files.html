@@ -16,11 +16,11 @@ main{padding:16px;max-width:560px;margin:0 auto}
 .sec{display:flex;align-items:center;gap:8px;margin:0 0 12px}
 .sec b{background:#111;color:#FFD84D;font:600 12px/1 ui-monospace,monospace;padding:4px 7px}
 .pickrow{display:flex;gap:10px;align-items:center;margin-bottom:10px}
-select{font:600 16px/1 inherit;font-family:inherit;padding:11px;border:2px solid #111;background:#fff;color:#111;border-radius:0}
+select{font-weight:600;font-size:16px;line-height:1;font-family:inherit;padding:11px;border:2px solid #111;background:#fff;color:#111;border-radius:0}
 .kinds{color:#4D483D;font-size:14px}
 #drop{border:2px dashed #111;padding:22px 12px;text-align:center;color:#4D483D;background:#F5F1E6}
 #drop.on{background:#FFD84D;color:#111}
-button{font:700 17px/1 inherit;font-family:inherit;padding:14px 18px;border:2px solid #111;background:#111;color:#fff;cursor:pointer}
+button{font-weight:700;font-size:17px;line-height:1;font-family:inherit;padding:14px 18px;border:2px solid #111;background:#111;color:#fff;cursor:pointer}
 button:active{transform:translate(2px,2px)}
 button.big{width:100%;margin-top:10px}
 button.w{background:#fff;color:#111;font-size:15px;padding:10px 14px}
@@ -48,7 +48,7 @@ overflow-wrap:anywhere;line-height:1.35}
 .guide{margin-top:0}
 footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
 @media (min-width:900px){
-main{max-width:1080px;display:grid;grid-template-columns:400px 1fr;gap:24px;align-items:start}
+main{max-width:1080px;display:grid;grid-template-columns:400px 1fr;grid-template-rows:auto 1fr;gap:24px;align-items:start}
 main>.card:nth-child(2){grid-row:span 2}
 .card{margin:0}
 }
@@ -87,8 +87,8 @@ main>.card:nth-child(2){grid-row:span 2}
   <div class="sec"><b>3</b><span class="lab">Where files go</span></div>
   <div class="g"><span class="dir">/books</span><div><b>Books</b> &middot; .epub<br>
     Folders inside become shelves.</div></div>
-  <div class="g"><span class="dir">/wallpapers</span><div><b>Wallpapers and the lock picture</b> &middot; .tbi<br>
-    Make them on the wallpaper site.</div></div>
+  <div class="g"><span class="dir">/wallpapers</span><div><b>Wallpapers and the lock picture</b> &middot; .bmp .tbi<br>
+    Pictures sent from the phone are kept here too.</div></div>
   <div class="g"><span class="dir">/fonts</span><div><b>Reading fonts</b> &middot; .tfp font packs</div></div>
   <div class="g"><span class="dir">/decks</span><div><b>Flashcards</b> &middot; .tsv .csv .txt<br>
     One card a line: front, then back.</div></div>
@@ -183,7 +183,7 @@ async function send(files){
   busy=false;load();
 }
 
-const KINDS={books:['.epub','Choose books or drop them here'],wallpapers:['.tbi','Choose wallpapers or drop them here'],
+const KINDS={books:['.epub','Choose books or drop them here'],wallpapers:['.bmp · .tbi','Choose wallpapers or drop them here'],
   fonts:['.tfp','Choose font packs or drop them here'],decks:['.tsv · .csv · .txt','Choose flashcard decks or drop them here'],
   notes:['.md · .txt','Choose notes or drop them here'],recipes:['.json','Choose recipes or drop them here'],
   root:['any file','Choose files or drop them here']};

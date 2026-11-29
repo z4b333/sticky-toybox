@@ -769,6 +769,12 @@ bool mgrWriteClose(bool keep) {
 }
 
 uint32_t mgrFreeMb() { return g_mgrUp ? 121000 : 0; }
+bool mgrExists(const char* path) {
+  if (!g_mgrUp || !safePath(path)) return false;
+  for (const FakeFile& f : g_card)
+    if (f.used && strcmp(f.path, path) == 0) return true;
+  return false;
+}
 
 namespace {
 std::string g_streamPath;
@@ -2339,6 +2345,11 @@ bool mgrWriteClose(bool keep) {
   }
   g_mgrWritePath[0] = 0;
   return ok;
+}
+
+bool mgrExists(const char* path) {
+  if (!g_mgrUp || !mgrSafePath(path)) return false;
+  return SD.exists(path);
 }
 
 uint32_t mgrFreeMb() {

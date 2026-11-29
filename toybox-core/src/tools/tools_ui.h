@@ -696,6 +696,10 @@ class ToolsHost {
     return false;
   }
   virtual uint32_t sdMgrFreeMb() { return 0; }
+  virtual bool sdMgrExists(const char* path) {
+    (void)path;
+    return false;
+  }
 
   // Files on the card addressed by path, for things the device makes rather
   // than the owner: cover art. Writing streams, because a panel-sized cover

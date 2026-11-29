@@ -7,6 +7,7 @@
 // it runs on-device, which matters because this access point has no internet.
 #pragma once
 #include "lock_image.h"
+#include "tools_ui.h"
 #include "web_gz.h"
 #include "clock_set.h"
 #include "note_store.h"
@@ -18,9 +19,22 @@ namespace nweb {
 
 // Preview scaffolding: a phone picture "arrives" on the next loop.
 inline const char* g_hostPic = nullptr;
+inline const char* g_hostCard = nullptr;  // ...with this name kept on the card
 
 class NoteServer {
  public:
+  void setHost(ToolsHost* h) { (void)h; }
+  // d44: the card copy of the last picture, once; "" when none was kept.
+  const char* takeCardName() {
+    const char* n = _cardNew ? _cardNew : "";
+    _cardNew = nullptr;
+    return n;
+  }
+  bool takeCardTouched() {
+    const bool t = _cardTouched;
+    _cardTouched = false;
+    return t;
+  }
   // d43: which picture file a phone just replaced, once; nullptr otherwise.
   const char* takePicture() {
     const char* p = _picNew;
@@ -39,6 +53,9 @@ class NoteServer {
     if (g_hostPic) {
       _picNew = g_hostPic;
       g_hostPic = nullptr;
+      _cardNew = g_hostCard;
+      _cardTouched = g_hostCard != nullptr;
+      g_hostCard = nullptr;
     }
     _ticks++;
     if (_ticks >= 1) _portal.hostSetClient(true);
@@ -63,6 +80,8 @@ class NoteServer {
  private:
   portal::Portal _portal;
   const char* _picNew = nullptr;
+  const char* _cardNew = nullptr;
+  bool _cardTouched = false;
   bool _received = false;
   int _bytes = 0, _ticks = 0;
   char _last[note::NAME_LEN + 1] = {};
@@ -72,6 +91,20 @@ class NoteServer {
 
 class NoteServer {
  public:
+  // d44: the card, for the copy of every phone picture kept in /wallpapers.
+  void setHost(ToolsHost* h) { _host = h; }
+  // The card copy of the last picture, once; "" when none was kept (no card).
+  const char* takeCardName() {
+    const char* n = _cardNew[0] ? _cardKept : "";
+    _cardNew[0] = 0;
+    return n;
+  }
+  // The card bus was taken and given back: the next paint must be full.
+  bool takeCardTouched() {
+    const bool t = _cardTouched;
+    _cardTouched = false;
+    return t;
+  }
   bool start() {
     if (_portal.running()) return true;
     _received = false;
@@ -116,6 +149,14 @@ class NoteServer {
       _portal.server().send(200, "text/plain", "ok");
     });
     _portal.on("/picture", HTTP_GET, [this] { sendPicturePage(); });
+    // d44 (owner): every phone picture is also kept on the card, as a .bmp
+    // in /wallpapers, under the name typed on the phone. The phone asks first
+    // whether the name is taken, so it can ask before replacing.
+    _portal.on("/cardhas", HTTP_GET, [this] { cardHas(); });
+    _portal.server().on(
+        "/cardpic", HTTP_POST,
+        [this] { _portal.server().send(200, "text/plain", _cardOk ? "ok" : _cardNoCard ? "nocard" : "bad"); },
+        [this] { receiveCard(); });
     _portal.on("/picstat", HTTP_GET, [this] {
       _portal.server().send(200, "text/plain", lockimg::have() ? "1" : "0");
     });
@@ -153,7 +194,12 @@ class NoteServer {
   // the upload, because the arg is the same for every chunk and asking the
   // server again mid-stream buys nothing.
   const char* picPath() {
-    return _portal.server().arg("to") == "wall" ? wallimg::PATH : lockimg::PATH;
+    if (_portal.server().arg("to") == "wall") return wallimg::PATH;
+    // d44 (owner): a 4-grey picture goes to the lock screen's grey file.
+    return _portal.server().arg("g2") == "1" ? lockimg::G2_PATH : lockimg::PATH;
+  }
+  static uint32_t picSize(const char* path) {
+    return strcmp(path, lockimg::G2_PATH) == 0 ? tbg2::FILE_SIZE : tbimg::FILE_SIZE;
   }
 
   // Streamed straight to the filesystem as it arrives. Buffering 48 KB in RAM
@@ -175,15 +221,87 @@ class NoteServer {
       if (_picFile) _picFile.close();
       // A half-arrived picture is worse than none: it would draw as a photo
       // that turns to noise partway down the panel.
-      _picOk = (_picLen == tbimg::FILE_SIZE);
+      _picOk = (_picLen == picSize(_picPath));
       if (!_picOk) tfs::remove(_picPath);
-      // A fresh phone picture for the lock screen replaces a grey one taken
-      // from a card .bmp: one picture, whichever way it last arrived.
+      // One lock picture, whichever way it last arrived: a 1-bit one removes
+      // the grey file and a grey one the 1-bit file.
       if (_picOk && strcmp(_picPath, lockimg::PATH) == 0) tfs::remove(lockimg::G2_PATH);
+      if (_picOk && strcmp(_picPath, lockimg::G2_PATH) == 0) tfs::remove(lockimg::PATH);
       if (_picOk) _picNew = _picPath;
     } else {
       if (_picFile) _picFile.close();
       tfs::remove(_picPath);
+    }
+  }
+
+  // A bare file name for /wallpapers: the phone sends "name.bmp".
+  bool cardName(char* out, size_t n) {
+    const String nm = _portal.server().arg("name");
+    if (nm.length() < 5 || nm.length() >= n || !nm.endsWith(".bmp")) return false;
+    strncpy(out, nm.c_str(), n - 1);
+    out[n - 1] = 0;
+    return true;
+  }
+  void cardHas() {
+    char nm[CARD_NAME_MAX];
+    if (!_host || !cardName(nm, sizeof(nm))) {
+      _portal.server().send(400, "text/plain", "bad");
+      return;
+    }
+    if (!_host->sdMgrOpen()) {
+      _portal.server().send(200, "text/plain", "nocard");
+      return;
+    }
+    char path[CARD_NAME_MAX + 16];
+    snprintf(path, sizeof(path), "/wallpapers/%s", nm);
+    const bool has = _host->sdMgrExists(path);
+    _host->sdMgrClose();
+    _cardTouched = true;
+    _portal.server().send(200, "text/plain", has ? "1" : "0");
+  }
+  // Streamed through to the card as it arrives, the bus held for this one
+  // upload and given back at its end.
+  void receiveCard() {
+    HTTPUpload& up = _portal.server().upload();
+    if (up.status == UPLOAD_FILE_START) {
+      _cardOk = _cardNoCard = _cardOpen = false;
+      _cardLen = 0;
+      _cardNew[0] = 0;
+      if (!_host || !cardName(_cardNew, sizeof(_cardNew))) return;
+      if (!_host->sdMgrOpen()) {
+        _cardNoCard = true;
+        _cardNew[0] = 0;
+        return;
+      }
+      _cardTouched = true;
+      _cardOpen = _host->sdMgrWriteOpen("wallpapers", _cardNew);
+      if (!_cardOpen) _host->sdMgrClose();
+    } else if (up.status == UPLOAD_FILE_WRITE) {
+      if (_cardOpen && !_host->sdMgrWriteChunk(up.buf, up.currentSize)) {
+        _host->sdMgrWriteClose(false);
+        _host->sdMgrClose();
+        _cardOpen = false;
+      }
+      _cardLen += up.currentSize;
+    } else if (up.status == UPLOAD_FILE_END) {
+      if (!_cardOpen) {
+        _cardNew[0] = 0;
+        return;
+      }
+      // The two sizes the phone makes: 1-bit (48,062) and 4-bit grey (192,118).
+      const bool whole = _cardLen == 48062 || _cardLen == 192118;
+      _cardOk = _host->sdMgrWriteClose(whole) && whole;
+      _host->sdMgrClose();
+      _cardOpen = false;
+      if (_cardOk) strncpy(_cardKept, _cardNew, sizeof(_cardKept));
+      else _cardNew[0] = 0;
+    } else {
+      if (_cardOpen) {
+        _host->sdMgrWriteClose(false);
+        _host->sdMgrClose();
+      }
+      _cardOpen = false;
+      _cardNew[0] = 0;
     }
   }
 
@@ -237,6 +355,12 @@ class NoteServer {
   const char* _picPath = lockimg::PATH;
   const char* _picNew = nullptr;
   File _picFile;
+  static constexpr int CARD_NAME_MAX = 64;
+  ToolsHost* _host = nullptr;
+  bool _cardOk = false, _cardNoCard = false, _cardOpen = false, _cardTouched = false;
+  uint32_t _cardLen = 0;
+  char _cardNew[CARD_NAME_MAX] = {};   // set by a card save, cleared when taken
+  char _cardKept[CARD_NAME_MAX] = {};  // what takeCardName hands out
   int _bytes = 0;
   char _last[note::NAME_LEN + 1] = {};
 };

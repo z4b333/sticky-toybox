@@ -248,8 +248,17 @@ class NoteTool : public ToolApp {
     // not on the card. Forget the card file's name Settings remembers for that
     // slot, or its page goes on ticking that file as the one in use -- which
     // reads as if the phone's picture had replaced it.
-    if (const char* pic = _net.takePicture())
-      prefs().remove(strcmp(pic, lockimg::PATH) == 0 ? "lk_src" : "wp_src");
+    if (const char* pic = _net.takePicture()) {
+      // d44 (owner): ...unless its copy was just kept on the card -- then
+      // that file IS the picture in use, and Settings ticks it.
+      const char* key = strcmp(pic, wallimg::PATH) == 0 ? "wp_src" : "lk_src";
+      const char* card = _net.takeCardName();
+      if (card[0]) prefs().putString(key, card);
+      else prefs().remove(key);
+    }
+    // The card was taken and given back: its release re-initialises the
+    // panel's controller, so the next paint has to be a full one.
+    if (_net.takeCardTouched()) host().refresh(true);
     // The moment a phone is on the access point, step two is the useful screen
     // and step one is a picture of a thing already done. The device can see
     // this, so it should not be asking.
@@ -691,6 +700,7 @@ class NoteTool : public ToolApp {
   // --- pairing -----------------------------------------------------------
   void openPair() {
     _screen = Screen::Pair;
+    _net.setHost(&host());  // d44: the card, for each picture's kept copy
     _altQr = false;
     _got = false;
     _answered = false;

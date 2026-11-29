@@ -3358,6 +3358,16 @@ int main() {
         printf("LOCK FAIL: a phone picture left the card file '%s' named as in use\n", src);
         abort();
       }
+      // d44 (owner): with its copy kept on the card, that file is the one in use.
+      nweb::g_hostPic = lockimg::PATH;
+      nweb::g_hostCard = "beach.bmp";
+      toybox.tick();
+      stickyHost.prefs().getString("lk_src", src, sizeof(src));
+      if (strcmp(src, "beach.bmp") != 0) {
+        printf("LOCK FAIL: the card copy 'beach.bmp' was not named as in use ('%s')\n", src);
+        abort();
+      }
+      stickyHost.prefs().remove("lk_src");
     }
     toybox.goHub();
     toybox.openSettings();  // back into settings...

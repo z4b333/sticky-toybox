@@ -244,6 +244,7 @@ class StickyHost : public ToolsHost {
   }
   bool sdMgrWriteClose(bool keep) override { return sdcard::mgrWriteClose(keep); }
   uint32_t sdMgrFreeMb() override { return sdcard::mgrFreeMb(); }
+  bool sdMgrExists(const char* path) override { return sdcard::mgrExists(path); }
   bool sdStreamOpen(const char* path) override { return sdcard::streamOpen(path); }
   bool sdStreamWrite(const uint8_t* d, uint32_t n) override { return sdcard::streamWrite(d, n); }
   bool sdStreamClose(bool keep) override { return sdcard::streamClose(keep); }

@@ -258,5 +258,7 @@ bool mgrWriteOpen(const char* dir, const char* bareName);
 bool mgrWriteChunk(const uint8_t* data, uint32_t n);
 bool mgrWriteClose(bool keep);
 uint32_t mgrFreeMb();
+// d44: is there a file at this path (inside the managed folders)?
+bool mgrExists(const char* path);
 
 }  // namespace sdcard
