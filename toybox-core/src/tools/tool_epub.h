@@ -2446,7 +2446,7 @@ class EpubTool : public ToolApp {
     const kosync::Result r =
         kosync::listLibrary(prefs(), _libPage, _libQuery, _lib, kosync::LIB_PER_PAGE, n, more);
     if (r != kosync::Result::Ok) {
-      snprintf(_libMsg, sizeof(_libMsg), "%s", kosync::describe(r));
+      kosync::why(prefs(), r, _libMsg, sizeof(_libMsg));
       _libStage = LIB_ERROR;
       libPublish("");
       return;
@@ -2516,7 +2516,7 @@ class EpubTool : public ToolApp {
     _libDlIdx = i;
     const kosync::Result r = _dl.begin(prefs(), _lib[i], _libSink);
     if (r != kosync::Result::Ok) {
-      snprintf(_libMsg, sizeof(_libMsg), "%s", kosync::describe(r));
+      kosync::why(prefs(), r, _libMsg, sizeof(_libMsg));
       _libStage = LIB_ERROR;
       return;
     }
@@ -2572,7 +2572,11 @@ class EpubTool : public ToolApp {
                (unsigned long)_dl.got);
       host().perfLog(line);
       if (r != kosync::Result::Ok) {
-        snprintf(_libMsg, sizeof(_libMsg), "the download stopped: %s", kosync::describe(r));
+        {
+          char w[48];
+          kosync::why(prefs(), r, w, sizeof(w));
+          snprintf(_libMsg, sizeof(_libMsg), "the download stopped: %s", w);
+        }
         _libStage = LIB_ERROR;
         libPublish("The download stopped.");
         paint();
@@ -2977,7 +2981,11 @@ class EpubTool : public ToolApp {
     const kosync::Result g = kosync::get(prefs(), doc, r);
     if (g != kosync::Result::Ok && g != kosync::Result::NoRecord) {
       homenet::off();
-      syncFail(kosync::describe(g));
+      {
+        char w[56];
+        kosync::why(prefs(), g, w, sizeof(w));  // d53: say which server, and why
+        syncFail(w);
+      }
       return;
     }
     kosync::Decision d = kosync::decide(_syncPct, r, me);
@@ -3028,7 +3036,11 @@ class EpubTool : public ToolApp {
         const kosync::Result p = kosync::put(prefs(), doc, xp, _syncPct);
         homenet::off();
         if (p != kosync::Result::Ok) {
-          syncFail(kosync::describe(p));
+          {
+        char w[56];
+        kosync::why(prefs(), p, w, sizeof(w));  // d53: say which server, and why
+        syncFail(w);
+      }
           return;
         }
         markSynced();

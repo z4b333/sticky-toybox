@@ -462,6 +462,33 @@ inline const char* describe(Result r) {
   return "";
 }
 
+// d53 (owner): "no sync server" covered every way a connection can fail and
+// named none of them. What the last request got: an HTTP status, or the HTTP
+// client's own error (negative). With the server's name, that says which.
+inline int g_lastCode = 0;
+inline void why(Preferences& p, Result r, char* out, size_t n) {
+  if (r != Result::NetworkError) {
+    snprintf(out, n, "%s", describe(r));
+    return;
+  }
+  char base[URL_MAX];
+  url(p, base, sizeof(base));
+  const char* h = strstr(base, "://");
+  h = h ? h + 3 : base;
+  char host[40];
+  size_t k = 0;
+  while (h[k] && h[k] != '/' && h[k] != ':' && k + 1 < sizeof(host)) {
+    host[k] = h[k];
+    k++;
+  }
+  host[k] = 0;
+  const int c = g_lastCode;
+  if (c == -11) snprintf(out, n, "%s timed out", host);
+  else if (c == -1) snprintf(out, n, "could not reach %s", host);
+  else if (c == -5) snprintf(out, n, "%s dropped the line", host);
+  else snprintf(out, n, "no answer from %s (%d)", host, c);
+}
+
 #ifdef TOYBOX_HOST
 
 // A sync server in a map, for the harness: records by document, plus a
@@ -489,7 +516,10 @@ inline Result listLibrary(Preferences& p, int page, const char* q, LibBook* out,
   n = 0;
   more = false;
   if (!haveAccount(p)) return Result::NoAccount;
-  if (g_hostLibFail != Result::Ok) return g_hostLibFail;
+  if (g_hostLibFail != Result::Ok) {
+    g_lastCode = -11;  // as a real one most often fails: it timed out
+    return g_hostLibFail;
+  }
   g_hostLastQuery = q ? q : "";
   std::string body = "{\"items\":[";
   int listed = 0;
@@ -649,7 +679,14 @@ inline Result request(Preferences& p, const char* method, const char* path, cons
   user(p, name, sizeof(name));
   p.getString(K_KEY, key, sizeof(key));
   String full = String(base) + path;
-  const int code = call(full.c_str(), method, body, name, key, reply);
+  int code = call(full.c_str(), method, body, name, key, reply);
+  // One more go for a read that got no answer at all: the first TLS
+  // handshake on a just-joined network fails now and then.
+  if (code <= 0 && code != -100 && !body) {
+    delay(1500);
+    code = call(full.c_str(), method, body, name, key, reply);
+  }
+  g_lastCode = code;
   if (code == -100) return Result::LowMemory;
   if (code <= 0) return Result::NetworkError;
   if (code == 401 || code == 403) return Result::AuthFailed;
@@ -750,9 +787,11 @@ class Download {
     _http->setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     if (!_http->begin(*_secure, url)) {
       end();
+      g_lastCode = -1;
       return Result::NetworkError;
     }
     const int code = _http->GET();
+    g_lastCode = code;
     if (code != 200) {
       end();
       return code <= 0 ? Result::NetworkError : Result::ServerError;
