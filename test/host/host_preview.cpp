@@ -2588,21 +2588,66 @@ int main() {
     }
     stickyHost.refresh(true);
     tapRect(setui::setupNext());
+    // d73 (owner): the clock lives on the Home Wi-Fi step; an empty
+    // connection step says Skip and warns first.
+    Preferences& spr = stickyHost.prefs();
+    const bool wifiBefore = homenet::haveWifi(spr), tzBefore = homenet::haveTz(spr);
+    if (wifiBefore) {
+      printf("SETUP FAIL: the walk expects no home Wi-Fi saved yet\n");
+      abort();
+    }
     setScreen("setup_wifi");
     stickyHost.refresh(true);
-    // d59 (owner): Clock, Weather place and Reading sync follow the Wi-Fi.
-    tapRect(setui::setupNext());
-    if (toybox.hostSettings().hostClockStep() == 1) {  // Wi-Fi saved: it asks the internet by itself
-      setScreen("setup_clock_asking");
-      stickyHost.refresh(true);
-      toybox.tick();
+    tapRect(setui::setupNext());  // Skip, with nothing saved
+    if (!toybox.hostSettings().hostSkipAsk()) {
+      printf("SETUP FAIL: Skip on an empty Home Wi-Fi step did not warn first\n");
+      abort();
     }
-    setScreen("setup_clock");
+    setScreen("setup_wifi_skip");
     stickyHost.refresh(true);
-    tapRect(setui::setupNext());
+    tapRect(setui::g_skipBack);
+    if (toybox.hostSettings().hostSkipAsk() || toybox.hostSettings().hostPage() != 10 + setui::SU_WIFI) {
+      printf("SETUP FAIL: Back on the skip warning did not stay on the step\n");
+      abort();
+    }
+    tapRect(setui::setupRow(1));  // Add it with my phone
+    if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_WIFI) {
+      printf("SETUP FAIL: Add it with my phone did not open the Wi-Fi phone page\n");
+      abort();
+    }
+    toybox.hostSettings().hostClock().hostSendWifi("HomeNet", "password1");
+    homenet::saveTz(spr, "STD-7");
+    back();
+    if (toybox.hostSettings().hostPage() != 10 + setui::SU_WIFI || toybox.hostSettings().hostClockStep() != 1) {
+      printf("SETUP FAIL: a Wi-Fi saved from the phone did not ask the internet for the time\n");
+      abort();
+    }
+    setScreen("setup_wifi_asking");
+    stickyHost.refresh(true);
+    toybox.tick();
+    setScreen("setup_wifi_time");
+    stickyHost.refresh(true);
+    tapRect(setui::setupClockChange());  // Change: the phone sends the time
+    if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_CLOCK) {
+      printf("SETUP FAIL: Change did not open the clock phone page\n");
+      abort();
+    }
+    back();
+    tapRect(setui::setupNext());  // Next: the Wi-Fi is there
+    if (toybox.hostSettings().hostSkipAsk() || toybox.hostSettings().hostPage() != 10 + setui::SU_PLACE) {
+      printf("SETUP FAIL: Next with a saved Wi-Fi did not go on to Weather place\n");
+      abort();
+    }
     setScreen("setup_place");
     stickyHost.refresh(true);
-    tapRect(setui::setupNext());
+    tapRect(setui::setupNext());  // Skip
+    setScreen("setup_place_skip");
+    stickyHost.refresh(true);
+    tapRect(setui::g_skipGo);
+    if (toybox.hostSettings().hostPage() != 10 + setui::SU_SYNC) {
+      printf("SETUP FAIL: Skip on the warning did not go on to Reading sync\n");
+      abort();
+    }
     {
       Preferences& pr = stickyHost.prefs();
       kosync::forgetAccount(pr);
@@ -2680,7 +2725,14 @@ int main() {
       stickyHost.refresh(true);
       kosync::forgetAccount(pr);
       if (!hadWifi) homenet::forgetWifi(pr);  // the tests below expect none
+      setScreen("setup_sync_skip");
+      stickyHost.refresh(true);
+      tapRect(setui::setupNext());
+      stickyHost.refresh(true);
+      tapRect(setui::g_skipBack);
     }
+    if (!wifiBefore) homenet::forgetWifi(spr);
+    if (!tzBefore) spr.remove(homenet::K_TZ);
     g_dumpEnabled = false;
     for (int i = 0; i < setui::SETUP_STEPS - 1 - setui::SETUP_FIRST; i++) back();  // to step 1
     back();                                                    // to the settings root
@@ -2694,13 +2746,15 @@ int main() {
       tapRect(setui::setupRow(setui::HOW_DEVICE));  // how: on this device
       for (int i = setui::SU_FONT; i < setui::SU_SYNC; i++) {
         tapRect(setui::setupNext());
-        toybox.tick();  // the clock step may ask the internet by itself
+        toybox.tick();  // the Wi-Fi step may ask the internet by itself
+        if (toybox.hostSettings().hostSkipAsk()) tapRect(setui::g_skipGo);
       }
     };
     auto atHub = [] { return !toybox.hostInSettings() && !toybox.hostInApp(); };
     toybox.openSetup(true);
     walk();
-    tapRect(setui::setupDone());
+    tapRect(setui::setupNext());  // Skip on Reading sync...
+    tapRect(setui::g_skipGo);     // ...and Skip on its warning ends it
     if (!atHub()) {
       printf("SETUP FAIL: a new device's setup did not end at the hub\n");
       abort();
@@ -2713,28 +2767,10 @@ int main() {
       printf("SETUP FAIL: Skip did not end the setup at the hub\n");
       abort();
     }
-    // With my phone: the clock page, and back from it ends the setup.
-    toybox.openSetup(true);
-    tapRect(setui::setupNext());
-    tapRect(setui::setupRow(setui::HOW_PHONE));
-    if (!toybox.hostInSettings() || toybox.hostSettings().inSetup()) {
-      printf("SETUP FAIL: With my phone did not open the clock page\n");
-      abort();
-    }
-    back();  // d59: back from it goes on to Reading sync, on the device
-    if (toybox.hostSettings().hostPage() != 10 + setui::SU_SYNC) {
-      printf("SETUP FAIL: back from the phone page did not go on to Reading sync\n");
-      abort();
-    }
-    tapRect(setui::setupDone());
-    if (!atHub()) {
-      printf("SETUP FAIL: Done on Reading sync after the phone did not end the setup\n");
-      abort();
-    }
     toybox.openSettings();
     tapRect(setui::tabRect(setui::TAB_DEVICE));
     tapRect(setui::soundSeg(0));  // back to muted, the state the walk expects
-    printf("setup steps ok (%d steps, how/home/sleep/beep write, skip and phone end)\n",
+    printf("setup steps ok (%d steps, how/home/sleep/beep write, clock on Wi-Fi, skip warns)\n",
            setui::SETUP_STEPS);
     g_dumpEnabled = wasDump;
   }

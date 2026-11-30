@@ -112,8 +112,11 @@ inline constexpr int SWITCH_W = syncpg::SWITCH_W, SWITCH_H = syncpg::SWITCH_H;
 // the foot.
 // d59 (owner): then the clock (from the Wi-Fi), the weather place and
 // reading sync, each a step of its own after the Wi-Fi.
-inline constexpr int SETUP_STEPS = 10;
-enum : int { SU_LANG = 0, SU_HOW, SU_FONT, SU_HOME, SU_SLEEP, SU_BEEP, SU_WIFI, SU_CLOCK, SU_PLACE, SU_SYNC };
+// d73 (owner): the clock is part of the Home Wi-Fi step -- it announces the
+// time it got, with a Change button -- and the three connection steps say
+// what will not work before they let themselves be skipped.
+inline constexpr int SETUP_STEPS = 9;
+enum : int { SU_LANG = 0, SU_HOW, SU_FONT, SU_HOME, SU_SLEEP, SU_BEEP, SU_WIFI, SU_PLACE, SU_SYNC };
 // d30 (owner): English only -- there is no language step; setup starts here.
 inline constexpr int SETUP_FIRST = SU_HOW;
 // Home screen step: four tiles, two by two.
@@ -134,7 +137,14 @@ inline TRect setupNext() { return TRect{16, SCREEN_H - 84, SCREEN_W - 32, 64}; }
 // d35 (owner): the font step's two faces as tall cards, each set in its own
 // face with a fuller specimen: big letters, a sentence, Thai, small text.
 inline TRect setupFontRect(int i) { return TRect{16, 162 + i * 254, SCREEN_W - 32, 240}; }
-inline constexpr int HOW_TOUR = 0, HOW_DEVICE = 1, HOW_PHONE = 2, HOW_SKIP = 3;
+// d73 (owner): no "With my phone" -- it set only the connection, never the
+// font or the home screen; the steps that need a phone offer it themselves.
+inline constexpr int HOW_TOUR = 0, HOW_DEVICE = 1, HOW_SKIP = 2;
+// d73: the Home Wi-Fi step's clock: a label, the time, and Change.
+inline constexpr int SU_CLOCK_Y = 372;
+inline TRect setupClockChange() { return TRect{SCREEN_W - 16 - 150, SU_CLOCK_Y + 34, 150, 56}; }
+// d73: the skip warning's two buttons, placed when it is drawn.
+inline TRect g_skipBack, g_skipGo;
 // The tour's four cards, played inside settings from the How step.
 inline constexpr int TOUR_PAGE0 = 30;
 inline TRect setupLater() { return TRect{16, SCREEN_H - 84, (SCREEN_W - 40) / 2, 64}; }
@@ -420,6 +430,7 @@ class SettingsScreen {
     _setupLeft = false;
     return f;
   }
+  bool hostSkipAsk() const { return _skipAsk; }
   bool inSetup() const { return _page >= 10 && _page < 10 + setui::SETUP_STEPS; }
   bool hostWifiPrompt() const { return _wifiPromptTitle != nullptr; }
   bool inTour() const { return _page >= setui::TOUR_PAGE0 && _page < setui::TOUR_PAGE0 + 4; }
@@ -451,6 +462,9 @@ class SettingsScreen {
   void renderSleep(ToolsCanvas& c);
   bool tapSleep(ToolsHost& host, int x, int y);
   void renderWall(ToolsHost& host, ToolsCanvas& c);
+  bool setupStepDone(ToolsHost& host, int step);
+  void renderSkipAsk(ToolsCanvas& c, int step);
+  void backFromPhone();
   void drawThumbGrid(ToolsHost& host, ToolsCanvas& c, const char* srcKey, bool have);
   bool tapWall(ToolsHost& host, int x, int y);
   void enterWall(ToolsHost& host);
@@ -498,6 +512,7 @@ class SettingsScreen {
   bool _setupBoot = false;  // the setup steps were started by a new device
   bool _setupLeft = false;  // ...and have just been left: go to the hub
   bool _setupPhone = false; // ...as "With my phone": leaving it goes on to Reading sync
+  bool _skipAsk = false;    // d73: a connection step's Skip is asking first
   // d59: the phone page's cards (cweb::M_*) and the page it goes back to.
   uint8_t _phoneMode = 0;
   uint8_t _phoneBack = 0;
