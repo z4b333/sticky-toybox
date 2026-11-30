@@ -851,7 +851,7 @@ class RecipeTool : public ToolApp {
     // network. The Sticky's own access point is the backup.
     _netNote = nullptr;
     _netOk = false;
-    if (homenet::haveWifi(prefs())) {
+    if (homenet::canJoin(prefs())) {  // d67: not in Airplane mode
       homenet::wifiName(prefs(), _joinName, sizeof(_joinName));
       _joining = true;
       host().refresh(false);  // "Joining ..." while the radio looks

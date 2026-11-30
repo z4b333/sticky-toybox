@@ -2829,6 +2829,7 @@ class EpubTool : public ToolApp {
  public:
   bool hostSyncBanner() const { return _syncBanner; }
   bool hostSyncMark() const { return _syncMark; }
+  const char* hostSyncMsg() const { return _syncMsg; }
  private:
 #endif
   // d65: the footer's "not synced" mark and the banner that announces it.
@@ -3327,14 +3328,15 @@ class EpubTool : public ToolApp {
     titleTwoLines(c, k.x + 18, k.y + 14, k.w - 36, _books[_cur].title);
     c.fillRect(k.x + 16, k.y + 80, k.w - 32, 1, true);
 
-    const char* syncSub = !syncReady()                     ? "no Wi-Fi saved"
+    // d67 (owner): the words under each name fit their tile, in any face.
+    const char* syncSub = !syncReady()                     ? "no Wi-Fi"
                           : !kosync::haveAccount(prefs()) ? "sign in"
                           : kosync::isReadest(prefs())    ? "Readest"
                                                           : "KOReader";
     const char* lab[6] = {"Contents", "Highlight", "Sync", "Rotation", "Settings", "Exit"};
     const char* sub[6] = {"chapters", "add highlight", syncSub,
                           _rotFollow ? "follows" : "locked",
-                          "text, sync, start", "close the book"};
+                          "text \xc2\xb7 sync", "close book"};
     for (int i = 0; i < 6; i++) {
       const TRect t = rmenu::moreTile(i, W, H);
       const bool on = i == 3 && _rotFollow;
@@ -3342,9 +3344,18 @@ class EpubTool : public ToolApp {
       else c.drawRect(t.x, t.y, t.w, t.h, 2, true);
       moreIcon(c, i, t.x + t.w / 2, t.y + 34, !on);
       c.textCentered(t.x + t.w / 2, t.y + 60, lab[i], TS_MED, !on, true);
-      c.textCentered(t.x + t.w / 2, t.y + 92, sub[i], TS_SMALL, !on);
+      tileSub(c, t, t.y + 92, sub[i], !on);
     }
     moreFoot(c, k, pos);
+  }
+
+  // A tile's second line, centred, and cut short with "..." if a face makes
+  // it wider than the tile -- never over the tile's edge.
+  void tileSub(ToolsCanvas& c, const TRect& t, int y, const char* s, bool ink) {
+    const int room = t.w - 12;
+    const int w = c.textWidth(s, TS_SMALL);
+    if (w <= room) c.textCentered(t.x + t.w / 2, y, s, TS_SMALL, ink);
+    else c.textClipped(t.x + 6, y, room, s, TS_SMALL, ink);
   }
 
   // The card's foot: battery and page in bold (owner, 26 Nov: thin text was

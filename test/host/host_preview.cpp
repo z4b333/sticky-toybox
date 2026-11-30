@@ -2749,6 +2749,18 @@ int main() {
     tapRect(setui::tabRect(setui::TAB_CONNECT));
     setScreen("settings_connect");
     stickyHost.refresh(true);
+    tapAct(setui::ACT_AIR);  // d67: Airplane mode on, then off
+    if (!homenet::airplane(pr)) {
+      printf("CONNECT FAIL: the Airplane mode row did not turn it on\n");
+      abort();
+    }
+    setScreen("settings_connect_airplane");
+    stickyHost.refresh(true);
+    tapAct(setui::ACT_AIR);
+    if (homenet::airplane(pr)) {
+      printf("CONNECT FAIL: the Airplane mode row did not turn it off\n");
+      abort();
+    }
     tapAct(setui::ACT_WIFI);
     if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_WIFI) {
       printf("CONNECT FAIL: Home Wi-Fi did not open the phone page for Wi-Fi\n");
@@ -6398,7 +6410,31 @@ int main() {
             printf("AUTO FAIL: a sync that worked left the not-synced mark\n");
             abort();
           }
-          printf("not-synced banner ok (once, a tap closes it, the mark stays until a sync works)\n");
+          // d67 (owner): Airplane mode -- the home Wi-Fi is not tried, and the
+          // open's sync says why.
+          {
+            const int joinsWas = homenet::g_hostJoins;
+            homenet::setAirplane(stickyHost.prefs(), true);
+            toybox.onTap(40, 20);
+            et->hostOpen(cur);
+            toybox.tick();
+            if (!et->hostSyncBanner() || strcmp(et->hostSyncMsg(), "airplane mode is on") != 0 ||
+                homenet::g_hostJoins != joinsWas) {
+              printf("AUTO FAIL: airplane mode: banner %d '%s', joins %d\n", et->hostSyncBanner(), et->hostSyncMsg(),
+                     homenet::g_hostJoins - joinsWas);
+              abort();
+            }
+            g_dumpEnabled = true;
+            setScreen("tool_epub_sync_airplane");
+            stickyHost.refresh(false);
+            g_dumpEnabled = false;
+            toybox.onTap(400, 400);
+            homenet::setAirplane(stickyHost.prefs(), false);
+            toybox.onTap(40, 20);
+            et->hostOpen(cur);
+            toybox.tick();
+          }
+          printf("not-synced banner ok (once, a tap closes it, the mark stays until a sync works, airplane)\n");
         }
         // d67 (owner): reaching the end by a jump (a sync's "Jump there", the
         // contents, a bookmark) counts the book as read, like page turns do.

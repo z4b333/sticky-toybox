@@ -44,7 +44,7 @@ class FilesServer {
     _busy = false;
     _dirty = false;
     _homeFailed = false;
-    if (tryHome && homenet::haveWifi(h.prefs())) {
+    if (tryHome && homenet::canJoin(h.prefs())) {
       if (_portal.beginHome(h.prefs(), "/")) return true;
       _homeFailed = true;
     }
@@ -141,7 +141,7 @@ class FilesServer {
     _homeFailed = false;
     if (_portal.running()) return true;
     bool up = false;
-    if (tryHome && homenet::haveWifi(h.prefs())) {
+    if (tryHome && homenet::canJoin(h.prefs())) {
       up = _portal.beginHome(h.prefs(), "/");
       _homeFailed = !up;
     }

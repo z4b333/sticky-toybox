@@ -156,6 +156,13 @@ inline void draw(ToolsCanvas& c, int act, int cx, int cy, bool dark) {
       c.drawLine(cx - 11, cy + 1, cx - 7, cy + 6, 2, dark);
       c.drawLine(cx - 11, cy + 1, cx - 15, cy + 6, 2, dark);
       break;
+    case ACT_AIR:  // a plane, nose up: body, wings, tail
+      c.drawLine(cx, cy - 15, cx, cy + 13, 4, dark);
+      c.drawLine(cx, cy - 2, cx - 14, cy + 6, 3, dark);
+      c.drawLine(cx, cy - 2, cx + 14, cy + 6, 3, dark);
+      c.drawLine(cx, cy + 11, cx - 6, cy + 15, 3, dark);
+      c.drawLine(cx, cy + 11, cx + 6, cy + 15, 3, dark);
+      break;
     case ACT_WIFI:  // three arcs over a dot
       for (int r = 6; r <= 16; r += 5)
         for (int t = -r * 7 / 10; t <= r * 7 / 10; t++) {
@@ -437,7 +444,10 @@ void busy(ToolsHost& host, const char* title, const char* detail) {
 // networks, and it should know why.
 void SettingsScreen::wifiPrompt(ToolsHost& host, bool homeFailed, bool clockPage) {
   _wifiPromptTitle = _wifiPromptSub = nullptr;
-  if (!homenet::haveWifi(host.prefs())) {
+  if (homenet::airplane(host.prefs())) {
+    _wifiPromptTitle = "Airplane mode is on";
+    _wifiPromptSub = "Turn it off: Settings > Airplane mode";
+  } else if (!homenet::haveWifi(host.prefs())) {
     _wifiPromptTitle = "No home Wi-Fi saved";
     _wifiPromptSub = clockPage ? "You can save yours on the phone page." : "Save yours: Settings > Home Wi-Fi";
   } else if (homeFailed) {
@@ -1392,7 +1402,7 @@ void SettingsScreen::openPhone(ToolsHost& host, uint8_t mode, uint8_t back, bool
   _koCheck = 0;
   _koPrev = kosync::use(host.prefs());
   _wifiPromptTitle = nullptr;
-  if (tryHome && homenet::haveWifi(host.prefs())) {
+  if (tryHome && homenet::canJoin(host.prefs())) {
     char nm[homenet::SSID_MAX];
     homenet::wifiName(host.prefs(), nm, sizeof(nm));
     busy(host, "Joining your Wi-Fi", nm);
@@ -1560,6 +1570,7 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
   // d59: the Home Wi-Fi row names the network saved, or says there is none.
   char wifiV[homenet::SSID_MAX] = "none";
   if (homenet::haveWifi(host.prefs())) homenet::wifiName(host.prefs(), wifiV, sizeof(wifiV));
+  if (homenet::airplane(host.prefs())) snprintf(wifiV, sizeof(wifiV), "off: airplane");
   // The version, as far as it fits beside the row's name: a development
   // build's "-7-gab89111" tail is for the service screen, not this row.
   char upV[24] = "";
@@ -1593,6 +1604,7 @@ void SettingsScreen::render(ToolsHost& host, ToolsCanvas& c) {
       {ACT_FILES, "Add files over Wi-Fi", "", true},
       {ACT_CLOCK, "Clock", clockV, true},
       {ACT_WIFI, "Home Wi-Fi", wifiV, true},
+      {ACT_AIR, "Airplane mode", homenet::airplane(host.prefs()) ? "on" : "off", true},
       {ACT_SYNC, "Reading sync",
        !kosync::haveAccount(host.prefs()) ? "off" : kosync::isReadest(host.prefs()) ? "Readest" : "KOReader",
        true},
@@ -2474,6 +2486,11 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
   if (rowHit(ACT_CLOCK)) {
     openPhone(host, cweb::M_CLOCK, 0, true);  // d37: home Wi-Fi first (not in setup)
     return false;
+  }
+  if (rowHit(ACT_AIR)) {  // d67: one tap each way
+    homenet::setAirplane(host.prefs(), !homenet::airplane(host.prefs()));
+    host.beep(1);
+    return true;
   }
   if (rowHit(ACT_WIFI)) {
     openPhone(host, cweb::M_WIFI, 0, true);

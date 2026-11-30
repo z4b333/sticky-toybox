@@ -39,6 +39,7 @@ enum Action : int {
   ACT_SLEEP,   // d18: Sleep & wake, moved off the lock screen page
   ACT_DOWN,    // d32: what holding DOWN on Home opens (owner)
   ACT_WIFI,    // d59: Home Wi-Fi, its own row (the clock no longer carries it)
+  ACT_AIR,     // d67: Airplane mode -- the home Wi-Fi is never tried while on
   ACT_COUNT
 };
 // Visual order groups the rows by what they are about (LOOK first -- the
@@ -61,10 +62,11 @@ inline constexpr int TAB_LOOK = 0, TAB_CONNECT = 1, TAB_DEVICE = 2, TAB_COUNT = 
 // are one row of Off / Low / Mid / High, and Sleep & wake has its own page.
 // VOLUME is in no tab (-1): the Sound row's segments do its work.
 // d32: DEVICE 7 -- Hold DOWN sits under Sleep & wake (both are about the buttons).
-// d59: CONNECT 4 -- Home Wi-Fi first, then the clock it feeds, sync, files.
-//                                      APPS WALL LOCK FILES SOUND UPDATE CLOCK FONT VOLUME SETUP CARE DASH SYNC HOME SLEEP DOWN WIFI
-inline constexpr int TAB_OF[ACT_COUNT] = {2,   0,   0,   1,    2,    2,     1,    0,   -1,    2,    2,   0,   1,   0,   2,    2,   1};
-inline constexpr int TAB_POS[ACT_COUNT] = {4,  1,   2,   3,    0,    6,     1,    3,   0,     5,    1,   4,   2,   0,   2,    3,   0};
+// d59: CONNECT -- Home Wi-Fi first, then the clock it feeds, sync, files.
+// d67: Airplane mode above them all.
+//                                      APPS WALL LOCK FILES SOUND UPDATE CLOCK FONT VOLUME SETUP CARE DASH SYNC HOME SLEEP DOWN WIFI AIR
+inline constexpr int TAB_OF[ACT_COUNT] = {2,   0,   0,   1,    2,    2,     1,    0,   -1,    2,    2,   0,   1,   0,   2,    2,   1,   1};
+inline constexpr int TAB_POS[ACT_COUNT] = {4,  1,   2,   4,    0,    6,     2,    3,   0,     5,    1,   4,   3,   0,   2,    3,   1,   0};
 inline constexpr int TAB_Y = TOPBAR_H + 12, TAB_H = 48, TAB_GAP = 8;
 inline constexpr int TAB_W = (SCREEN_W - 32 - 2 * TAB_GAP) / TAB_COUNT;
 inline constexpr int TAB_ROWS_Y = TAB_Y + TAB_H + 14;

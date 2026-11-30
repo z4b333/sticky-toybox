@@ -24,7 +24,7 @@ inline uint8_t g_wifiPopup = 0;  // 0 none, 1 no home Wi-Fi saved, 2 it did not 
 inline bool g_hostWifiPopups = false;  // the harness turns it on for the one test that shoots it
 #endif
 inline void setWifiPopup(Preferences& p, bool homeFailed) {
-  g_wifiPopup = !homenet::haveWifi(p) ? 1 : homeFailed ? 2 : 0;
+  g_wifiPopup = homenet::airplane(p) ? 3 : !homenet::haveWifi(p) ? 1 : homeFailed ? 2 : 0;
 #ifdef TOYBOX_HOST
   if (!g_hostWifiPopups) g_wifiPopup = 0;
 #endif
@@ -36,6 +36,9 @@ inline void drawWifiPopup(ToolsCanvas& c) {
   else if (g_wifiPopup == 2)
     chrome2::wifiPopup(c, "Home Wi-Fi didn't connect", "Using the Sticky's own Wi-Fi.",
                        "Check the router, or try again later.");
+  else if (g_wifiPopup == 3)  // d67
+    chrome2::wifiPopup(c, "Airplane mode is on", "Using the Sticky's own Wi-Fi.",
+                       "Turn it off: Settings > Airplane mode");
 }
 // True when the tap only took the popup down.
 inline bool wifiPopupTap(ToolsHost& h) {

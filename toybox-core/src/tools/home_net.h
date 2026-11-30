@@ -60,6 +60,15 @@ inline bool haveWifiSlot(Preferences& p, int slot) { return p.isKey(ssidKey(slot
 // Either network will do.
 inline bool haveWifi(Preferences& p) { return haveWifiSlot(p, 0) || haveWifiSlot(p, 1); }
 
+// d67 (owner): Airplane mode -- the home Wi-Fi is never tried while it is on
+// (sync, weather, updates, the phone pages' home-first). The Sticky's own Wi-Fi
+// for the phone pages still works: that is a page the owner asked for.
+inline constexpr const char* K_AIR = "air";
+inline bool airplane(Preferences& p) { return p.getBool(K_AIR, false); }
+inline void setAirplane(Preferences& p, bool on) { p.putBool(K_AIR, on); }
+// A home Wi-Fi saved and allowed: worth trying.
+inline bool canJoin(Preferences& p) { return haveWifi(p) && !airplane(p); }
+
 inline void wifiName(Preferences& p, char* out, size_t n, int slot = 0) {
   out[0] = 0;
   if (p.isKey(ssidKey(slot))) p.getString(ssidKey(slot), out, n);
@@ -156,6 +165,7 @@ enum class Result : uint8_t {
   Refused,       // it answered and turned us away: almost always the password
   NoInternet,    // joined, but no time server replied
   ClockRefused,  // the time came; the clock chip would not keep it
+  Airplane,      // d67: Airplane mode is on; nothing was tried
 };
 
 inline const char* describe(Result r) {
@@ -167,6 +177,7 @@ inline const char* describe(Result r) {
     case Result::Refused: return "wifi password refused";
     case Result::NoInternet: return "no internet on that wifi";
     case Result::ClockRefused: return "the clock chip did not keep it";
+    case Result::Airplane: return "airplane mode is on";
   }
   return "";
 }
@@ -257,6 +268,7 @@ inline bool fetchUtc(time_t& utc, uint32_t timeoutMs = TIME_MS) {
 // The answer is the LAST attempt's; on anything but Ok the radio is off.
 inline Result connect(Preferences& p) {
   if (!haveWifi(p)) return Result::NoWifiSaved;
+  if (airplane(p)) return Result::Airplane;  // d67: not even the radio comes up
 #ifdef TOYBOX_HOST
   g_hostJoins++;
 #endif

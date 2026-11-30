@@ -64,7 +64,7 @@ class ClockServer {
     _placeSaved = false;
     _acctSaved = false;
     _homeFailed = false;
-    if (tryHome && homenet::haveWifi(prefs)) {
+    if (tryHome && homenet::canJoin(prefs)) {
       if (_portal.beginHome(prefs, "/")) return true;
       _homeFailed = true;
     }
@@ -148,7 +148,7 @@ class ClockServer {
     _acctSaved = false;
     _homeFailed = false;
     bool up = false;
-    if (tryHome && homenet::haveWifi(prefs)) {
+    if (tryHome && homenet::canJoin(prefs)) {
       up = _portal.beginHome(prefs, "/");
       _homeFailed = !up;
     }
