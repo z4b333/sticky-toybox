@@ -230,6 +230,11 @@ class EpubTool : public ToolApp {
         if (w) snprintf(sub, sizeof(sub), "and %d highlight%s \xc2\xb7 no Wi-Fi: it goes on anyway", w, w == 1 ? "" : "s");
         drawAutoStrip(c, _auto == AUTO_SLEEP ? "SYNCING \xc2\xb7 THEN SLEEP" : "SYNCING \xc2\xb7 CLOSING",
                       "Sending your place", sub);
+      } else if (_syncBanner) {
+        char sub[96];
+        snprintf(sub, sizeof(sub), "%s \xc2\xb7 tap to close", _syncMsg[0] ? _syncMsg : "no answer");
+        if (c.textWidth(sub, TS_SMALL) > c.width() - 56) snprintf(sub, sizeof(sub), "%s", _syncMsg);
+        drawAutoStrip(c, "READING SYNC", "Not synced", sub);
       }
       return;
     }
@@ -355,6 +360,12 @@ class EpubTool : public ToolApp {
   }
 
   void onTap(int x, int y) override {
+    if (_screen == Screen::Page && _syncBanner && _menu == rmenu::Page::None && !_picking) {
+      _syncBanner = false;  // d65: the tap that closes the banner does nothing else
+      host().beep(0);
+      host().refresh(false);
+      return;
+    }
     if (_screen == Screen::Library) {
       libTap(x, y);
       return;
@@ -1114,8 +1125,12 @@ class EpubTool : public ToolApp {
       // promised, blocking, with every step on a deadline.
       runSync();
       _syncStage = 2;
+      if (_auto != AUTO_OPEN) noteSyncResult(false);  // d65: a manual sync that works clears the mark
       if (_auto == AUTO_OPEN) {
         _auto = AUTO_NONE;
+        // d65 (owner): a sync that failed on opening says so -- a banner once,
+        // then a mark in the footer until a sync goes through.
+        noteSyncResult(true);
         // Only a question needs the Sync page; otherwise straight back to the
         // page, now with Readest's highlights underlined on it.
         if (_syncOut == SO_ASK) {
@@ -2800,6 +2815,23 @@ class EpubTool : public ToolApp {
   // signs in with Readest first.
   bool syncReady() { return homenet::haveWifi(prefs()); }
 
+#ifdef TOYBOX_HOST
+ public:
+  bool hostSyncBanner() const { return _syncBanner; }
+  bool hostSyncMark() const { return _syncMark; }
+ private:
+#endif
+  // d65: the footer's "not synced" mark and the banner that announces it.
+  bool _syncMark = false, _syncBanner = false;
+  void noteSyncResult(bool announce) {
+    if (_syncOut == SO_FAIL) {
+      _syncMark = true;
+      _syncBanner = announce;
+    } else if (_syncOut == SO_SENT || _syncOut == SO_SAME || _syncOut == SO_ASK) {
+      _syncMark = false;
+      _syncBanner = false;
+    }
+  }
   void syncFail(const char* why) {
     _syncOut = SO_FAIL;
     snprintf(_syncMsg, sizeof(_syncMsg), "%s", why);
@@ -4845,7 +4877,13 @@ class EpubTool : public ToolApp {
       drawGuide(c);
       return;
     }
-    if (!_chrome) return;
+    if (!_chrome) {
+      if (_syncMark) {  // d65: the footer is hidden, so the tag sits in the corner
+        cf.off();
+        syncTag(c, c.width() - 12, c.height() - 10);
+      }
+      return;
+    }
 
     // Out of the book's face first. The footer is the firmware saying where
     // you are, not the book speaking -- and it is drawn in the 24 px box,
@@ -5063,6 +5101,24 @@ class EpubTool : public ToolApp {
   // While the page follows the device: a plate at the top that locks it.
   void drawLockPlate(ToolsCanvas& c) { rmenu::drawLockPlate(c); }
 
+  // d65 (owner): the "not synced" mark on reading pages is a symbol -- a
+  // black disc with the two sync arrows crossed out -- its right edge at
+  // `right`, its foot at `bottom`; its width back.
+  int syncTag(ToolsCanvas& c, int right, int bottom) {
+    const int r = 13, cx = right - r, cy = bottom - r;
+    c.fillCircle(cx, cy, r + 2, false);  // a white rim, so it reads on any page
+    c.fillCircle(cx, cy, r, true);
+    c.drawCircle(cx, cy, 7, 2, false);  // the arrows' ring
+    c.fillRect(cx + 1, cy - 9, 7, 5, true);  // its two gaps
+    c.fillRect(cx - 7, cy + 4, 7, 5, true);
+    c.drawLine(cx - 2, cy - 10, cx + 2, cy - 7, 2, false);  // the arrowheads
+    c.drawLine(cx - 2, cy - 4, cx + 2, cy - 7, 2, false);
+    c.drawLine(cx + 2, cy + 10, cx - 2, cy + 7, 2, false);
+    c.drawLine(cx + 2, cy + 4, cx - 2, cy + 7, 2, false);
+    c.drawLine(cx - 9, cy + 9, cx + 9, cy - 9, 5, true);  // crossed out
+    c.drawLine(cx - 9, cy + 9, cx + 9, cy - 9, 2, false);
+    return 2 * r + 4;
+  }
   void renderFooter(ToolsCanvas& c) {
     // The footer: where you are, on a plate the page shows through around.
     const int fy = c.height() - epubui::FOOT_H;
@@ -5076,7 +5132,16 @@ class EpubTool : public ToolApp {
       snprintf(pos, sizeof(pos), "p %d/%d", _page + 1, _chapterPages);
     else
       snprintf(pos, sizeof(pos), "p %d", _page + 1);
-    const int pw = c.textWidth(pos, TS_MED);
+    int pw = c.textWidth(pos, TS_MED);
+    if (_syncMark) {
+      // d65: a tag before the page number until a sync goes through.
+      const int tw = syncTag(c, c.width() - 16 - pw - 10, fy + 14 + (c.textHeight(TS_MED) + 28) / 2);
+      const int posW = pw;
+      pw += tw + 10;
+      c.textClipped(16, fy + 14, c.width() - 32 - pw - 12, _chapName[0] ? _chapName : _books[_cur].title, TS_MED, true, true);
+      c.text(c.width() - 16 - posW, fy + 14, pos, TS_MED, true);
+      return;
+    }
     // The chapter, by name. It used to be "ch 14/21" -- a SPINE index and a
     // spine count, so a book open at Chapter 7 read "ch 14/21" while the panel
     // beside it said "Chapter 7: Friends". The book's own title takes the space

@@ -6353,6 +6353,44 @@ int main() {
                  et->hostSyncStage(), kosync::g_server.gets - getsWas, et->hostMenu());
           abort();
         }
+        // d65 (owner): an open whose sync fails says so -- a banner a tap
+        // closes (and only closes), then a tag in the footer until it works.
+        {
+          kosync::g_server.fail = kosync::Result::NetworkError;
+          toybox.onTap(40, 20);  // close (its sync fails too, quietly)
+          et->hostOpen(cur);
+          toybox.tick();
+          if (!et->hostSyncBanner() || !et->hostSyncMark()) {
+            printf("AUTO FAIL: a failed open sync showed no banner (%d) or mark (%d)\n", et->hostSyncBanner(),
+                   et->hostSyncMark());
+            abort();
+          }
+          g_dumpEnabled = true;
+          setScreen("tool_epub_sync_notsynced_banner");
+          stickyHost.refresh(false);
+          const int pageWas = et->hostPage();
+          toybox.onTap(400, 400);  // closes the banner, does not turn the page
+          setScreen("tool_epub_sync_notsynced_mark");
+          stickyHost.refresh(false);
+          toybox.onTap(240, 400);  // the middle: the footer, with the tag before the page number
+          setScreen("tool_epub_sync_notsynced_footer");
+          stickyHost.refresh(false);
+          toybox.onTap(240, 400);
+          g_dumpEnabled = false;
+          if (et->hostSyncBanner() || !et->hostSyncMark() || et->hostPage() != pageWas) {
+            printf("AUTO FAIL: the banner's tap did more than close it\n");
+            abort();
+          }
+          kosync::g_server.fail = kosync::Result::Ok;
+          toybox.onTap(40, 20);
+          et->hostOpen(cur);
+          toybox.tick();
+          if (et->hostSyncBanner() || et->hostSyncMark()) {
+            printf("AUTO FAIL: a sync that worked left the not-synced mark\n");
+            abort();
+          }
+          printf("not-synced banner ok (once, a tap closes it, the mark stays until a sync works)\n");
+        }
         putsWas = kosync::g_server.puts;
         g_dumpEnabled = true;
         setScreen("tool_epub_sync_sleeping");
