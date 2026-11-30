@@ -632,6 +632,9 @@ class EpubTool : public ToolApp {
     restyle();
   }
   void hostGoto(int spine, uint32_t off) { gotoPlace(spine, off); }
+  void hostJump(int spine, uint32_t off) { jumpTo(spine, off); }
+  int hostSpineCount() const { return _book.spineCount(); }
+  const char* hostBookFile() const { return _cur >= 0 ? _books[_cur].file : ""; }
   int hostSpine() const { return _spine; }
   int hostPage() const { return _page; }
   uint32_t hostPageOffset() const { return curOffset(); }
@@ -681,7 +684,6 @@ class EpubTool : public ToolApp {
     epubart::paths(_books[_cur].file, entry, r->usize, part, g2, b1, cap);
     return true;
   }
-  const char* hostBookFile() const { return _cur >= 0 ? _books[_cur].file : ""; }
   int hostMenu() const { return (int)_menu; }
   bool hostPicking() const { return _picking; }
   const char* hostPhrase() const { return _phrase; }
@@ -1161,6 +1163,10 @@ class EpubTool : public ToolApp {
   void saveProgress() {
     _saveDue = 0;
     flushPages();
+    // d67 (owner: read to 100% via a sync jump and it didn't count): the
+    // place is saved after every way of moving -- turns, a sync's "Jump
+    // there", the contents, a bookmark -- so past 90% counts here, once.
+    if (_open && _cur >= 0 && bookFraction() >= FINISHED_AT) noteFinished();
     if (_cur < 0 || _page >= _lutN) return;
     epubc::Progress p;
     p.spine = (uint16_t)_spine;

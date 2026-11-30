@@ -6400,6 +6400,27 @@ int main() {
           }
           printf("not-synced banner ok (once, a tap closes it, the mark stays until a sync works)\n");
         }
+        // d67 (owner): reaching the end by a jump (a sync's "Jump there", the
+        // contents, a bookmark) counts the book as read, like page turns do.
+        {
+          Preferences& pr = stickyHost.prefs();
+          int ty = 0, tm = 0, td = 0;
+          stickyHost.clockDate(ty, tm, td);
+          for (const char* k : {"bf_year", "bf_n", "bf_list"}) pr.remove(k);
+          et->hostJump(et->hostSpineCount() - 1, 0x7fffffff);
+          if (homestyle::finished(pr, ty) != 1) {
+            printf("TODAY FAIL: a jump to the end did not count the book (%d)\n", homestyle::finished(pr, ty));
+            abort();
+          }
+          et->hostJump(et->hostSpineCount() - 1, 0x7fffffff);
+          if (homestyle::finished(pr, ty) != 1) {
+            printf("TODAY FAIL: the same book counted twice\n");
+            abort();
+          }
+          et->hostJump(0, 0);
+          for (const char* k : {"bf_year", "bf_n", "bf_list"}) pr.remove(k);
+          printf("books read ok (a jump to the end counts, once)\n");
+        }
         putsWas = kosync::g_server.puts;
         g_dumpEnabled = true;
         setScreen("tool_epub_sync_sleeping");
