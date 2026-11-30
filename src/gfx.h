@@ -91,6 +91,17 @@ extern Overflow g_overflow[64];
 extern int g_overflowCount;
 extern const char* g_overflowScreen;
 extern char g_overflowScreens[64][40];
+// Host-only layout audit (30 Nov): every string drawn since the frame was
+// cleared or faded, so the harness can find two strings drawn over each other.
+struct TextBox {
+  int x, y, w, h;
+  char s[48];
+};
+extern TextBox g_boxes[1024];
+extern int g_boxN;
+inline void boxReset() { g_boxN = 0; }
+// A filled rectangle hides what it covers: those strings are no longer on show.
+void boxCover(int x, int y, int w, int h);
 #endif
 
 }  // namespace gfx

@@ -103,7 +103,7 @@ class Portal {
     WiFi.mode(WIFI_AP);
     if (!WiFi.softAP(_ssid, _pass)) {
       // Straight after a home Wi-Fi attempt the radio can still be on its way
-      // down (owner, 27 Nov: Notes said "could not start wifi" after trying
+      // down (owner, 27 Nov: Notes said "could not start Wi-Fi" after trying
       // home). Let it settle, then once more.
       WiFi.mode(WIFI_OFF);
       delay(400);

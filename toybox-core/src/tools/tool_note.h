@@ -738,7 +738,7 @@ class NoteTool : public ToolApp {
     if (_net.home()) {
       static const importui::Words W{"Scan to write on your phone",
                                      {"Type or dictate on the phone.", "Tap Send - it lands here.",
-                                      "Edits on the phone replace this copy."}};
+                                      "Phone edits replace this copy."}};
       return importui::draw(c, _net, false, W, nullptr);
     }
 
@@ -749,7 +749,7 @@ class NoteTool : public ToolApp {
     using importui::QR_SIZE;
     using importui::QR_Y;
     static const char* const kSteps[3] = {"Type or dictate on the phone.", "Tap Send - it lands here.",
-                                          "Edits on the phone replace this copy."};
+                                          "Phone edits replace this copy."};
     char buf[64];
     if (_altQr) {
       importui::drawQr(c, _net.url());
@@ -884,8 +884,9 @@ class NoteTool : public ToolApp {
       // Owner, 27 Nov: the reader's way. The note turns with the device by
       // itself; a black plate at the top says turn it, then tap to lock, and a
       // tap anywhere keeps the angle it is at. d37 (owner): no size button
-      // here -- nothing on the note but the plate.
-      rmenu::drawLockPlate(c);
+      // here -- nothing on the note but the plate. d75: at the foot, off the
+      // note's title.
+      rmenu::drawLockPlate(c, true);
       return;
     }
     const TRect a = orientSizeRect(c.width(), c.height());

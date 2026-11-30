@@ -47,6 +47,19 @@ void noteOverflow(int x, int w, int scale, const char* s) {
   g_overflow[g_overflowCount].scale = scale;
   g_overflowCount++;
 }
+TextBox g_boxes[1024];
+int g_boxN = 0;
+void boxCover(int x, int y, int w, int h) {
+  int k = 0;
+  for (int i = 0; i < g_boxN; i++) {
+    const TextBox& b = g_boxes[i];
+    const int ix = (b.x + b.w < x + w ? b.x + b.w : x + w) - (b.x > x ? b.x : x);
+    const int iy = (b.y + b.h < y + h ? b.y + b.h : y + h) - (b.y > y ? b.y : y);
+    const bool hidden = ix > 0 && iy > 0 && ix * iy * 2 >= b.w * b.h;
+    if (!hidden) g_boxes[k++] = b;
+  }
+  g_boxN = k;
+}
 }  // namespace gfx
 #endif
 
@@ -589,6 +602,14 @@ int drawText(int x, int y, const char* s, int scale, uint8_t color, bool bold, i
     // Against the live panel width, not the portrait constant: the pinned note
     // rotates, and text that fits an 800 px landscape is not an overflow.
     if (s[0] && (x < 0 || x + w > epd.logicalW())) noteOverflow(x, w, scale, s);
+    if (s[0] && w > 0 && g_boxN < 1024) {
+      TextBox& b = g_boxes[g_boxN++];
+      b.x = x;
+      b.y = y;
+      b.w = w;
+      b.h = textHeight(scale);
+      snprintf(b.s, sizeof(b.s), "%s", s);
+    }
   }
 #endif
   const UiFont* f = faceFor(scale, bold);

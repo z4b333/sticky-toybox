@@ -46,9 +46,9 @@ inline void renderSwitch(ToolsCanvas& c, kosync::Use from) {
     go = "Turn off";
   } else {
     snprintf(title, sizeof(title), "Sync with %s?", useName(to));
-    if (from != kosync::Use::Off) snprintf(l1, sizeof(l1), "%s keeps its last progress, unchanged", useName(from));
+    if (from != kosync::Use::Off) snprintf(l1, sizeof(l1), "%s keeps its progress, unchanged", useName(from));
     else snprintf(l1, sizeof(l1), "Nothing on either server changes now");
-    snprintf(l2, sizeof(l2), "Your progress goes to %s from now on", useName(to));
+    snprintf(l2, sizeof(l2), "Progress goes to %s from now on", useName(to));
     if (to == kosync::Use::KOReader) snprintf(l3, sizeof(l3), "Highlights stay with Readest");
     else snprintf(l3, sizeof(l3), "Further on there? You'll be asked");
   }
@@ -95,8 +95,8 @@ inline constexpr Row kRows[ROWS] = {
     {rhl::K_POS, "Reading position", nullptr},
     {rhl::K_HL, "Highlights", "deleted on one side, gone on both"},
     {rhl::K_AUTO, "Auto sync", "off: only the Sync button"},
-    {rhl::K_OPEN, "When a book opens", "gets your progress and new highlights"},
-    {rhl::K_CLOSE, "When a book closes or it sleeps", "sends your progress and highlights"},
+    {rhl::K_OPEN, "When a book opens", "gets progress and new highlights"},
+    {rhl::K_CLOSE, "When a book closes or it sleeps", "sends progress and highlights"},
 };
 
 inline void head(ToolsCanvas& c, int y, const char* label, const char* right) {

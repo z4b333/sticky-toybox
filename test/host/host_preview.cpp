@@ -209,8 +209,12 @@ bool Epd::begin() {
   _panelOk = true;  // the fake panel is always listening
   return true;
 }
-void Epd::clear(bool white) { memset(_fb, white ? 0xFF : 0x00, EPD_BUF_SIZE); }
+void Epd::clear(bool white) {
+  memset(_fb, white ? 0xFF : 0x00, EPD_BUF_SIZE);
+  gfx::boxReset();
+}
 void Epd::dim(uint8_t level) {
+  gfx::boxReset();  // what was there is now the faded page behind
   // A set bit is white, so this takes ink away and leaves the rest as it was.
   // The steps are how much survives: everything, three quarters, a half, a
   // quarter. Which one suits is taste -- a picture wants the page faint behind
@@ -268,6 +272,7 @@ void Epd::drawPixel(int x, int y, uint8_t color) {
     *p &= ~mask;
 }
 void Epd::fillRect(int x, int y, int w, int h, uint8_t color) {
+  if (w > 8 && h > 8) gfx::boxCover(x, y, w, h);
   for (int yy = y; yy < y + h; yy++)
     for (int xx = x; xx < x + w; xx++) drawPixel(xx, yy, color);
 }
@@ -352,8 +357,33 @@ void Epd::drawCircle(int cx, int cy, int r, uint8_t color, int thickness) {
 // the page it leads to lies down.
 static int* g_rotWatch = nullptr;
 
+// Layout audit (30 Nov): strings drawn over each other in the frame about to
+// be written, listed with the frame's name at the end of the run.
+static FILE* g_audit = nullptr;
+static void auditFrame(const char* name) {
+  if (!g_audit) g_audit = fopen(getenv("TOYBOX_FACE") ? "audit_prompt.txt" : "audit_noto.txt", "w");
+  for (int i = 0; i < gfx::g_boxN; i++)
+    for (int j = i + 1; j < gfx::g_boxN; j++) {
+      const gfx::TextBox &a = gfx::g_boxes[i], &b = gfx::g_boxes[j];
+      const int ix = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x);
+      const int iy = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
+      if (ix <= 2 || iy <= 4) continue;
+      if (a.x == b.x && a.y == b.y && strcmp(a.s, b.s) == 0) continue;  // drawn twice, same place
+      const int small = std::min(a.w * a.h, b.w * b.h);
+      if (ix * iy * 10 < small) continue;  // a corner kiss, not a collision
+      fprintf(g_audit, "OVERLAP %s | \"%s\" (%d,%d %dx%d) x \"%s\" (%d,%d %dx%d)\n", name, a.s, a.x, a.y, a.w,
+              a.h, b.s, b.x, b.y, b.w, b.h);
+    }
+  fflush(g_audit);
+}
+static void clipHook(const char* s, int maxW) {
+  if (!g_audit) g_audit = fopen(getenv("TOYBOX_FACE") ? "audit_prompt.txt" : "audit_noto.txt", "w");
+  fprintf(g_audit, "CLIP %s | \"%.60s\" in %d\n", g_dumpName, s, maxW);
+}
+
 static void dumpFrame(const uint8_t* fb) {
   if (!g_dumpEnabled) return;
+  auditFrame(g_dumpName);
   g_screenPainted = true;
   char name[128];
   snprintf(name, sizeof(name), "preview_%02d_%s.pgm", g_dumpCounter++, g_dumpName);
@@ -2159,6 +2189,7 @@ static void quietTap(int x, int y) {
 static std::string g_syncedBook;  // the book the sync guard synced
 
 int main() {
+  g_clipHook = clipHook;
   // The common CJK sets left the app for the base_font partition (a TFP2
   // pack, tools/tfp2.py). The device maps that partition at boot; here it goes
   // in as a /fonts file before anything draws. Without it every Chinese,

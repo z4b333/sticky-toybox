@@ -189,7 +189,7 @@ inline const char* describe(Result r) {
   switch (r) {
     case Result::Ok: return "updated";
     case Result::NoWifiSaved: return "save your home Wi-Fi first (Settings > Clock)";
-    case Result::NoCity: return "set a location first: More > Weather location";
+    case Result::NoCity: return "set a location: More > Weather location";
     case Result::NoNetwork: return "the home Wi-Fi did not answer";
     case Result::UnknownCity: return "that location was not found - check the name";
     default: return "the weather service did not answer";

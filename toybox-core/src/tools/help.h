@@ -59,9 +59,19 @@ inline void footer(ToolsCanvas& c, const TRect& ok, const TRect& sw, const char*
                    const char* way_back) {
   const int W = c.width();
   const int sy = sw.y + (sw.h - 34) / 2;
-  c.text(sw.x + 20, sw.y + 12, "Don't show this again", TS_MED, true);
-  c.text(sw.x + 20, sw.y + 12 + c.textHeight(TS_MED) + 2, way_back, TS_SMALL, true);
   const int sx = sw.x + sw.w - 20 - 68;
+  // d75: the words stop short of the switch. On the landscape card in a wider
+  // face "More > How to play brings this back" reached under it; the place to
+  // look is the part worth keeping.
+  const int room = sx - 12 - (sw.x + 20);
+  c.textClipped(sw.x + 20, sw.y + 12, room, "Don't show this again", TS_MED, true);
+  char back[64];
+  snprintf(back, sizeof(back), "%s", way_back);
+  if (c.textWidth(back, TS_SMALL) > room) {
+    char* cut = strstr(back, " brings this back");
+    if (cut) *cut = 0;
+  }
+  c.textClipped(sw.x + 20, sw.y + 12 + c.textHeight(TS_MED) + 2, room, back, TS_SMALL, true);
   if (g_never) c.fillRect(sx, sy, 68, 34, true);
   else c.drawRect(sx, sy, 68, 34, 2, true);
   c.fillRect(g_never ? sx + 68 - 32 : sx + 4, sy + 4, 28, 26, !g_never);
@@ -475,8 +485,8 @@ inline constexpr Text CLIMATE{{
     "warm it feels.",
     "",
     "The Sticky runs a little",
-    "warm: More > Offset trims",
-    "it.",
+    "warm; More > Offset",
+    "corrects it.",
     "",
     "For the weather outside:",
     "More > Weather location sets",

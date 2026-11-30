@@ -31,8 +31,14 @@ inline void bar(ToolsHost& h, ToolsCanvas& c, const char* title, const char* cor
   chrome2::moreDots(c, w - HELP_W / 2, TOPBAR_H / 2);
   if (corner && corner[0]) {
     const int cw = c.textWidth(corner, TS_SMALL);
-    // Right-aligned against the dots, and only if it stays clear of the title.
-    if (cw <= BACK_W - 12)
+    // Right-aligned against the dots, and only if it stays clear of the title
+    // (d75: measured against the title as drawn -- in Prompt "FOUR IN A ROW"
+    // reached "2 players").
+    const int room = w - 2 * BACK_W - 8;
+    int tw = c.textTrackedWidth(title, TS_MED, true, 2);
+    if (tw > room) tw = room;
+    const int titleRight = w / 2 + tw / 2;
+    if (cw <= BACK_W - 12 && w - HELP_W - cw >= titleRight + 8)
       c.text(w - HELP_W - cw, (TOPBAR_H - c.textHeight(TS_SMALL)) / 2, corner, TS_SMALL, true);
   }
 }

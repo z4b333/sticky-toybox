@@ -63,6 +63,19 @@ const char* const kPlaceFile = "/toybox.pos";  // the old name, in the old folde
 // at fifteen characters the day names arrived. "Chapter 7: Frie".
 constexpr int PLACE_FILE_MAX = 16 + (int)sizeof(EpubMeta::place);
 
+// A book's name from its file: the extension off, and three dots where a long
+// name had to be cut (d75), so a cut title never ends halfway through a word
+// with nothing to say so.
+void titleFromName(const char* bare, char* out, size_t cap) {
+  const char* dot = strrchr(bare, '.');
+  const size_t len = dot ? (size_t)(dot - bare) : strlen(bare);
+  if (len < cap) {
+    snprintf(out, cap, "%.*s", (int)len, bare);
+    return;
+  }
+  snprintf(out, cap, "%.*s...", (int)(cap - 4), bare);
+}
+
 bool parsePlace(const char* text, int n, EpubMeta& m) {
   int f = 0, start = 0, page = 0, pages = 0;
   for (int i = 0; i <= n; i++) {
@@ -473,16 +486,17 @@ int epubList(EpubMeta* out, int max, const char* dir) {
   const bool top = strcmp(dir, "/books") == 0;
   const char* files[3] = {"/books/wind.epub", kFakeLongPath, "/books/Uketsu/strange-houses.epub"};
   // The middle title is what the DEVICE would derive -- the bare filename
-  // minus its extension, cut to the 40 bytes the field holds. It used to read
+  // minus its extension, cut to the 60 bytes the field holds, with dots (d75). It used to read
   // "the long-named book", which is short, and a short title is precisely
   // what let a footer that could not fit a long one reach hardware.
-  const char* titles[3] = {"wind", "A Book With The Kind Of Very Long Releas", "Strange Houses"};
+  const char* titles[3] = {"wind", "(from the file name)", "Strange Houses"};
   for (int i = 0; i < 3 && n < max; i++) {
     // The first two sit loose at the top level; the third is inside a series.
     if ((i < 2) != top) continue;
     EpubMeta m{};
     strncpy(m.file, files[i], sizeof(m.file) - 1);
-    strncpy(m.title, titles[i], sizeof(m.title) - 1);
+    if (i == 1) titleFromName(strrchr(files[i], '/') + 1, m.title, sizeof(m.title));
+    else strncpy(m.title, titles[i], sizeof(m.title) - 1);
     // The book's folder first; the old folders for a book not moved yet.
     char pos[bstore::PATH_CAP], place[160];
     bstore::file(m.file, "position.bin", pos, sizeof(pos));
@@ -528,7 +542,7 @@ int epubList(EpubMeta* out, int max, const char* dir) {
     EpubMeta m{};
     strncpy(m.file, b.c_str(), sizeof(m.file) - 1);
     const char* bare = sl + 1;
-    snprintf(m.title, sizeof(m.title), "%.*s", (int)(strrchr(bare, '.') - bare), bare);
+    titleFromName(bare, m.title, sizeof(m.title));
     char pos[bstore::PATH_CAP];
     bstore::file(m.file, "position.bin", pos, sizeof(pos));
     for (const FakeSide& s : g_side)
@@ -1638,9 +1652,7 @@ int epubList(EpubMeta* out, int max, const char* dir) {
       // progress directory); leaving the book off the list beats listing a
       // name that only fails when tapped.
       if (need >= (int)sizeof(m.file)) continue;
-      strncpy(m.title, bare, sizeof(m.title) - 1);
-      char* dot = strrchr(m.title, '.');
-      if (dot) *dot = 0;
+      titleFromName(bare, m.title, sizeof(m.title));
       // Whether this book was started: its folder's position, or -- for a
       // book not opened since v2 moved it there -- one of the old folders.
       char pos[bstore::PATH_CAP];

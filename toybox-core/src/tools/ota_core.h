@@ -432,9 +432,9 @@ enum class Err : uint8_t {
 inline const char* describe(Err e) {
   switch (e) {
     case Err::Ok: return "done";
-    case Err::NoWifiSaved: return "no home wifi saved";
-    case Err::WifiNotFound: return "home wifi not found";
-    case Err::WifiRefused: return "wifi password refused";
+    case Err::NoWifiSaved: return "no home Wi-Fi saved";
+    case Err::WifiNotFound: return "home Wi-Fi not found";
+    case Err::WifiRefused: return "Wi-Fi password refused";
     case Err::NoAnswer: return "the update site did not answer";
     case Err::NoUpdateFile: return "no update information there";
     case Err::Download: return "the download stopped";

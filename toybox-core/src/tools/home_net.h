@@ -171,11 +171,11 @@ enum class Result : uint8_t {
 inline const char* describe(Result r) {
   switch (r) {
     case Result::Ok: return "the clock is set";
-    case Result::NoWifiSaved: return "no home wifi saved";
+    case Result::NoWifiSaved: return "no home Wi-Fi saved";
     case Result::NoTzSaved: return "no time zone saved";
-    case Result::NotFound: return "home wifi not found";
-    case Result::Refused: return "wifi password refused";
-    case Result::NoInternet: return "no internet on that wifi";
+    case Result::NotFound: return "home Wi-Fi not found";
+    case Result::Refused: return "Wi-Fi password refused";
+    case Result::NoInternet: return "no internet on that Wi-Fi";
     case Result::ClockRefused: return "the clock chip did not keep it";
     case Result::Airplane: return "airplane mode is on";
   }

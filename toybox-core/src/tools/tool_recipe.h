@@ -925,18 +925,15 @@ class RecipeTool : public ToolApp {
 
   void renderHelp(ToolsCanvas& c) {
     static const help::Text t{{
-                                  "Recipes come from two places.",
-                                  "",
-                                  "Save a recipe page's hidden",
-                                  "JSON (schema.org - nearly",
-                                  "every site embeds it) as a",
-                                  ".json file in /recipes on",
-                                  "the SD card...",
-                                  "",
-                                  "...or Add from your phone",
-                                  "and paste the page there.",
+                                  "Add from your phone: paste",
+                                  "a recipe's link, or its words",
+                                  "(a PDF works too), or type",
+                                  "it in. Or put .json files in",
+                                  "/recipes on the card.",
                                   "",
                                   "Tick, then Start cooking.",
+                                  "A step that names a time",
+                                  "offers a timer.",
                               },
                               false,
                               11};

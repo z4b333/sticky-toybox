@@ -777,7 +777,7 @@ void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
   char buf[72];
 
   if (!_filesOk) {
-    c.textCentered(SCREEN_W / 2, 320, "could not start wifi", TS_LARGE, true, true);
+    c.textCentered(SCREEN_W / 2, 320, "could not start Wi-Fi", TS_LARGE, true, true);
     c.button(filesDoneRect().x, filesDoneRect().y, filesDoneRect().w, filesDoneRect().h, "Back",
              true, TS_LARGE);
     return;
@@ -1153,21 +1153,21 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
       const char* hint = "";
       switch (_netResult) {
         case homenet::Result::NotFound: hint = "is the router on and in range?"; break;
-        case homenet::Result::Refused: hint = "save the wifi again from the phone"; break;
-        case homenet::Result::NoInternet: hint = "the wifi works; the internet did not"; break;
+        case homenet::Result::Refused: hint = "check it: Settings > Home Wi-Fi"; break;
+        case homenet::Result::NoInternet: hint = "the Wi-Fi works; the internet did not"; break;
         case homenet::Result::ClockRefused: hint = "restart the device and try again"; break;
         default: hint = "set it from the phone once first"; break;
       }
       c.textCentered(SCREEN_W / 2, 300, hint, TS_MED, true);
     }
-    c.textCentered(SCREEN_W / 2, 440, "the wifi is off again", TS_SMALL, true);
+    c.textCentered(SCREEN_W / 2, 440, "the Wi-Fi is off again", TS_SMALL, true);
     const TRect d = clockDoneRect();
     c.button(d.x, d.y, d.w, d.h, "Done", true, TS_LARGE);
     return;
   }
 
   if (!_clockOk) {
-    c.textCentered(SCREEN_W / 2, 320, "could not start wifi", TS_LARGE, true, true);
+    c.textCentered(SCREEN_W / 2, 320, "could not start Wi-Fi", TS_LARGE, true, true);
     const TRect d = clockDoneRect();
     c.button(d.x, d.y, d.w, d.h, "Back", true, TS_LARGE);
     return;
@@ -1231,14 +1231,14 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     if (_clock.wifiSaved()) {
       char name[homenet::SSID_MAX];
       homenet::wifiName(host.prefs(), name, sizeof(name));
-      snprintf(buf, sizeof(buf), "home wifi saved: %s", name);
+      snprintf(buf, sizeof(buf), "home Wi-Fi saved: %s", name);
       c.textCentered(SCREEN_W / 2, 430, buf, TS_SMALL, true);
       c.textCentered(SCREEN_W / 2, 458, "next time, the clock can come", TS_SMALL, true);
       c.textCentered(SCREEN_W / 2, 486, "from the internet instead", TS_SMALL, true);
     } else {
       c.textCentered(SCREEN_W / 2, 430, "The time zone came with it. Somewhere", TS_SMALL, true);
-      c.textCentered(SCREEN_W / 2, 458, "else one day? Send again, or save a", TS_SMALL, true);
-      c.textCentered(SCREEN_W / 2, 486, "home wifi on the phone's page.", TS_SMALL, true);
+      c.textCentered(SCREEN_W / 2, 458, "else one day? Send again, or save your", TS_SMALL, true);
+      c.textCentered(SCREEN_W / 2, 486, "Wi-Fi: Settings > Home Wi-Fi.", TS_SMALL, true);
     }
     c.textCentered(SCREEN_W / 2, CLOCK_BIG_Y, "it keeps time on its own from now on,", TS_SMALL,
                    true);
@@ -2556,10 +2556,10 @@ bool SettingsScreen::onTap(ToolsHost& host, int x, int y) {
 namespace {
 const char* upHint(ota::Err e) {
   switch (e) {
-    case ota::Err::NoWifiSaved: return "save a home wifi first: Settings > Clock";
+    case ota::Err::NoWifiSaved: return "save one first: Settings > Home Wi-Fi";
     case ota::Err::WifiNotFound: return "is the router on and in range?";
-    case ota::Err::WifiRefused: return "save the wifi again from the phone";
-    case ota::Err::NoAnswer: return "the wifi works; the internet did not";
+    case ota::Err::WifiRefused: return "check it: Settings > Home Wi-Fi";
+    case ota::Err::NoAnswer: return "the Wi-Fi works; the internet did not";
     case ota::Err::NoUpdateFile: return "try again later, or update from the website";
     case ota::Err::Download: return "move closer to the router and try again";
     case ota::Err::Mismatch: return "a damaged download; try again";
@@ -2647,7 +2647,7 @@ void SettingsScreen::renderUpdate(ToolsHost& host, ToolsCanvas& c) {
       c.textCentered(SCREEN_W / 2, 120, "NOT CHECKED", TS_MED, true, true);
       c.textCentered(SCREEN_W / 2, 220, ota::describe(_upErr), TS_LARGE, true);
       c.textCentered(SCREEN_W / 2, 300, upHint(_upErr), TS_MED, true);
-      c.textCentered(SCREEN_W / 2, 440, "the wifi is off again", TS_SMALL, true);
+      c.textCentered(SCREEN_W / 2, 440, "the Wi-Fi is off again", TS_SMALL, true);
       c.button(dn.x, dn.y, dn.w, dn.h, "Done", true, TS_LARGE);
       return;
     }
@@ -2656,7 +2656,7 @@ void SettingsScreen::renderUpdate(ToolsHost& host, ToolsCanvas& c) {
       c.textCentered(SCREEN_W / 2, 220, d ? d->version() : r.version, TS_LARGE, true, true);
       snprintf(buf, sizeof(buf), "the newest on the site is %s", r.version);
       c.textCentered(SCREEN_W / 2, 300, buf, TS_SMALL, true);
-      c.textCentered(SCREEN_W / 2, 440, "the wifi is off again", TS_SMALL, true);
+      c.textCentered(SCREEN_W / 2, 440, "the Wi-Fi is off again", TS_SMALL, true);
       c.button(dn.x, dn.y, dn.w, dn.h, "Done", true, TS_LARGE);
       return;
     }
@@ -2678,7 +2678,7 @@ void SettingsScreen::renderUpdate(ToolsHost& host, ToolsCanvas& c) {
     snprintf(buf, sizeof(buf), "now: %s", d ? d->version() : "");
     c.textCentered(SCREEN_W / 2, 336, buf, TS_SMALL, true);
     c.fillRect(48, 392, SCREEN_W - 96, 1, true);
-    c.textCentered(SCREEN_W / 2, 420, "about a minute, over the home wifi", TS_SMALL, true);
+    c.textCentered(SCREEN_W / 2, 420, "about a minute, over the home Wi-Fi", TS_SMALL, true);
     c.textCentered(SCREEN_W / 2, 448, "notes, books and settings stay", TS_SMALL, true);
     c.textCentered(SCREEN_W / 2, 476, "if it will not start, it goes back by itself", TS_SMALL, true);
     const int bat = host.batteryPercent();
@@ -2839,7 +2839,7 @@ void SettingsScreen::renderUpdate(ToolsHost& host, ToolsCanvas& c) {
     if (_upStage == 6 || !l || l->phase == ota::Lan::Joining) {
       c.textCentered(SCREEN_W / 2, 260, "CONNECTING", TS_MED, true, true);
       c.textCentered(SCREEN_W / 2, 320, _netName, TS_LARGE, true);
-      c.textCentered(SCREEN_W / 2, 400, "joining the home wifi", TS_MED, true);
+      c.textCentered(SCREEN_W / 2, 400, "joining the home Wi-Fi", TS_MED, true);
       return;
     }
     switch (l->phase) {
@@ -2871,7 +2871,7 @@ void SettingsScreen::renderUpdate(ToolsHost& host, ToolsCanvas& c) {
         break;
     }
     c.textCentered(SCREEN_W / 2, 64, "FROM A COMPUTER", TS_MED, true, true);
-    c.textCentered(SCREEN_W / 2, 100, "on the same wifi, open", TS_SMALL, true);
+    c.textCentered(SCREEN_W / 2, 100, "on the same Wi-Fi, open", TS_SMALL, true);
     c.textCentered(SCREEN_W / 2, 132, "toybox.local", TS_LARGE, true, true);
     snprintf(buf, sizeof(buf), "or http://%s", l->ip);
     c.textCentered(SCREEN_W / 2, 176, buf, TS_SMALL, true);
@@ -3021,7 +3021,7 @@ bool SettingsScreen::tapUpdate(ToolsHost& host, int x, int y) {
   if (updCheckRect().hit(x, y)) {
     if (!homenet::haveWifi(host.prefs())) {
       host.beep(2);
-      _note = "save a home wifi from the phone first";
+      _note = "no home Wi-Fi: Settings > Home Wi-Fi";
       return true;
     }
     host.beep(1);
@@ -3042,7 +3042,7 @@ bool SettingsScreen::tapUpdate(ToolsHost& host, int x, int y) {
   if (updLanRect().hit(x, y)) {
     if (!homenet::haveWifi(host.prefs())) {
       host.beep(2);
-      _note = "save a home wifi from the phone first";
+      _note = "no home Wi-Fi: Settings > Home Wi-Fi";
       return true;
     }
     host.beep(1);
@@ -3250,7 +3250,7 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
       "Tap one to hear it.",
       "For the clock, sync and updates.",
       "For Climate's outdoor weather.",
-      "Sync your reading progress with Readest or KOReader."};
+      "Sync progress with Readest or KOReader."};
   const TSize tts = c.textWidth(kTitle[step], TS_LARGE, true) <= SCREEN_W - 32 ? TS_LARGE : TS_MED;
   c.text(16, SU_TITLE_Y, kTitle[step], tts, true, true);
   c.text(16, SU_TITLE_Y + c.textHeight(TS_LARGE) + 6, kSub[step], TS_SMALL, true);
@@ -3413,7 +3413,7 @@ void SettingsScreen::renderSkipAsk(ToolsCanvas& c, int step) {
   const char* l1 = "These won't work without it:";
   const char* l2 = step == SU_WIFI    ? "the clock from the internet, reading"
                    : step == SU_PLACE ? "the outdoor weather in Climate"
-                                      : "your reading progress synced with other readers";
+                                      : "your progress synced with other readers";
   const char* l3 = step == SU_WIFI    ? "sync, the weather and updates."
                    : step == SU_PLACE ? "and on the charging dashboard."
                                       : "(Readest or KOReader).";

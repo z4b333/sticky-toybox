@@ -41,6 +41,11 @@ inline TSize scriptFloor(const char* s, TSize sz) {
   return sz;
 }
 
+#ifdef TOYBOX_HOST
+// Host-only: told about every string textClipped had to shorten.
+inline void (*g_clipHook)(const char* s, int maxW) = nullptr;
+#endif
+
 class ToolsCanvas {
  public:
   virtual ~ToolsCanvas() = default;
@@ -164,6 +169,9 @@ class ToolsCanvas {
       text(x, y, s, sz, black, bold);
       return;
     }
+#ifdef TOYBOX_HOST
+    if (g_clipHook) g_clipHook(s, maxW);  // the harness lists every cut string
+#endif
     const int dots = textWidth("...", sz, bold);
     char buf[192];
     int n = 0;

@@ -809,7 +809,7 @@ void HubScreen::render(ToolsHost& host, ToolsCanvas& c) {
     // A blank home says how to make it not blank. Small, centred, and gone the
     // moment a picture arrives.
     c.textCentered(SCREEN_W / 2, 380, "this screen can show a picture", TS_MED, true);
-    c.textCentered(SCREEN_W / 2, 412, "settings > wallpaper", TS_SMALL, true);
+    c.textCentered(SCREEN_W / 2, 412, "Settings > Wallpaper", TS_SMALL, true);
   }
 
   // The dock: the one part of home that answers touch. No bar behind it --

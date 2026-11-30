@@ -201,7 +201,7 @@ inline void temp(ToolsCanvas& c, int x, int y, int deciC, bool f, int maxW, int 
 
 inline const char* battLabel(const Info& in) {
   switch (in.batt) {
-    case B_HELD: return "Held at 80% \xc2\xb7 battery care";
+    case B_HELD: return "Held at 80%";
     case B_FULL: return "Full";
     case B_USB: return "On USB power";
     default: return "Charging";

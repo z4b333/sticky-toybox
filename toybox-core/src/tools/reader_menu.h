@@ -362,8 +362,10 @@ inline TRect moreCorner(int w) { return {w - 110, 0, 110, 60}; }
 // d37 (owner): it says the first half too -- turn it the way you like -- with
 // a turning arrow, so the plate explains itself. Notes and the reader share it.
 inline TRect lockPlate(int w) { return {w / 2 - 190, 0, 380, 44}; }
-inline void drawLockPlate(ToolsCanvas& c) {
-  const TRect r = lockPlate(c.width());
+// d75: a pinned note keeps its title at the top, so its plate sits at the foot.
+inline TRect lockPlateLow(int w, int h) { return {0, h - 44, w, 44}; }  // the full foot: it covers the battery line whole
+inline void drawLockPlate(ToolsCanvas& c, bool low = false) {
+  const TRect r = low ? lockPlateLow(c.width(), c.height()) : lockPlate(c.width());
   c.fillRect(r.x, r.y, r.w, r.h, true);
   static const char* kWords = "TURN IT, THEN TAP TO LOCK";
   const int tw = c.textTrackedWidth(kWords, TS_SMALL, true, 1), iw = 24, gap = 10;

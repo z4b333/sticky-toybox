@@ -2752,7 +2752,7 @@ class EpubTool : public ToolApp {
     switch (_libStage) {
       case LIB_LOADING:
         c.textCentered(W / 2, 300, "READEST", TS_MED, true, true);
-        c.textCentered(W / 2, 350, _libWifi ? "asking for your books" : "joining the wifi", TS_MED, true);
+        c.textCentered(W / 2, 350, _libWifi ? "asking for your books" : "joining the Wi-Fi", TS_MED, true);
         return;
       case LIB_ERROR:
         c.textCentered(W / 2, 260, "NOT NOW", TS_MED, true, true);
@@ -2780,7 +2780,7 @@ class EpubTool : public ToolApp {
       case LIB_PHONE:
         c.textCentered(W / 2, 90, "SEARCH FROM YOUR PHONE", TS_MED, true, true);
         fqr::draw(c, (W - 240) / 2, 130, 240, _web.url());
-        c.textCentered(W / 2, 400, "scan with a phone on the same wifi", TS_MED, true);
+        c.textCentered(W / 2, 400, "scan with a phone on the same Wi-Fi", TS_MED, true);
         c.textCentered(W / 2, 436, _web.url(), TS_SMALL, true);
         c.textCentered(W / 2, 480, "results show here and on the phone;", TS_SMALL, true);
         c.textCentered(W / 2, 506, "the phone can ask for a download too", TS_SMALL, true);
@@ -3262,7 +3262,7 @@ class EpubTool : public ToolApp {
         c.textCentered(W / 2, 330, "your progress on this Sticky is safe", TS_SMALL, true);
         break;
     }
-    c.textCentered(W / 2, 470, "the wifi is off again", TS_SMALL, true);
+    c.textCentered(W / 2, 470, "the Wi-Fi is off again", TS_SMALL, true);
     if (kosync::haveAccount(prefs())) {
       char name[kosync::USER_MAX];
       kosync::user(prefs(), name, sizeof(name));
@@ -3334,7 +3334,7 @@ class EpubTool : public ToolApp {
                           : kosync::isReadest(prefs())    ? "Readest"
                                                           : "KOReader";
     const char* lab[6] = {"Contents", "Highlight", "Sync", "Rotation", "Settings", "Exit"};
-    const char* sub[6] = {"chapters", "add highlight", syncSub,
+    const char* sub[6] = {"chapters", "add one", syncSub,
                           _rotFollow ? "follows" : "locked",
                           "text \xc2\xb7 sync", "close book"};
     for (int i = 0; i < 6; i++) {
@@ -3353,6 +3353,14 @@ class EpubTool : public ToolApp {
   // it wider than the tile -- never over the tile's edge.
   void tileSub(ToolsCanvas& c, const TRect& t, int y, const char* s, bool ink) {
     const int room = t.w - 12;
+    // d75: "Noto Sans · normal" in a wider face keeps its first half whole
+    // rather than losing the end of both.
+    char first[48];
+    const char* dot = strstr(s, " \xc2\xb7 ");
+    if (dot && c.textWidth(s, TS_SMALL) > room) {
+      snprintf(first, sizeof(first), "%.*s", (int)(dot - s), s);
+      s = first;
+    }
     const int w = c.textWidth(s, TS_SMALL);
     if (w <= room) c.textCentered(t.x + t.w / 2, y, s, TS_SMALL, ink);
     else c.textClipped(t.x + 6, y, room, s, TS_SMALL, ink);
@@ -3405,8 +3413,7 @@ class EpubTool : public ToolApp {
           break;
       }
       c.textCentered(cx, t.y + 60, lab[i], TS_MED, true, true);
-      c.textClipped(cx - c.textWidth(sub[i], TS_SMALL) / 2 < t.x + 6 ? t.x + 6 : cx - c.textWidth(sub[i], TS_SMALL) / 2,
-                    t.y + 92, t.w - 12, sub[i], TS_SMALL, true);
+      tileSub(c, t, t.y + 92, sub[i], true);  // d75: the same fitting as More's tiles
     }
     moreFoot(c, k, pos);
   }

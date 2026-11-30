@@ -53,7 +53,7 @@ struct EpubMeta {
   // Volume 01 Seven Seas..." is 60 bytes WITH the /books/ prefix), and a
   // truncated path fails to open with no visible reason.
   char file[128];
-  char title[41];
+  char title[61];  // d75: 60, as the reader's list holds (was 40, cut long names)
   bool cont = false;  // a progress file exists for it
   bool synced = false;  // synced with Readest/KOReader at least once (book folder's "synced")
   // Where the reader stopped, in the book's own terms -- read from the small
