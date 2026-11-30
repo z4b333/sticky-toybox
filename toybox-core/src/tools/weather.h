@@ -2,7 +2,7 @@
 // reads the same).
 //
 // The place is a city name the owner types on the phone page (clock_web.h,
-// "Weather place"). The first fetch looks it up once with Open-Meteo's
+// "Weather location"). The first fetch looks it up once with Open-Meteo's
 // geocoding API and keeps the coordinates; every fetch after asks only for
 // the current weather there. No account, no key.
 //
@@ -189,9 +189,9 @@ inline const char* describe(Result r) {
   switch (r) {
     case Result::Ok: return "updated";
     case Result::NoWifiSaved: return "save your home Wi-Fi first (Settings > Clock)";
-    case Result::NoCity: return "set a place first: More > Outdoor place";
+    case Result::NoCity: return "set a location first: More > Weather location";
     case Result::NoNetwork: return "the home Wi-Fi did not answer";
-    case Result::UnknownCity: return "that place was not found - check the name";
+    case Result::UnknownCity: return "that location was not found - check the name";
     default: return "the weather service did not answer";
   }
 }

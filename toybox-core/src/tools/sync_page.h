@@ -40,15 +40,15 @@ inline void renderSwitch(ToolsCanvas& c, kosync::Use from) {
   const char* go = "Switch";
   if (to == kosync::Use::Off) {
     snprintf(title, sizeof(title), "Turn sync off?");
-    snprintf(l1, sizeof(l1), "Each server keeps its last place");
+    snprintf(l1, sizeof(l1), "Each server keeps its last progress");
     snprintf(l2, sizeof(l2), "Both accounts stay signed in");
     snprintf(l3, sizeof(l3), "Your reading stays on this Sticky");
     go = "Turn off";
   } else {
     snprintf(title, sizeof(title), "Sync with %s?", useName(to));
-    if (from != kosync::Use::Off) snprintf(l1, sizeof(l1), "%s keeps its last place, unchanged", useName(from));
+    if (from != kosync::Use::Off) snprintf(l1, sizeof(l1), "%s keeps its last progress, unchanged", useName(from));
     else snprintf(l1, sizeof(l1), "Nothing on either server changes now");
-    snprintf(l2, sizeof(l2), "Your place goes to %s from now on", useName(to));
+    snprintf(l2, sizeof(l2), "Your progress goes to %s from now on", useName(to));
     if (to == kosync::Use::KOReader) snprintf(l3, sizeof(l3), "Highlights stay with Readest");
     else snprintf(l3, sizeof(l3), "Further on there? You'll be asked");
   }
@@ -95,8 +95,8 @@ inline constexpr Row kRows[ROWS] = {
     {rhl::K_POS, "Reading position", nullptr},
     {rhl::K_HL, "Highlights", "deleted on one side, gone on both"},
     {rhl::K_AUTO, "Auto sync", "off: only the Sync button"},
-    {rhl::K_OPEN, "When a book opens", "gets your place and new highlights"},
-    {rhl::K_CLOSE, "When a book closes or it sleeps", "sends your place and highlights"},
+    {rhl::K_OPEN, "When a book opens", "gets your progress and new highlights"},
+    {rhl::K_CLOSE, "When a book closes or it sleeps", "sends your progress and highlights"},
 };
 
 inline void head(ToolsCanvas& c, int y, const char* label, const char* right) {
@@ -157,8 +157,8 @@ inline void render(ToolsCanvas& c, Preferences& p, bool armed, const char* note)
     const char* sub = kRows[i].sub;
     if (use == kosync::Use::KOReader) {
       if (i == 1) sub = "Readest only";
-      else if (i == 3) sub = "gets your place";
-      else if (i == 4) sub = "sends your place";
+      else if (i == 3) sub = "gets your progress";
+      else if (i == 4) sub = "sends your progress";
     }
     if (sub) c.text(r.x, nameY + c.textHeight(TS_MED) + 2, sub, TS_SMALL, true);
     const int sx = r.x + r.w - SWITCH_W - 4, sy = r.y + (r.h - SWITCH_H) / 2;

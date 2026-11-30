@@ -223,13 +223,13 @@ class EpubTool : public ToolApp {
       const bool rd = kosync::isReadest(prefs());
       if (_auto == AUTO_OPEN)
         drawAutoStrip(c, "SYNCING", rd ? "Checking Readest" : "Checking KOReader",
-                      rd && rhl::hl(prefs()) ? "your place and highlights" : "your place");
+                      rd && rhl::hl(prefs()) ? "your progress and highlights" : "your progress");
       else if (_auto != AUTO_NONE) {
         char sub[80] = "no Wi-Fi: it goes on anyway";
         const int w = rd && rhl::hl(prefs()) ? hlWaiting() : 0;
         if (w) snprintf(sub, sizeof(sub), "and %d highlight%s \xc2\xb7 no Wi-Fi: it goes on anyway", w, w == 1 ? "" : "s");
         drawAutoStrip(c, _auto == AUTO_SLEEP ? "SYNCING \xc2\xb7 THEN SLEEP" : "SYNCING \xc2\xb7 CLOSING",
-                      "Sending your place", sub);
+                      "Sending your progress", sub);
       } else if (_syncBanner) {
         char sub[96];
         snprintf(sub, sizeof(sub), "%s \xc2\xb7 tap to close", _syncMsg[0] ? _syncMsg : "no answer");
@@ -3167,7 +3167,7 @@ class EpubTool : public ToolApp {
     const int got = _hlRes.added, gone = _hlRes.removed + _hlDead, sent = _hlSent;
     const int kinds = (got > 0) + (gone > 0) + (sent > 0);
     if (kinds == 0) {
-      snprintf(buf, n, "highlights in step with Readest");
+      snprintf(buf, n, "highlights synced with Readest");
     } else if (kinds == 1 && got) {
       snprintf(buf, n, "%d new highlight%s from Readest", got, got == 1 ? "" : "s");
     } else if (kinds == 1 && sent) {
@@ -3228,7 +3228,7 @@ class EpubTool : public ToolApp {
         c.textCentered(W / 2, 200, "HIGHLIGHTS", TS_MED, true, true);
         c.textCentered(W / 2, 260, _hlErr == kosync::Result::Ok ? "synced with Readest" : "not synced",
                        TS_LARGE, true);
-        c.textCentered(W / 2, 330, "the place is not synced: Settings > Reading sync", TS_SMALL, true);
+        c.textCentered(W / 2, 330, "progress is not synced: Settings > Reading sync", TS_SMALL, true);
         break;
       case SO_SENT:
         c.textCentered(W / 2, 200, "SENT", TS_MED, true, true);
@@ -3238,8 +3238,8 @@ class EpubTool : public ToolApp {
         c.textCentered(W / 2, 362, "pick up from this page", TS_MED, true);
         break;
       case SO_SAME:
-        c.textCentered(W / 2, 200, "IN STEP", TS_MED, true, true);
-        c.textCentered(W / 2, 260, "already at the same place", TS_LARGE, true);
+        c.textCentered(W / 2, 200, "IN SYNC", TS_MED, true, true);
+        c.textCentered(W / 2, 260, "already up to date", TS_LARGE, true);
         snprintf(buf, sizeof(buf), "as %s", _syncMsg);
         c.textCentered(W / 2, 330, buf, TS_MED, true);
         break;
@@ -3259,7 +3259,7 @@ class EpubTool : public ToolApp {
         c.textCentered(W / 2, 200, "NOT SYNCED", TS_MED, true, true);
         // d54: a reason naming the server can be long; a size down when so.
         c.textCentered(W / 2, 260, _syncMsg, c.textWidth(_syncMsg, TS_LARGE) <= W - 32 ? TS_LARGE : TS_MED, true);
-        c.textCentered(W / 2, 330, "your place on this device is safe", TS_SMALL, true);
+        c.textCentered(W / 2, 330, "your progress on this Sticky is safe", TS_SMALL, true);
         break;
     }
     c.textCentered(W / 2, 470, "the wifi is off again", TS_SMALL, true);

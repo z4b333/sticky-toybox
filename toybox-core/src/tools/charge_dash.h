@@ -323,7 +323,7 @@ inline int weather(ToolsCanvas& c, const Info& in, int x, int y, int w, int icon
     c.text(x, y, in.noPlace ? "No weather yet" : "No reading yet", TS_LARGE, true, true);
     y += c.textHeight(TS_LARGE) + 6;
     if (in.noPlace) {
-      c.textClipped(x, y, w, "Set a place in Climate,", TS_MED, true);
+      c.textClipped(x, y, w, "Set a location in Climate,", TS_MED, true);
       y += c.textHeight(TS_MED) + 2;
       c.textClipped(x, y, w, "then join home Wi-Fi.", TS_MED, true);
     } else {
@@ -460,7 +460,7 @@ inline void weatherBeside(ToolsCanvas& c, const Info& in, int x, int y, int w) {
   } else {
     c.textClipped(cx, cy, cw, in.noPlace ? "No weather" : "No reading", TS_MED, true, true);
     cy += c.textHeight(TS_MED) + 4;
-    c.textClipped(cx, cy, cw, in.noPlace ? "set a place" : "on Wi-Fi", TS_SMALL, true);
+    c.textClipped(cx, cy, cw, in.noPlace ? "set a location" : "on Wi-Fi", TS_SMALL, true);
     c.textClipped(cx, cy + c.textHeight(TS_SMALL) + 2, cw, in.noPlace ? "in Climate" : "soon", TS_SMALL,
                   true);
     cy += 2 * c.textHeight(TS_SMALL) + 2;

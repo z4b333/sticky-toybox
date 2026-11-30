@@ -131,7 +131,7 @@ class ClimateTool : public KitGame {
     wx::city(prefs(), city, sizeof(city));
     snprintf(_placeLabel, sizeof(_placeLabel), "%s", city[0] ? city : "set from phone");
     rows[0] = {"Read the room every", clim::readName(_readIdx), false};
-    rows[1] = {"Outdoor place", _placeLabel, false};
+    rows[1] = {"Weather location", _placeLabel, false};
     rows[2] = {"Update outside", clim::outName(_outIdx), false};
     rows[3] = {"Units", _f ? "\xc2\xb0" "F" : "\xc2\xb0" "C", false};
     rows[4] = {"Offset", _offLabel, false};
@@ -158,7 +158,7 @@ class ClimateTool : public KitGame {
       _off = (_off + 1) % clim::OFFSETS;
       prefs().putInt("cl_off", _off);
       readNow();
-    } else if (!strcmp(what, "Outdoor place")) {
+    } else if (!strcmp(what, "Weather location")) {
       _view = View::Play;  // the phone page is drawn in the game's place
       openPhone();
       return true;
@@ -264,14 +264,14 @@ class ClimateTool : public KitGame {
       wx::city(prefs(), city, sizeof(city));
       wx::Geo g{};
       const bool picked = wx::geo(prefs(), g) && g.found[0];
-      c.textCentered(c.width() / 2, 200, "Outdoor place", TS_MED, true);
+      c.textCentered(c.width() / 2, 200, "Weather location", TS_MED, true);
       c.textCentered(c.width() / 2, 240, city, TS_HUGE, true, true);
       if (picked) c.textCentered(c.width() / 2, 296, g.found, TS_MED, true);
       c.textCentered(c.width() / 2, 340, "tap Done, then Refresh outdoor", TS_MED, true);
       c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "Done", true, TS_LARGE);
       return;
     }
-    static const Words W{"Scan to set the place on your phone",
+    static const Words W{"Scan to set the location on your phone",
                          {"Type a town or city", "Save to device", "Then Refresh outdoor here"}};
     draw(c, _net, _altQr, W, _netNote);
   }
@@ -373,7 +373,7 @@ class ClimateTool : public KitGame {
       const char* why = _fetching ? "fetching..."
                         : _msg    ? _msg
                         : city[0] ? "tap the arrow for the weather there"
-                                  : "set a place: More > Outdoor place";
+                                  : "set a location: More > Weather location";
       c.textClipped(20, BAND_Y + 60, w - 40, why, TS_MED, false);
       return;
     }

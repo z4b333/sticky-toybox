@@ -2,7 +2,7 @@
 // outdoor weather. Served on the home Wi-Fi at toybox.local/place when a home
 // network is saved -- the phone keeps its own network -- and on the Sticky's
 // own access point as the backup, the same two roads as Recipes, Flashcards
-// and Picker (lan_web.h, import_screen.h). The clock page's Weather place
+// and Picker (lan_web.h, import_screen.h). The clock page's Weather location
 // field (clock_web.h) stays as well; both write wx_city.
 #pragma once
 #include <Preferences.h>
@@ -114,7 +114,7 @@ class PlaceServer {
 
   void sendPage() {
     WebServer& s = _portal.server();
-    phonekit::begin(s, "Weather place", "Climate", "Weather place");
+    phonekit::begin(s, "Weather location", "Climate", "Weather location");
     String now;
     if (_prefs) {
       char c[wx::CITY_MAX];
@@ -135,7 +135,7 @@ class PlaceServer {
                     "placeholder=\"Start typing, e.g. Bangk\" value=\"");
     body += now;
     body += F("\"><div id=\"s\" style=\"display:flex;flex-direction:column;gap:6px;margin-top:8px\"></div>"
-              "<div class=\"hint\" id=\"h\" style=\"margin-top:8px\">Pick your place from the list as you "
+              "<div class=\"hint\" id=\"h\" style=\"margin-top:8px\">Pick your location from the list as you "
               "type. Climate shows its weather next to the room when you tap Refresh on the Sticky.</div>"
               "</div><div class=\"err\" id=\"e\"></div><div class=\"ok\" id=\"ok\"></div></main>"
               "<div class=\"go\"><button id=\"g\" onclick=\"save()\">Save to device &rarr;</button></div>"
@@ -151,11 +151,11 @@ class PlaceServer {
               "if(q.length<2){S.innerHTML='';return}var my=++seq;tm=setTimeout(function(){"
               "fetch('https://geocoding-api.open-meteo.com/v1/search?count=6&format=json&language=en&name='+"
               "encodeURIComponent(q)).then(function(r){return r.json()}).then(function(j){if(my!==seq)return;"
-              "show(j.results||[]);if(!j.results)H.textContent='No place by that name. Try another spelling.'})"
+              "show(j.results||[]);if(!j.results)H.textContent='No location by that name. Try another spelling.'})"
               ".catch(function(){S.innerHTML='';H.textContent='No suggestions without the internet: type the "
               "name, the Sticky looks it up on Refresh.'})},350)});"
               "function save(){var v=c.value.trim(),e=document.getElementById('e'),o=document.getElementById('ok');"
-              "e.textContent='';if(!v){e.textContent='Type a place first.';return}"
+              "e.textContent='';if(!v){e.textContent='Type a location first.';return}"
               "var b='c='+encodeURIComponent(sel?sel.n:v);if(sel)b+='&la='+sel.la+'&lo='+sel.lo+'&f='+"
               "encodeURIComponent(sel.f);"
               "fetch('/p',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b})"

@@ -122,7 +122,7 @@ canvas{max-width:320px}
   <div class="chips" id="folders"></div>
   <div id="files"><p class="note">reading&hellip;</p></div>
   <div class="note" id="cap"></div>
-  <div class="note">Tap a file to rename or delete it. Renaming a book forgets your page &mdash; the device finds your place by the file name.</div>
+  <div class="note">Tap a file to rename or delete it. Renaming a book forgets your page &mdash; the device finds your progress by the file name.</div>
 </div>
 
 <div class="card" id="guide">
@@ -190,7 +190,7 @@ function load(){
 function remove(p){if(busy||!confirm('Delete '+p+' ?'))return;
   fetch('/rm?p='+encodeURIComponent(p),{method:'POST'}).then(function(r){if(!r.ok)alert('could not delete that');load()})}
 function rename(p){if(busy)return;var bare=p.split('/').pop(),book=/\.epub$/i.test(bare);
-  var to=prompt(book?'New name\n\nHeads up: the device finds your place by the file name, so renaming this book forgets which page you were on.':'New name',bare);
+  var to=prompt(book?'New name\n\nHeads up: the device finds your progress by the file name, so renaming this book forgets which page you were on.':'New name',bare);
   if(!to||to===bare)return;
   fetch('/mv?p='+encodeURIComponent(p)+'&to='+encodeURIComponent(to),{method:'POST'}).then(function(r){
     if(!r.ok)alert('could not rename that — no slashes, and the name must be free');load()})}

@@ -13,8 +13,8 @@ lits = [l for l in lits]  # value="" for the current place is left empty
 body = ''.join(bytes(l, 'utf-8').decode('unicode_escape') for l in lits)
 css = kit[kit.index('R"CSS(') + 6:kit.index(')CSS"')]
 html = ('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" '
-        'content="width=device-width,initial-scale=1"><title>Weather place</title><style>' + css +
-        '</style></head><body><header><h1>Weather place</h1></header><main>' + body + '</body></html>')
+        'content="width=device-width,initial-scale=1"><title>Weather location</title><style>' + css +
+        '</style></head><body><header><h1>Weather location</h1></header><main>' + body + '</body></html>')
 
 GEO = {"results": [
     {"name": "Springfield", "latitude": 39.80172, "longitude": -89.64371, "admin1": "Illinois", "country": "United States"},
@@ -76,7 +76,7 @@ with sync_playwright() as p:
     pg.fill('#c', '')
     pg.type('#c', 'Qwzx', delay=20)
     pg.wait_for_timeout(700)
-    check('No place by that name' in pg.inner_text('#h'), "says when nothing matches")
+    check('No location by that name' in pg.inner_text('#h'), "says when nothing matches")
 
     # The Sticky's own Wi-Fi: no internet, still saves the typed name.
     internet['on'] = False

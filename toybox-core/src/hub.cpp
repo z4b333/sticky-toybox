@@ -878,7 +878,7 @@ void HubScreen::drawUpgrade(ToolsHost& host, ToolsCanvas& c) {
   c.text(24, y, "New: Setup", TS_LARGE, true, true);
   y += c.textHeight(TS_LARGE) + 10;
   static const char* const B[3] = {"New fonts and a cleaner look", "Home screen styles",
-                                   "Sync your place with Readest"};
+                                   "Sync your progress with Readest"};
   for (int i = 0; i < 3; i++) {
     c.fillCircle(32, y + c.textHeight(TS_MED) / 2, 3, true);
     c.text(46, y, B[i], TS_MED, true);

@@ -1076,7 +1076,7 @@ bool SettingsScreen::tapFont(ToolsHost& host, int x, int y) {
 const char* SettingsScreen::scanLine() const {
   switch (_phoneMode) {
     case cweb::M_CLOCK: return "Scan to send your phone's time";
-    case cweb::M_PLACE: return "Scan to set the weather place";
+    case cweb::M_PLACE: return "Scan to set the weather location";
     case cweb::M_SYNC: return "Scan to sign in to KOReader";
     default: return "Scan to add your home Wi-Fi";
   }
@@ -1089,7 +1089,7 @@ const char* SettingsScreen::scanLine() const {
 // without anybody pressing anything.
 void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
-  static const char* kBar[] = {"HOME WI-FI", "CLOCK", "WEATHER PLACE", "KOREADER SYNC", "WITH MY PHONE"};
+  static const char* kBar[] = {"HOME WI-FI", "CLOCK", "WEATHER LOCATION", "KOREADER SYNC", "WITH MY PHONE"};
   drawTopBar(c, kBar[_phoneMode <= cweb::M_ALL ? _phoneMode : 0]);
   char buf[72];
   const bool clockMode = _phoneMode == cweb::M_CLOCK;
@@ -1181,7 +1181,7 @@ void SettingsScreen::renderClock(ToolsHost& host, ToolsCanvas& c) {
     const char* l1 = "";
     const char* l2 = "";
     if (_phoneMode == cweb::M_PLACE) {
-      head = "WEATHER PLACE SAVED";
+      head = "WEATHER LOCATION SAVED";
       wx::city(p, v, sizeof(v));
       l1 = "Climate fetches the weather there";
       l2 = "over the home Wi-Fi";
@@ -3240,7 +3240,7 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
 
   static const char* kTitle[SETUP_STEPS] = {"Language",    "How do you want to set up?", "Font",
                                             "Home screen", "Sleep after",                "Beep level",
-                                            "Home Wi-Fi",  "Weather place",              "Reading sync"};
+                                            "Home Wi-Fi",  "Weather location",           "Reading sync"};
   static const char* kSub[SETUP_STEPS] = {
       "For menus and help. Books keep their own.",
       "You can change it all later.",
@@ -3250,7 +3250,7 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
       "Tap one to hear it.",
       "For the clock, sync and updates.",
       "For Climate's outdoor weather.",
-      "Your place in step with Readest or KOReader."};
+      "Sync your reading progress with Readest or KOReader."};
   const TSize tts = c.textWidth(kTitle[step], TS_LARGE, true) <= SCREEN_W - 32 ? TS_LARGE : TS_MED;
   c.text(16, SU_TITLE_Y, kTitle[step], tts, true, true);
   c.text(16, SU_TITLE_Y + c.textHeight(TS_LARGE) + 6, kSub[step], TS_SMALL, true);
@@ -3362,7 +3362,7 @@ void SettingsScreen::renderSetup(ToolsHost& host, ToolsCanvas& c) {
     char city[48] = {};
     const bool have = wx::haveCity(host.prefs());
     if (have) wx::city(host.prefs(), city, sizeof(city));
-    setupRowDraw(c, setupRow(0), have ? city : "No place yet", have ? "saved" : nullptr, have);
+    setupRowDraw(c, setupRow(0), have ? city : "No location yet", have ? "saved" : nullptr, have);
     setupRowDraw(c, setupRow(1), have ? "Change it with my phone" : "Set it with my phone",
                  "Scan a code, type the town there", false);
     hint = "Or later: in Climate";
@@ -3408,12 +3408,12 @@ bool SettingsScreen::setupStepDone(ToolsHost& host, int step) {
 // faded step, with Back and Skip.
 void SettingsScreen::renderSkipAsk(ToolsCanvas& c, int step) {
   using namespace setui;
-  const char* title = step == SU_WIFI ? "Skip Home Wi-Fi?" : step == SU_PLACE ? "Skip the weather place?"
+  const char* title = step == SU_WIFI ? "Skip Home Wi-Fi?" : step == SU_PLACE ? "Skip weather location?"
                                                                                : "Skip reading sync?";
   const char* l1 = "These won't work without it:";
   const char* l2 = step == SU_WIFI    ? "the clock from the internet, reading"
                    : step == SU_PLACE ? "the outdoor weather in Climate"
-                                      : "your place in step with other readers";
+                                      : "your reading progress synced with other readers";
   const char* l3 = step == SU_WIFI    ? "sync, the weather and updates."
                    : step == SU_PLACE ? "and on the charging dashboard."
                                       : "(Readest or KOReader).";

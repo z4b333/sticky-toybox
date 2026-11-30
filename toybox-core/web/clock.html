@@ -72,11 +72,11 @@ can join are listed.</p>
 <input id="bp" type="password" placeholder="Password" autocomplete="off" maxlength="63">
 <button>Save backup Wi-Fi</button></form><div id="bm"></div></div></div>
 
-<div class="grp" data-m="place all"><div class="sec"><b>04</b><span class="lab">Weather place</span></div>
-<div class="card"><h3>Weather place <span>(optional)</span></h3>
+<div class="grp" data-m="place all"><div class="sec"><b>04</b><span class="lab">Weather location</span></div>
+<div class="card"><h3>Weather location <span>(optional)</span></h3>
 <p>For Climate's outdoor reading: a town or city name.</p>
 <form id="lf"><input id="lc" placeholder="City, e.g. Bangkok" autocomplete="off" maxlength="47">
-<button>Save place</button></form><div id="lm"></div></div></div>
+<button>Save location</button></form><div id="lm"></div></div></div>
 
 <div class="grp" data-m="sync"><div class="sec"><b>05</b><span class="lab">KOReader sync</span></div>
 <div class="card"><h3>KOReader sync account</h3>
@@ -121,7 +121,7 @@ function send(){
     'Could not reach the device. Still connected to its wifi?'});
 }
 document.getElementById('again').addEventListener('click',send);
-var TT={wifi:'Add home Wi-Fi',all:'Set up your Sticky',clock:'Set the clock',place:'Weather place',sync:'KOReader sync'};
+var TT={wifi:'Add home Wi-Fi',all:'Set up your Sticky',clock:'Set the clock',place:'Weather location',sync:'KOReader sync'};
 var FT={wifi:'This phone also sent its time and time zone to the device.',all:'This phone also sent its time and time zone to the device.',
  clock:'Your time zone is sent with the time. If you travel, open this page again and send.',
  place:'The weather is fetched over the home Wi-Fi.',sync:'The password is turned into a key on the device and never kept as typed.'};
@@ -148,7 +148,7 @@ document.getElementById('kf').addEventListener('submit',function(e){
  .catch(function(){m.textContent='Could not reach the device. Still connected to its wifi?'})});
 document.getElementById('lf').addEventListener('submit',function(e){
  e.preventDefault();var m=document.getElementById('lm'),c=document.getElementById('lc').value.trim();
- if(!c){m.textContent='Type a place first.';return}
+ if(!c){m.textContent='Type a location first.';return}
  fetch('/l',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
   body:'c='+encodeURIComponent(c)})
  .then(function(r){return r.json()}).then(function(j){m.textContent=j.ok?

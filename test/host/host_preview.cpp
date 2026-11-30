@@ -2635,7 +2635,7 @@ int main() {
     back();
     tapRect(setui::setupNext());  // Next: the Wi-Fi is there
     if (toybox.hostSettings().hostSkipAsk() || toybox.hostSettings().hostPage() != 10 + setui::SU_PLACE) {
-      printf("SETUP FAIL: Next with a saved Wi-Fi did not go on to Weather place\n");
+      printf("SETUP FAIL: Next with a saved Wi-Fi did not go on to Weather location\n");
       abort();
     }
     setScreen("setup_place");
