@@ -92,7 +92,7 @@ struct Row {
   const char* sub;
 };
 inline constexpr Row kRows[ROWS] = {
-    {rhl::K_POS, "Reading position", nullptr},
+    {rhl::K_POS, "Reading progress", nullptr},
     {rhl::K_HL, "Highlights", "deleted on one side, gone on both"},
     {rhl::K_AUTO, "Auto sync", "off: only the Sync button"},
     {rhl::K_OPEN, "When a book opens", "gets progress and new highlights"},

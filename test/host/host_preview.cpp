@@ -2756,11 +2756,9 @@ int main() {
       stickyHost.refresh(true);
       kosync::forgetAccount(pr);
       if (!hadWifi) homenet::forgetWifi(pr);  // the tests below expect none
-      setScreen("setup_sync_skip");
+      // d76 (owner): Off was chosen above, so the step is answered: Done, no warning.
+      setScreen("setup_sync_off_done");
       stickyHost.refresh(true);
-      tapRect(setui::setupNext());
-      stickyHost.refresh(true);
-      tapRect(setui::g_skipBack);
     }
     if (!wifiBefore) homenet::forgetWifi(spr);
     if (!tzBefore) spr.remove(homenet::K_TZ);
@@ -2784,7 +2782,15 @@ int main() {
     auto atHub = [] { return !toybox.hostInSettings() && !toybox.hostInApp(); };
     toybox.openSetup(true);
     walk();
-    tapRect(setui::setupNext());  // Skip on Reading sync...
+    tapRect(setui::setupNext());  // Skip on Reading sync (nothing chosen)...
+    if (!toybox.hostSettings().hostSkipAsk()) {
+      printf("SETUP FAIL: Skip on an untouched Reading sync step did not warn\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("setup_sync_skip");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
     tapRect(setui::g_skipGo);     // ...and Skip on its warning ends it
     if (!atHub()) {
       printf("SETUP FAIL: a new device's setup did not end at the hub\n");
@@ -6460,12 +6466,15 @@ int main() {
             printf("AUTO FAIL: the banner's tap did more than close it\n");
             abort();
           }
-          // Another book, auto sync off: the mark stays with the book it was found in.
+          // d76 (owner): the mark stays with its book, across a close and an
+          // open with no sync -- the close's own sync failed too -- and it
+          // shows no banner, only the mark.
           stickyHost.prefs().putBool(rhl::K_OPEN, false);
           toybox.onTap(40, 20);
           et->hostOpen(cur);
-          if (et->hostSyncBanner() || et->hostSyncMark()) {
-            printf("AUTO FAIL: the not-synced mark followed into a book opened without a sync\n");
+          if (et->hostSyncBanner() || !et->hostSyncMark()) {
+            printf("AUTO FAIL: a book whose syncs failed lost its mark on reopening (banner %d mark %d)\n",
+                   et->hostSyncBanner(), et->hostSyncMark());
             abort();
           }
           stickyHost.prefs().remove(rhl::K_OPEN);
@@ -8960,6 +8969,32 @@ int main() {
       }
       toybox.onTap(50, 26);  // cooking -> the recipe
       toybox.onTap(50, 26);  // -> the list
+      // d76 (owner): leaving Recipes with a timer running asks first.
+      {
+        rt->hostCook(json);
+        const TRect tb = rt->hostTimerBtn(0);
+        toybox.onTap(tb.x + tb.w / 2, tb.y + tb.h / 2);
+        toybox.onTap(50, 26);  // cooking -> the recipe
+        toybox.onTap(50, 26);  // -> the list
+        toybox.onTap(BACK_W / 2, TOPBAR_H / 2);  // out of Recipes...
+        if (!rt->hostLeaveAsk() || !toybox.hostInApp()) {
+          printf("RECIPE FAIL: leaving with a timer running did not ask first\n");
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_recipe_leave_ask");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        const TRect st = rt->hostLeaveStay();
+        toybox.onTap(st.x + st.w / 2, st.y + st.h / 2);  // ...Stay
+        if (rt->hostLeaveAsk() || !toybox.hostInApp() || !rt->hostTimerRunning()) {
+          printf("RECIPE FAIL: Stay did not keep the recipe and its timer\n");
+          abort();
+        }
+        rt->hostTimerSkip(0);
+        toybox.tick();
+        toybox.onTap(240, 300);  // quiet it
+      }
       g_dumpEnabled = true;
       printf("recipe timer ok\n");
     }
@@ -12949,8 +12984,8 @@ int main() {
           setScreen("lock_reading_wide_grey");
           epd.clear();
           lockface::reading(gc, stickyHost);
-          if (!sgrey::paintWith(epd, bthumb::LOCK_G2, lockface::COVER_X, lockface::COVER_Y, 3, 5,
-                                bthumb::lockTrim(3, 5))) {
+          if (!sgrey::paintWith(epd, bthumb::LOCK_G2, lockface::COVER_X,
+                                lockface::COVER_Y + bthumb::lockTrim(3, 5), 3, 5, bthumb::lockTrim(3, 5))) {
             printf("LOCK FAIL: the wide Reading card did not paint in greys\n");
             abort();
           }

@@ -2895,12 +2895,9 @@ void SettingsScreen::renderUpdate(ToolsHost& host, ToolsCanvas& c) {
   c.textTracked(16, 64, "THIS STICKY", TS_SMALL, true, false, 1);
   c.fillRect(16, 86, SCREEN_W - 32, 1, true);
   c.text(16, 100, d ? d->version() : "", TS_LARGE, true, true);
-  if (d) {
-    char sz[16];
-    ota::sizeText(d->slotBytes(), sz, sizeof(sz));
-    snprintf(buf, sizeof(buf), "running from %s, %s update slots", d->slot(), sz);
-    c.text(16, 146, buf, TS_SMALL, true);
-  } else {
+  // d76 (owner): no slot line under the version -- the service screen keeps
+  // that detail.
+  if (!d) {
     c.text(16, 146, "no update slots on this install:", TS_SMALL, true);
     c.text(16, 172, "use UPDATE on the website once", TS_SMALL, true);
   }
@@ -3184,6 +3181,7 @@ void SettingsScreen::startSetup(bool fromBoot) {
   _clockStep = 0;
   _clockTried = false;
   _skipAsk = false;
+  _syncOffChosen = false;
   _rsi.cancel();
   _lock = lock::config();
   // d30 (owner): the UI is English only, so setup opens on How.
@@ -3400,7 +3398,7 @@ bool SettingsScreen::setupStepDone(ToolsHost& host, int step) {
   Preferences& p = host.prefs();
   if (step == SU_WIFI) return homenet::haveWifi(p);
   if (step == SU_PLACE) return wx::haveCity(p);
-  if (step == SU_SYNC) return kosync::use(p) != kosync::Use::Off;
+  if (step == SU_SYNC) return kosync::use(p) != kosync::Use::Off || _syncOffChosen;
   return true;
 }
 
@@ -3494,6 +3492,13 @@ bool SettingsScreen::tapSetup(ToolsHost& host, int x, int y) {
     for (int i = 0; i < 3; i++) {
       if (!setupRow(i).hit(x, y)) continue;
       const kosync::Use u = i == 0 ? kosync::Use::Readest : i == 1 ? kosync::Use::KOReader : kosync::Use::Off;
+      if (u == kosync::Use::Off && !_syncOffChosen) {  // d76: Off chosen is an answer -- Done, not Skip
+        _syncOffChosen = true;
+        if (u == kosync::use(p)) {
+          host.beep(1);
+          return true;
+        }
+      }
       if (u == kosync::use(p)) return false;
       if (u == kosync::Use::Off || kosync::haveSaved(p, u)) {
         kosync::select(p, u);

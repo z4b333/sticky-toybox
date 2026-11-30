@@ -98,6 +98,29 @@ class RecipeTool : public ToolApp {
       case Screen::Cook: renderCook(c); break;
       case Screen::Import: renderImport(c); break;
     }
+    if (_leaveAsk) renderLeaveAsk(c);
+  }
+
+  // d76 (owner): leaving Recipes stops a running step timer, so it asks
+  // first, over the faded list: Stay, or Leave (the timer stops).
+  bool _leaveAsk = false;
+  TRect _leaveStay{}, _leaveGo{};
+  void renderLeaveAsk(ToolsCanvas& c) {
+    char left[48];
+    const uint32_t s = (tmRemain() + 999) / 1000;
+    if (s >= 60) snprintf(left, sizeof(left), "%lu min left - leaving stops it", (unsigned long)((s + 59) / 60));
+    else snprintf(left, sizeof(left), "%lu s left - leaving stops it", (unsigned long)s);
+    c.fade();
+    const int extra = c.textHeight(TS_SMALL) + 16 + 56;
+    const int bottom = chrome2::banner(c, c.height() / 2, chrome2::BI_NONE, "RECIPES", "A timer is running", nullptr, extra);
+    int y = bottom - 28 - extra + 6;
+    c.textClipped(28, y, c.width() - 56, left, TS_SMALL, true);
+    y += c.textHeight(TS_SMALL) + 16;
+    const int bw = (c.width() - 56 - 16) / 2;
+    _leaveStay = TRect{28, y, bw, 56};
+    _leaveGo = TRect{28 + bw + 16, y, bw, 56};
+    c.button(_leaveStay.x, _leaveStay.y, _leaveStay.w, _leaveStay.h, "Stay", false, TS_MED);
+    c.button(_leaveGo.x, _leaveGo.y, _leaveGo.w, _leaveGo.h, "Leave", true, TS_MED);
   }
 
   void onTap(int x, int y) override {
@@ -111,7 +134,25 @@ class RecipeTool : public ToolApp {
     }
     // Back first, like everywhere else: the way out works even with the
     // help card up.
+    if (_leaveAsk) {
+      _leaveAsk = false;
+      if (_leaveGo.hit(x, y)) {
+        _tmRun = false;
+        host().beep(1);
+        host().goHub();
+        return;
+      }
+      host().beep(0);
+      host().refreshUi();
+      return;
+    }
     if (_screen == Screen::List && host().isBackTap(x, y)) {
+      if (_tmRun && tmRemain() > 0) {  // d76: a running timer asks first
+        _leaveAsk = true;
+        host().beep(1);
+        host().refreshUi();
+        return;
+      }
       host().beep(1);
       host().goHub();
       return;
@@ -243,6 +284,9 @@ class RecipeTool : public ToolApp {
   TRect hostTimerBtn(int i) { return tmBtn(i, rtime::find(_r.steps[_step]).n); }
   // Brings the end of the countdown to `ms` from now.
   void hostTimerSkip(uint32_t ms) { _tmEnd = millis() + ms; }
+  bool hostLeaveAsk() const { return _leaveAsk; }
+  TRect hostLeaveStay() const { return _leaveStay; }
+  TRect hostLeaveGo() const { return _leaveGo; }
 #endif
 
  private:

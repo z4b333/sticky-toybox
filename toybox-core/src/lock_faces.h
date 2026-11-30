@@ -65,10 +65,12 @@ inline bool reading(ToolsCanvas& c, ToolsHost& host) {
   const int cw = COVER_W, ch = COVER_H, cx = COVER_X, cy = COVER_Y;
   // d70 (owner): no frame round the cover, only its shadow. d72 (owner): a
   // wide cover's white bands left off, the card as tall as the cover.
+  // d76 (owner): and it sits on the title, the space going to the top --
+  // the picture is drawn t rows lower, so its last row meets the box's foot.
   const int t = tbimg::have(bthumb::LOCK_PATH) ? bthumb::lockTrim(3, 5) : 0;
-  c.fillRect(cx + 6, cy + t + 6, cw, ch - 2 * t, true);
-  c.fillRect(cx, cy + t, cw, ch - 2 * t, false);
-  if (!tbimg::drawScaled(c, bthumb::LOCK_PATH, cx, cy, 3, 5, t)) {
+  c.fillRect(cx + 6, cy + 2 * t + 6, cw, ch - 2 * t, true);
+  c.fillRect(cx, cy + 2 * t, cw, ch - 2 * t, false);
+  if (!tbimg::drawScaled(c, bthumb::LOCK_PATH, cx, cy + t, 3, 5, t)) {
     bthumb::drawCover(c, bthumb::HOME_BIG, e.file, e.title, (W - 168) / 2, cy + (ch - 280) / 2);
   }
   char lines[2][64];

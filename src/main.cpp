@@ -209,7 +209,7 @@ void announceShutdown() {
   memcpy(saved, epd.fb(), EPD_BUF_SIZE);
   stickyHost.fadeBehind();
   chrome2::banner(stickyHost.sharedCanvas(), stickyHost.sharedCanvas().height() / 2,
-                  chrome2::BI_POWER, "SHUTTING DOWN", "Your place is saved");
+                  chrome2::BI_POWER, "SHUTTING DOWN", "Your progress is saved");
   epd.displayPartial();
   // Long enough to read (owner, 21 Nov: it flashed by too fast to).
   delay(1500);
@@ -333,11 +333,11 @@ void powerOff(bool lowBattery = false, bool announce = false) {
       done = lockface::reading(c, stickyHost);
       if (done && grey && bthumb::haveLockGrey()) {
         greyPath = bthumb::LOCK_G2;
+        greyTrim = bthumb::lockTrim(3, 5);  // d72: the letterbox stays white
         greyX = lockface::COVER_X;
-        greyY = lockface::COVER_Y;
+        greyY = lockface::COVER_Y + greyTrim;  // d76: the cover sits on the title
         greyNum = 3;
         greyDen = 5;
-        greyTrim = bthumb::lockTrim(3, 5);  // d72: the letterbox stays white
       }
     } else if (e == lock::EMPTY_COMING) {
       done = lockface::comingUp(c, stickyHost);

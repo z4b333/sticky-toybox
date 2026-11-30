@@ -859,6 +859,7 @@ class EpubTool : public ToolApp {
     host().refresh(false);  // the page, with the strip across it
     runSync(true);
     _auto = AUTO_NONE;
+    noteSyncResult(false);  // d76: a failure here marks the book for next time
     char line[64];
     snprintf(line, sizeof(line), "sync: on the way out (%s) done", sleeping ? "sleep" : "close");
     host().perfLog(line);
@@ -1246,7 +1247,9 @@ class EpubTool : public ToolApp {
     _cur = i;
     // d65: a not-synced mark belongs to the book it was found in; this one's
     // own opening sync (if auto sync is on) decides again.
-    _syncMark = false;
+    // d76: ...or a mark left on the card by a sync that failed on the way out.
+    _markOnCard = readCardMark();
+    _syncMark = _markOnCard;
     _syncBanner = false;
     const uint32_t tOpen0 = host().nowMs();
     {  // which book the timings below belong to
@@ -2838,10 +2841,28 @@ class EpubTool : public ToolApp {
     if (_syncOut == SO_FAIL) {
       _syncMark = true;
       _syncBanner = announce;
+      cardMark(true);
     } else if (_syncOut == SO_SENT || _syncOut == SO_SAME || _syncOut == SO_ASK) {
       _syncMark = false;
       _syncBanner = false;
+      cardMark(false);
     }
+  }
+  // d76 (owner): the mark is kept in the book's folder, so a sync that fails
+  // as the book closes or the Sticky sleeps still marks the book when it next
+  // opens -- until a sync goes through. "1" marked, "0" cleared; written only
+  // when it changes.
+  bool _markOnCard = false;
+  void cardMark(bool on) {
+    if (_cur < 0 || on == _markOnCard) return;
+    char path[bstore::PATH_CAP];
+    bstore::file(_books[_cur].file, "notsynced", path, sizeof(path));
+    if (host().sdWriteFileAtomic(path, on ? "1" : "0", 1)) _markOnCard = on;
+  }
+  bool readCardMark() {
+    char path[bstore::PATH_CAP], b = 0;
+    bstore::file(_books[_cur].file, "notsynced", path, sizeof(path));
+    return host().sdReadFile(path, &b, 1) == 1 && b == '1';
   }
   void syncFail(const char* why) {
     _syncOut = SO_FAIL;

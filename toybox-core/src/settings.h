@@ -513,6 +513,7 @@ class SettingsScreen {
   bool _setupLeft = false;  // ...and have just been left: go to the hub
   bool _setupPhone = false; // ...as "With my phone": leaving it goes on to Reading sync
   bool _skipAsk = false;    // d73: a connection step's Skip is asking first
+  bool _syncOffChosen = false;  // d76: Off tapped on setup's Reading sync: that is done
   // d59: the phone page's cards (cweb::M_*) and the page it goes back to.
   uint8_t _phoneMode = 0;
   uint8_t _phoneBack = 0;
