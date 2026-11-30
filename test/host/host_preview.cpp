@@ -2901,7 +2901,7 @@ int main() {
     {  // d63 (owner): the reading tile swaps pages today <-> books this year
       const TRect rt = hubui::todayTile(1);
       toybox.onTap(rt.x + rt.w / 2, rt.y + rt.h / 2);
-      if (!homestyle::readTilePages(pr)) {
+      if (!homestyle::readTilePages(pr)) {  // the stored side flips; the minute flips it too (d64)
         printf("TODAY FAIL: the reading tile did not swap to pages\n");
         abort();
       }
@@ -2925,7 +2925,17 @@ int main() {
         printf("TODAY FAIL: the streak tile did not swap back\n");
         abort();
       }
-      printf("today reading tile ok (books / pages, streak now / best, a tap swaps)\n");
+      // d64 (owner): the next minute swaps both by itself; the room shows its
+      // temperature under its humidity.
+      sensors::hostSetClimate(true, 263, 58);
+      sensors::hostSetMinute(42);
+      setScreen("home_today_minute_even");
+      stickyHost.refresh(true);
+      sensors::hostSetMinute(41);
+      setScreen("home_today_minute_odd");
+      stickyHost.refresh(true);
+      sensors::hostSetClimate(false);
+      printf("today reading tile ok (books / pages, streak now / best, a tap swaps, the minute swaps)\n");
     }
     // The upgrade popup: Later hides it; Open setup opens setup and marks it.
     pr.remove("su_seen");

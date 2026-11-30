@@ -117,17 +117,19 @@ void hostSetBattery(int pct, bool chg) {
   g_hostCharging = chg;
 }
 bool clockValid() { return g_hostClockSet; }
+static int g_hostMinute = 41;
 bool readClock(Clock& out) {
   if (!g_hostClockSet) return false;
   out = Clock{};
   out.hour = 9;
-  out.minute = 41;   // the hour every product shot keeps
+  out.minute = g_hostMinute;   // 41: the hour every product shot keeps
   out.day = 10;
   out.month = 8;
   out.year = 2026;
   return true;
 }
 void hostSetClock(bool on) { g_hostClockSet = on; }
+void hostSetMinute(int m) { g_hostMinute = m; }
 bool setClock(const Clock&) { return false; }
 bool setClockFromEpochMs(int64_t) { return false; }
 static bool g_hostSht = false, g_hostBatT = false;

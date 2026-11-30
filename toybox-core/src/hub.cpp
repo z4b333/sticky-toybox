@@ -636,26 +636,37 @@ void renderTodayHome(ToolsHost& host, ToolsCanvas& c, const recents::Entry* rec,
     const TRect r = todayTile(i);
     if (dark) c.fillRect(r.x, r.y, r.w, r.h, true);
     else c.drawRect(r.x, r.y, r.w, r.h, thick ? 3 : 2, true);
+    // d64 (owner): two lines -- the name, then the value as large as the box
+    // takes it, in the space under the name.
+    (void)sub;
     c.textTracked(r.x + 8, r.y + 8, lab, TS_SMALL, !dark, false, 1);
     if (big[0]) {
-      const TSize bs = c.textWidth(big, TS_LARGE, true) <= r.w - 8 ? TS_LARGE : TS_MED;
-      c.textCentered(r.x + r.w / 2, r.y + 30, big, bs, !dark, true);
+      const int top = r.y + 8 + c.textHeight(TS_SMALL) + 2, room = r.y + r.h - 6 - top;
+      TSize bs = TS_HUGE;
+      while (bs > TS_MED && (c.textWidth(big, bs, true) > r.w - 12 || c.textHeight(bs) > room))
+        bs = (TSize)(bs - 1);
+      c.textCentered(r.x + r.w / 2, top + (room - c.textHeight(bs)) / 2, big, bs, !dark, true);
     }
-    if (sub[0]) c.textClipped(r.x + 8, r.y + 66, r.w - 12, sub, TS_SMALL, !dark);
   };
   char big[24], sub[32];
   int tdc = 0, rh = 0;
+  // d64 (owner): the room's temperature, its humidity as the name line.
+  char rhLab[16];
   if (host.climate(tdc, rh)) {
     snprintf(big, sizeof(big), "%d\xc2\xb0", (tdc + (tdc >= 0 ? 5 : -5)) / 10);
-    snprintf(sub, sizeof(sub), "%d%% RH", rh);
+    snprintf(rhLab, sizeof(rhLab), "%d%% RH", rh);
   } else {
     snprintf(big, sizeof(big), "--");
-    snprintf(sub, sizeof(sub), "no data");  // d63: "no reading" was cut in the tile
+    snprintf(rhLab, sizeof(rhLab), "-- RH");
   }
-  tile(0, "ROOM", big, sub, false, false);
+  sub[0] = 0;
+  tile(0, rhLab, big, sub, false, false);
+  // d64 (owner): BOOKS/PAGES and STREAK/BEST swap by themselves each minute,
+  // with the clock's redraw that also reads the room; a tap swaps them now.
+  const bool odd = (mm & 1) != 0;
   // d63 (owner): reading, where the battery was (it is in the top bar): books
   // read past 90% this year, or pages turned today -- a tap swaps them.
-  const bool pagesMode = homestyle::readTilePages(host.prefs());
+  const bool pagesMode = homestyle::readTilePages(host.prefs()) != odd;
   if (y < 2020) {
     snprintf(big, sizeof(big), "--");
     snprintf(sub, sizeof(sub), "no clock");
@@ -669,7 +680,7 @@ void renderTodayHome(ToolsHost& host, ToolsCanvas& c, const recents::Entry* rec,
   tile(1, pagesMode ? "PAGES" : "BOOKS", big, sub, false, false);
   const int run = (y >= 2020) ? homestyle::streak(host.prefs(), y, mo, d) : 0;
   // d63 (owner): a tap swaps the run now and the best run.
-  const bool bestMode = homestyle::streakTileBest(host.prefs());
+  const bool bestMode = homestyle::streakTileBest(host.prefs()) != odd;
   const int bestRun = homestyle::best(host.prefs());
   snprintf(big, sizeof(big), "%d", bestMode ? bestRun : run);
   if (bestMode) snprintf(sub, sizeof(sub), "now %d", run);

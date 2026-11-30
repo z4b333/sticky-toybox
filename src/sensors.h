@@ -46,6 +46,7 @@ bool clockValid();               // false until it has been set at least once
 bool readClock(Clock& out);
 #ifdef TOYBOX_HOST
 void hostSetClock(bool on);
+void hostSetMinute(int m);  // d64: a minute other than :41, for what changes by the minute
 #endif
 bool setClock(const Clock& c);   // also marks it valid
 // Convenience for the pairing pages: milliseconds since the Unix epoch,
