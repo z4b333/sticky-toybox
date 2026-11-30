@@ -6381,6 +6381,15 @@ int main() {
             printf("AUTO FAIL: the banner's tap did more than close it\n");
             abort();
           }
+          // Another book, auto sync off: the mark stays with the book it was found in.
+          stickyHost.prefs().putBool(rhl::K_OPEN, false);
+          toybox.onTap(40, 20);
+          et->hostOpen(cur);
+          if (et->hostSyncBanner() || et->hostSyncMark()) {
+            printf("AUTO FAIL: the not-synced mark followed into a book opened without a sync\n");
+            abort();
+          }
+          stickyHost.prefs().remove(rhl::K_OPEN);
           kosync::g_server.fail = kosync::Result::Ok;
           toybox.onTap(40, 20);
           et->hostOpen(cur);

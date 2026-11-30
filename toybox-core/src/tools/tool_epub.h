@@ -1238,6 +1238,10 @@ class EpubTool : public ToolApp {
 
   void openBook(int i) {
     _cur = i;
+    // d65: a not-synced mark belongs to the book it was found in; this one's
+    // own opening sync (if auto sync is on) decides again.
+    _syncMark = false;
+    _syncBanner = false;
     const uint32_t tOpen0 = host().nowMs();
     {  // which book the timings below belong to
       char nm[bstore::NAME_BYTES + 1], line[bstore::NAME_BYTES + 12];
