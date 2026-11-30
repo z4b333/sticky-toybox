@@ -100,17 +100,8 @@ const char* nameOf(const applist::Item& it) {
   return it.game ? gicons::NAMES[it.idx] : ticons::NAMES[it.idx];
 }
 
-// "v2.0.0-beta.3-7-gab89111" -> "v2.0.0-beta.3+7": what a row has room for.
-void shortVersion(const char* v, char* out, size_t n) {
-  snprintf(out, n, "%s", v ? v : "");
-  const ota::Ver p = ota::parse(v);
-  if (!p.ok || !p.past) return;
-  char* g = strstr(out, "-g");
-  if (!g) return;
-  *g = 0;
-  char* dash = strrchr(out, '-');
-  if (dash) *dash = '+';
-}
+// The short form lives with the version parser (welcome.h uses it too).
+using ota::shortVersion;
 
 // Little line icons for the settings rows, one per Action, drawn in a ~30 px
 // box centred on (cx, cy). Primitives only, like the hub's app icons, so

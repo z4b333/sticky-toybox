@@ -16,6 +16,7 @@
 #include <Preferences.h>
 
 #include "tools/decor.h"
+#include "tools/ota_core.h"
 #include "tools/tools_ui.h"
 
 namespace welcome {
@@ -77,15 +78,15 @@ inline void logo(ToolsCanvas& c, int x, int y) {
 // before the flash -- but what changed: the version before and now, a short
 // list of what is new, and that nothing was lost; then Tour or Home.
 // WHATS_NEW is written for each release.
-struct NewThing {
-  const char* title;
-  const char* sub;
-};
-inline constexpr NewThing WHATS_NEW[] = {
-    {"Quick open", "hold DOWN on Home: a book or any app"},
-    {"Prompt font", "one family for English and Thai"},
-    {"Cleaner Settings", "wallpaper grid, Add files over Wi-Fi, Clock"},
-    {"New setup and tour", "pictures that show how it works"},
+// d69 (owner, v2.0.0): names only, no second line -- the screen is read once,
+// standing up, and a list of names is what fits that.
+inline constexpr const char* WHATS_NEW[] = {
+    "Updates over Wi-Fi",
+    "Readest and KOReader sync",
+    "Set up with your phone",
+    "New Today tiles",
+    "Recipe step timers",
+    "Airplane mode",
 };
 // d36 (owner): two ways on -- the tour, or straight Home. Both end at Home.
 inline constexpr TRect TOUR_BTN{20, 716, 212, 60};
@@ -106,23 +107,27 @@ inline void renderUpdated(ToolsCanvas& c, const char* was) {
   c.drawRect(a.x, a.y, a.w, a.h, 2, true);
   c.fillRect(b.x, b.y, b.w, b.h, true);
   c.textTracked(a.x + 12, a.y + 10, "BEFORE", TS_SMALL, true, false, 2);
-  c.textClipped(a.x + 12, a.y + 38, a.w - 24, was && was[0] ? was : "earlier", TS_MED, true, true);
+  // Test builds carry git describe's long form; the boxes take the short one
+  // Settings shows ("v1.4.4-123-g4d2fb88" -> "v1.4.4+123").
+  char sv[48];
+  ota::shortVersion(was && was[0] ? was : "earlier", sv, sizeof(sv));
+  c.textClipped(a.x + 12, a.y + 38, a.w - 24, sv, TS_MED, true, true);
   c.textTracked(b.x + 12, b.y + 10, "NOW", TS_SMALL, false, false, 2);
-  c.textClipped(b.x + 12, b.y + 38, b.w - 24, version(), TS_MED, false, true);
+  ota::shortVersion(version(), sv, sizeof(sv));
+  c.textClipped(b.x + 12, b.y + 38, b.w - 24, sv, TS_MED, false, true);
   const int ax0 = a.x + a.w + 8, ax1 = b.x - 8, ay = by + bh / 2;
   c.drawLine(ax0, ay, ax1, ay, 3, true);
   c.drawLine(ax1, ay, ax1 - 9, ay - 9, 3, true);
   c.drawLine(ax1, ay, ax1 - 9, ay + 9, 3, true);
 
-  // What is new: a mark, a bold name, one quiet line.
+  // What is new: a mark and a bold name.
   c.textTracked(24, 262, "WHAT'S NEW", TS_SMALL, true, true, 2);
   c.fillRect(24, 286, W - 48, 2, true);
   int y = 304;
-  for (const NewThing& n : WHATS_NEW) {
+  for (const char* n : WHATS_NEW) {
     c.fillRect(26, y + 8, 10, 10, true);
-    c.text(50, y, n.title, TS_MED, true, true);
-    c.textClipped(50, y + c.textHeight(TS_MED) + 2, W - 74, n.sub, TS_SMALL, true);
-    y += 68;
+    c.textClipped(50, y, W - 74, n, TS_MED, true, true);
+    y += 52;
   }
 
   // What did not change, said once.

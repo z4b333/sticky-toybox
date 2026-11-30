@@ -12913,7 +12913,14 @@ int main() {
     }
     setScreen("welcome_updated");
     epd.clear();
-    welcome::render(stickyHost.sharedCanvas(), true, "d-test34");
+    welcome::render(stickyHost.sharedCanvas(), true, "v1.4.4-123-g4d2fb88");
+    {  // the BEFORE / NOW boxes take the short form
+      char sv[48];
+      ota::shortVersion("v1.4.4-123-g4d2fb88", sv, sizeof(sv));
+      if (strcmp(sv, "v1.4.4+123") != 0) { printf("WELCOME FAIL: short version %s\n", sv); abort(); }
+      ota::shortVersion("v2.0.0", sv, sizeof(sv));
+      if (strcmp(sv, "v2.0.0") != 0) { printf("WELCOME FAIL: a tag changed %s\n", sv); abort(); }
+    }
     epd.displayFull();
 
     // The four GETTING STARTED cards that follow it. Rendered here because

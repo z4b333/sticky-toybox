@@ -81,6 +81,19 @@ inline Ver parse(const char* s) {
   return v;
 }
 
+// "v2.0.0-beta.3-7-gab89111" -> "v2.0.0-beta.3+7": what a row or a box has
+// room for. A tag on its own, or anything that does not parse, is left as is.
+inline void shortVersion(const char* v, char* out, size_t n) {
+  snprintf(out, n, "%s", v ? v : "");
+  const Ver p = parse(v);
+  if (!p.ok || !p.past) return;
+  char* g = strstr(out, "-g");
+  if (!g) return;
+  *g = 0;
+  char* dash = strrchr(out, '-');
+  if (dash) *dash = '+';
+}
+
 // <0, 0, >0 like strcmp. A development build sorts after its own tag and
 // before the next one, which is what "is the site's build newer" needs: a
 // device running v2.0.0-3-gabc is not offered v2.0.0 again.
