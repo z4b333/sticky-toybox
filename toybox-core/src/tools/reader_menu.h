@@ -18,6 +18,7 @@
 // rather than shouting, and no filled slabs. The hub is the calmest screen in
 // this firmware and it got that way by taking frames off.
 #pragma once
+#include <math.h>
 #include "shelf.h"
 #include "tools_ui.h"
 
@@ -77,7 +78,7 @@ inline void setRefreshMode(Preferences& p, bool epub, Refresh r) {
 }
 
 // Which page of the panel is showing. `None` means the book itself.
-enum class Page : uint8_t { None, Root, Contents, Marks, Text, Keep, Font };
+enum class Page : uint8_t { None, Root, Contents, Marks, Text, Keep, Font, Sync, More, SyncSet, HlCard, TextBar, StartBar };
 
 // Rows, generously spaced, divided by hairlines. A thumb needs the height
 // whether or not there is a box drawn around it.
@@ -87,8 +88,14 @@ enum class Page : uint8_t { None, Root, Contents, Marks, Text, Keep, Font };
 inline constexpr int ROOT_Y0 = 110, ROOT_H = 98, ROOT_GAP = 0;
 inline constexpr int ROOT_MARGIN = 24;
 
+// An eighth row (the reader's Sync, when an account is saved) squeezes all
+// eight to 85: 110 + 8*85 = 790. Set by drawRoot/hitRoot from the count they
+// are given, so a draw and the hit test after it always agree.
+inline int g_rootH = ROOT_H;
+inline void rootRows(int n) { g_rootH = n > 7 ? (796 - ROOT_Y0) / n : ROOT_H; }
+
 inline TRect rootRect(int i, int w) {
-  return {ROOT_MARGIN, ROOT_Y0 + i * (ROOT_H + ROOT_GAP), w - 2 * ROOT_MARGIN, ROOT_H};
+  return {ROOT_MARGIN, ROOT_Y0 + i * (g_rootH + ROOT_GAP), w - 2 * ROOT_MARGIN, g_rootH};
 }
 
 // A root item. `sub` is the line under the label -- the state of the thing, so
@@ -127,14 +134,18 @@ inline const char* clockCorner(ToolsHost& h, char* out, int cap) {
 
 inline void drawRoot(ToolsHost& h, ToolsCanvas& c, const char* title, const Item* items, int n,
                      const char* back = "READ", const char* corner = nullptr) {
+  rootRows(n);
   h.topBar(title, false, back, corner);
   for (int i = 0; i < n; i++) {
     const TRect r = rootRect(i, c.width());
     if (i > 0) c.fillRect(r.x, r.y, r.w, 1, true);  // hairlines between, none around
-    c.text(r.x + 8, r.y + 20, items[i].label, TS_LARGE, true);
+    // Squeezed rows lift their text, so the rotation row's buttons still
+    // clear its label.
+    const bool tight = g_rootH < ROOT_H;
+    c.text(r.x + 8, r.y + (tight ? 13 : 20), items[i].label, TS_LARGE, true);
     const int subW = r.w - 16 - (items[i].plus ? 92 : 0);
     if (items[i].sub && items[i].sub[0])
-      c.textClipped(r.x + 8, r.y + 62, subW, items[i].sub, TS_SMALL, true);
+      c.textClipped(r.x + 8, r.y + (tight ? 55 : 62), subW, items[i].sub, TS_SMALL, true);
     if (items[i].plus) {
       const TRect p = plusRect(i, c.width());
       const int cx = p.x + p.w / 2, cy = p.y + p.h / 2;
@@ -146,6 +157,7 @@ inline void drawRoot(ToolsHost& h, ToolsCanvas& c, const char* title, const Item
 }
 
 inline int hitRoot(int x, int y, int n, int w) {
+  rootRows(n);
   for (int i = 0; i < n; i++)
     if (rootRect(i, w).hit(x, y)) return i;
   return -1;
@@ -210,7 +222,9 @@ inline constexpr uint8_t ROT_BTN[3] = {1, 0, 3};
 
 inline TRect rotBtnRect(const TRect& row, int k) {
   const int bw = (row.w - 32) / 3;
-  return {row.x + 8 + k * (bw + 8), row.y + 48, bw, 42};
+  const int top = 48;
+  const int bh = row.h >= ROOT_H ? 42 : row.h - top - 3;
+  return {row.x + 8 + k * (bw + 8), row.y + top, bw, bh};
 }
 
 inline void drawRotRow(ToolsCanvas& c, int slot, uint8_t rot) {
@@ -251,11 +265,11 @@ inline void drawRow(ToolsCanvas& c, int slot, const char* label, const char* sub
 // a length that no longer exists); the second line clips if even two lines
 // are not enough, and the sub drops to the row's foot.
 inline void drawRowWrap(ToolsCanvas& c, int slot, const char* label, const char* sub, bool rule,
-                        bool marked = false) {
+                        bool marked = false, int rightPad = 0) {
   const int y = shelf::Y0 + slot * shelf::ROW_H;
   if (marked) c.fillRect(16, y + 10, 3, shelf::ROW_H - 28, true);
   const int x = marked ? 34 : 24;
-  const int w = c.width() - x - 24;
+  const int w = c.width() - x - 24 - rightPad;
   char line1[128] = "";
   const char* rest = nullptr;
   for (const char* p = label; *p;) {
@@ -273,13 +287,104 @@ inline void drawRowWrap(ToolsCanvas& c, int slot, const char* label, const char*
   }
   c.textClipped(x, y + 6, w, line1, TS_MED, true);
   if (rest) c.textClipped(x, y + 34, w, rest, TS_MED, true);
-  if (sub && sub[0]) c.text(x, y + 62, sub, TS_SMALL, true);
+  if (sub && sub[0]) c.textClipped(x, y + 62, w, sub, TS_SMALL, true);
   if (rule) c.fillRect(16, y + shelf::ROW_H - 6, c.width() - 32, 1, true);
 }
 
 inline void drawEmpty(ToolsCanvas& c, const char* what, const char* how) {
   c.textCentered(c.width() / 2, 320, what, TS_LARGE, true);
   c.textCentered(c.width() / 2, 368, how, TS_SMALL, true);
+}
+
+// --- the More popup (v2, kit "Reader · More") ---------------------------------
+// A card over the page with six tiles in two rows. Shared geometry, so the
+// draw and the hit test cannot disagree.
+// Centred on whatever the canvas is -- the card turns with a landscape page.
+inline constexpr int MORE_W = 432, MORE_H = 440;  // title on two lines (owner, 22 Nov)
+inline constexpr int MORE_TILE_H = 124, MORE_TILE_GAP = 10;
+inline constexpr int MORE_TILE_W = (MORE_W - 32 - 2 * MORE_TILE_GAP) / 3;
+inline TRect moreCard(int w, int h) { return {(w - MORE_W) / 2, (h - MORE_H) / 2, MORE_W, MORE_H}; }
+inline TRect moreTile(int i, int w, int h) {
+  const TRect k = moreCard(w, h);
+  return {k.x + 16 + (i % 3) * (MORE_TILE_W + MORE_TILE_GAP),
+          k.y + 94 + (i / 3) * (MORE_TILE_H + MORE_TILE_GAP), MORE_TILE_W, MORE_TILE_H};
+}
+inline int hitMoreTile(int x, int y, int w, int h) {
+  for (int i = 0; i < 6; i++)
+    if (moreTile(i, w, h).hit(x, y)) return i;
+  return -1;
+}
+// More > Settings (owner, 26 Nov): the same card, four tiles two by two --
+// Text, Highlights, Reading sync, Start again -- and a back arrow in the title.
+inline TRect moreSetTile(int i, int w, int h) {
+  const TRect k = moreCard(w, h);
+  const int tw = (MORE_W - 32 - MORE_TILE_GAP) / 2;
+  return {k.x + 16 + (i % 2) * (tw + MORE_TILE_GAP), k.y + 94 + (i / 2) * (MORE_TILE_H + MORE_TILE_GAP), tw,
+          MORE_TILE_H};
+}
+inline TRect moreSetBack(int w, int h) {
+  const TRect k = moreCard(w, h);
+  return {k.x, k.y, 160, 84};
+}
+
+// The Text bar at the foot of the page (owner, 26 Nov): a control row over
+// six icon tabs. The page around it is the preview.
+inline TRect textBar(int w, int h) { return {10, h - 10 - 124, w - 20, 124}; }
+inline int textRowY(int w, int h) { return textBar(w, h).y + 6; }
+// Six tabs and, last, the bar's own close (owner, 26 Nov: the bar is docked --
+// a tap on the page no longer closes it, so a thumb that misses a control
+// does not throw the settings away).
+inline TRect textTab(int i, int w, int h) {
+  const TRect b = textBar(w, h);
+  const int tw = (b.w - 20 - 6 * 4 - 12) / 7;
+  return {b.x + 10 + i * (tw + 4) + (i == 6 ? 12 : 0), b.y + 70, tw, 48};
+}
+inline TRect textClose(int w, int h) { return textTab(6, w, h); }
+inline int textCtlX0(int w, int h) { return textBar(w, h).x + 10 + 80; }
+inline int textCtlX1(int w, int h) { return textBar(w, h).x + textBar(w, h).w - 10; }
+inline TRect textSeg(int k, int w, int h) {
+  const int x0 = textCtlX0(w, h), x1 = textCtlX1(w, h), sw = (x1 - x0) / 3;
+  return {x0 + k * sw, textRowY(w, h) + 4, sw, 46};
+}
+inline TRect textMinus(int w, int h) { return {textCtlX1(w, h) - 54 - 96 - 54, textRowY(w, h) + 4, 54, 46}; }
+inline TRect textPlus(int w, int h) { return {textCtlX1(w, h) - 54, textRowY(w, h) + 4, 54, 46}; }
+inline TRect textFontMore(int w, int h) { return {textCtlX1(w, h) - 40, textRowY(w, h) + 4, 40, 46}; }
+// Start again, the same bar with one question.
+inline TRect startBar(int w, int h) { return {10, h - 10 - 66, w - 20, 66}; }
+inline TRect startGo(int w, int h) {
+  const TRect b = startBar(w, h);
+  return {b.x + b.w - 10 - 140, b.y + 10, 140, 46};
+}
+
+// Where the page answers "More": its top-right corner (the top-left closes).
+inline TRect moreCorner(int w) { return {w - 110, 0, 110, 60}; }
+// The "TAP TO LOCK" plate a page wears while it follows the device's angle.
+// d37 (owner): it says the first half too -- turn it the way you like -- with
+// a turning arrow, so the plate explains itself. Notes and the reader share it.
+inline TRect lockPlate(int w) { return {w / 2 - 190, 0, 380, 44}; }
+// d75: a pinned note keeps its title at the top, so its plate sits at the foot.
+inline TRect lockPlateLow(int w, int h) { return {0, h - 44, w, 44}; }  // the full foot: it covers the battery line whole
+inline void drawLockPlate(ToolsCanvas& c, bool low = false) {
+  const TRect r = low ? lockPlateLow(c.width(), c.height()) : lockPlate(c.width());
+  c.fillRect(r.x, r.y, r.w, r.h, true);
+  static const char* kWords = "TURN IT, THEN TAP TO LOCK";
+  const int tw = c.textTrackedWidth(kWords, TS_SMALL, true, 1), iw = 24, gap = 10;
+  const int x0 = r.x + (r.w - (iw + gap + tw)) / 2, cy = r.y + r.h / 2;
+  // The turning arrow: most of a circle, its head on the open end, in white.
+  const int ix = x0 + iw / 2, rad = 9;
+  int px = 0, py = 0;
+  for (int i = 0; i <= 16; i++) {
+    const float a = (-60.0f + 270.0f * (float)i / 16.0f) * 0.0174533f;
+    const int x = ix + (int)lroundf(cosf(a) * rad), y = cy + (int)lroundf(sinf(a) * rad);
+    if (i) c.drawLine(px, py, x, y, 2, false);
+    px = x;
+    py = y;
+  }
+  const int hx = ix + (int)lroundf(cosf(-60.0f * 0.0174533f) * rad);
+  const int hy = cy + (int)lroundf(sinf(-60.0f * 0.0174533f) * rad);
+  c.drawLine(hx, hy, hx - 7, hy - 1, 2, false);
+  c.drawLine(hx, hy, hx + 1, hy + 7, 2, false);
+  c.textTracked(x0 + iw + gap, cy - c.textHeight(TS_SMALL) / 2, kWords, TS_SMALL, false, true, 1);
 }
 
 }  // namespace rmenu

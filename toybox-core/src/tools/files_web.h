@@ -13,7 +13,14 @@
 // session lets go and the screen catches up. A phone sending six books holds
 // the bus once, not six times.
 #pragma once
+#include <new>
+#include "cal_store.h"
+#include "clock_set.h"
+#include "lock_image.h"
+#include "note_store.h"
 #include "portal.h"
+#include "tiny_fs.h"
+#include "web_gz.h"
 #include "tools_ui.h"
 
 namespace fweb {
@@ -24,9 +31,60 @@ namespace fweb {
 inline constexpr uint32_t IDLE_RELEASE_MS = 2000;
 
 struct Counts {
-  uint16_t added = 0, removed = 0, renamed = 0;
+  uint16_t added = 0, removed = 0, renamed = 0, pictures = 0;
+  uint16_t notes = 0, events = 0;  // d77: the quick-add forms
   uint32_t bytes = 0;  // KB, so a card's worth still fits
 };
+
+// d77 (owner): the two small forms at the top of the phone page. Both land in
+// flash, not on the card, so neither needs the bus. Shared by both builds so
+// the harness runs the same code a phone's request does.
+namespace quick {
+// A note from a text box: named after its first line.
+inline bool note(const char* text, char* nameOut) {
+  char first[note::NAME_LEN + 1];
+  int k = 0;
+  const char* p = text;
+  while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '#') p++;
+  for (; *p && *p != '\n' && *p != '\r' && k < note::NAME_LEN; p++) first[k++] = *p;
+  while (k > 0 && first[k - 1] == ' ') k--;
+  first[k] = 0;
+  note::sanitizeName(k ? first : "quick note", nameOut);
+  if (!nameOut[0]) note::sanitizeName("quick note", nameOut);
+  return note::save(nameOut, text, strlen(text));
+}
+// An event: title, "yyyy-mm-dd", "hh:mm" or "" for all day. Pops up on Home
+// when it is due, as one made on the Sticky does by default. 0 ok, 1 bad
+// input, 2 the calendar is full.
+inline int event(const char* title, const char* date, const char* time) {
+  int y = 0, m = 0, d = 0, hh = 0, mm = 0;
+  if (!title || !title[0] || sscanf(date ? date : "", "%d-%d-%d", &y, &m, &d) != 3 || y < 2000 ||
+      y > 2099 || m < 1 || m > 12 || d < 1 || d > cal::daysIn(y, m))
+    return 1;
+  const bool allDay = !time || !time[0];
+  if (!allDay && (sscanf(time, "%d:%d", &hh, &mm) != 2 || hh < 0 || hh > 23 || mm < 0 || mm > 59))
+    return 1;
+  cal::Item it{};
+  it.year = (uint16_t)y;
+  it.month = (uint8_t)m;
+  it.day = (uint8_t)d;
+  it.hour = (uint8_t)hh;
+  it.minute = (uint8_t)mm;
+  it.allDay = allDay ? 1 : 0;
+  it.popup = 1;
+  strncpy(it.title, title, cal::TITLE - 1);
+  it.title[cal::TITLE - 1] = 0;
+  // 2.9 KB, borrowed for the request: not the web task's stack, and not
+  // BSS held for a form used once in a while.
+  cal::Store* st = (cal::Store*)malloc(sizeof(cal::Store));
+  if (!st) return 2;
+  new (st) cal::Store();
+  cal::load(*st);
+  const int r = !cal::add(*st, it) ? 2 : cal::save(*st) ? 0 : 2;
+  free(st);
+  return r;
+}
+}  // namespace quick
 
 #ifdef TOYBOX_HOST
 
@@ -34,12 +92,17 @@ struct Counts {
 // deletes something, which is the order a real session tends to go in.
 class FilesServer {
  public:
-  bool start(ToolsHost& h) {
+  bool start(ToolsHost& h, bool tryHome = false) {
     _host = &h;
     _counts = Counts{};
     _ticks = 0;
     _busy = false;
     _dirty = false;
+    _homeFailed = false;
+    if (tryHome && homenet::canJoin(h.prefs())) {
+      if (_portal.beginHome(h.prefs(), "/")) return true;
+      _homeFailed = true;
+    }
     return _portal.begin();
   }
   void stop() {
@@ -50,7 +113,7 @@ class FilesServer {
   void loop() {
     _ticks++;
     if (_ticks >= 1) _portal.hostSetClient(true);
-    if (_ticks == 3) hostUpload("books", "ships-log.tbk", 640000);
+    if (_ticks == 3) hostUpload("books", "ships-log.epub", 640000);
     if (_busy && _ticks >= 5) settle();
   }
 
@@ -81,17 +144,35 @@ class FilesServer {
     if (!claim()) return -1;
     return _host->sdMgrList(out, max);
   }
+  bool hostQuickNote(const char* text) {
+    char nm[note::NAME_LEN + 1];
+    if (!quick::note(text, nm)) return false;
+    _counts.notes++;
+    return true;
+  }
+  int hostQuickEvent(const char* t, const char* d, const char* tm) {
+    const int r = quick::event(t, d, tm);
+    if (r == 0) _counts.events++;
+    return r;
+  }
 
   bool holdingBus() const { return _busy; }
   bool dirty() const { return _dirty; }
   void clearDirty() { _dirty = false; }
   const Counts& counts() const { return _counts; }
-  bool touched() const { return _counts.added || _counts.removed || _counts.renamed; }
+  bool touched() const {
+    return _counts.added || _counts.removed || _counts.renamed || _counts.pictures || _counts.notes ||
+           _counts.events;
+  }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
   String wifiPayload() const { return _portal.wifiPayload(); }
   bool hasClient() const { return _portal.hasClient(); }
+  bool home() const { return _portal.home(); }
+  const char* homeUrl() const { return _portal.homeUrl(); }
+  const char* ipUrl() const { return _portal.ipUrl(); }
+  bool homeFailed() const { return _homeFailed; }
 
  private:
   bool claim() {
@@ -108,6 +189,7 @@ class FilesServer {
   }
 
   portal::Portal _portal;
+  bool _homeFailed = false;
   ToolsHost* _host = nullptr;
   Counts _counts;
   int _ticks = 0;
@@ -118,23 +200,40 @@ class FilesServer {
 
 class FilesServer {
  public:
-  bool start(ToolsHost& h) {
+  // d37 (owner): the home Wi-Fi first, as every phone page but setup's; the
+  // Sticky's own access point when none is saved or it does not answer.
+  bool start(ToolsHost& h, bool tryHome = false) {
     _host = &h;
     _counts = Counts{};
     _busy = false;
     _dirty = false;
+    _homeFailed = false;
     if (_portal.running()) return true;
-    if (!_portal.begin()) return false;
+    bool up = false;
+    if (tryHome && homenet::canJoin(h.prefs())) {
+      up = _portal.beginHome(h.prefs(), "/");
+      _homeFailed = !up;
+    }
+    if (!up && !_portal.begin()) return false;
 
     _portal.serveIndex([this] { sendPage(); });
     _portal.on("/ls", HTTP_GET, [this] { listFiles(); });
     _portal.on("/rm", HTTP_POST, [this] { removeFile(); });
     _portal.on("/mv", HTTP_POST, [this] { renameFile(); });
+    // d77 (owner): New note / New event, the forms at the top of the page.
+    _portal.on("/qnote", HTTP_POST, [this] { quickNote(); });
+    _portal.on("/qevent", HTTP_POST, [this] { quickEvent(); });
     // Uploads arrive as multipart and are written straight through to the
     // card: a book is megabytes, and this device has kilobytes.
     _portal.server().on(
         "/up", HTTP_POST, [this] { _portal.server().send(200, "text/plain", _upOk ? "ok" : "bad"); },
         [this] { receiveFile(); });
+    // d52 (owner): Files is the one place pictures come in. A picture saved to
+    // /wallpapers can also be set: the page sends the device's own copy here
+    // (1-bit, or the 4-grey file), named after the card file it came with.
+    _portal.server().on(
+        "/pic", HTTP_POST, [this] { _portal.server().send(200, "text/plain", _picOk ? "ok" : "bad"); },
+        [this] { receivePicture(); });
     return true;
   }
 
@@ -160,12 +259,19 @@ class FilesServer {
   bool dirty() const { return _dirty; }
   void clearDirty() { _dirty = false; }
   const Counts& counts() const { return _counts; }
-  bool touched() const { return _counts.added || _counts.removed || _counts.renamed; }
+  bool touched() const {
+    return _counts.added || _counts.removed || _counts.renamed || _counts.pictures || _counts.notes ||
+           _counts.events;
+  }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
   String wifiPayload() const { return _portal.wifiPayload(); }
   bool hasClient() const { return _portal.hasClient(); }
+  bool home() const { return _portal.home(); }
+  const char* homeUrl() const { return _portal.homeUrl(); }
+  const char* ipUrl() const { return _portal.ipUrl(); }
+  bool homeFailed() const { return _homeFailed; }
 
  private:
   // Every handler goes through this: the bus is taken on demand and the idle
@@ -176,6 +282,28 @@ class FilesServer {
     if (!_host->sdMgrOpen()) return false;
     _busy = true;
     return true;
+  }
+
+  void quickNote() {
+    WebServer& s = _portal.server();
+    if (s.hasArg("t")) clockset::apply(atoll(s.arg("t").c_str()));
+    const String text = s.arg("data");
+    if (!text.length()) return s.send(400, "text/plain", "empty");
+    char nm[note::NAME_LEN + 1];
+    if (!quick::note(text.c_str(), nm)) return s.send(500, "text/plain", "full");
+    _counts.notes++;
+    if (!_busy) _dirty = true;  // with the card held, its release repaints
+    s.send(200, "text/plain", nm);
+  }
+  void quickEvent() {
+    WebServer& s = _portal.server();
+    if (s.hasArg("t")) clockset::apply(atoll(s.arg("t").c_str()));
+    const int r = quick::event(s.arg("title").c_str(), s.arg("date").c_str(), s.arg("time").c_str());
+    if (r == 0) {
+      _counts.events++;
+      if (!_busy) _dirty = true;
+    }
+    s.send(r == 0 ? 200 : 400, "text/plain", r == 0 ? "ok" : r == 1 ? "bad" : "full");
   }
 
   static void appendEscaped(String& out, const char* s) {
@@ -202,13 +330,31 @@ class FilesServer {
                (unsigned long)(_host->heapLargest() / 1024));
       return s.send(503, "application/json", why);
     }
+    // d52 (owner): ?dir=/books lists one folder (the phone's folder view);
+    // with none, the first LIST_MAX across all of them. Every reply carries
+    // each folder's count, so the folder chips are right however long a
+    // folder is.
     static ToolsHost::SdFile files[LIST_MAX];
-    const int n = _host->sdMgrList(files, LIST_MAX);
+    const String dir = s.arg("dir");
+    const int n = dir.length() ? _host->sdMgrListIn(dir.c_str(), files, LIST_MAX)
+                               : _host->sdMgrList(files, LIST_MAX);
     String out;
     out.reserve(2048);  // one allocation rather than a dozen reallocs
     out = "{\"card\":1,\"freeMb\":";
     out += _host->sdMgrFreeMb();
-    out += ",\"files\":[";
+    out += ",\"max\":";
+    out += LIST_MAX;
+    out += ",\"dirs\":[";
+    static const char* const kDirs[] = {"/books", "/wallpapers", "/fonts", "/decks", "/notes", "/recipes", "/"};
+    for (size_t i = 0; i < sizeof(kDirs) / sizeof(kDirs[0]); i++) {
+      if (i) out += ',';
+      out += "{\"d\":\"";
+      out += kDirs[i];
+      out += "\",\"n\":";
+      out += _host->sdMgrCount(kDirs[i]);
+      out += '}';
+    }
+    out += "],\"files\":[";
     for (int i = 0; i < (n < 0 ? 0 : n); i++) {
       if (i) out += ',';
       out += "{\"p\":\"";
@@ -273,9 +419,68 @@ class FilesServer {
     }
   }
 
+  // Which of the device's picture files this upload is, from the query:
+  // to=wall for the home wallpaper, g2=1 for the 4-grey file.
+  const char* picPath() {
+    const bool g2 = _portal.server().arg("g2") == "1";
+    if (_portal.server().arg("to") == "wall") return g2 ? wallimg::G2_PATH : wallimg::PATH;
+    return g2 ? lockimg::G2_PATH : lockimg::PATH;
+  }
+  static uint32_t picSize(const char* path) {
+    return strcmp(path, lockimg::G2_PATH) == 0 || strcmp(path, wallimg::G2_PATH) == 0 ? tbg2::FILE_SIZE
+                                                                                       : tbimg::FILE_SIZE;
+  }
+  // Internal flash, not the card: no bus claim.
+  void receivePicture() {
+    HTTPUpload& up = _portal.server().upload();
+    if (up.status == UPLOAD_FILE_START) {
+      _picOk = false;
+      _picLen = 0;
+      _picPath = picPath();
+      tfs::begin();
+      _picFile = LittleFS.open(_picPath, "w");
+    } else if (up.status == UPLOAD_FILE_WRITE) {
+      if (_picFile) {
+        _picFile.write(up.buf, up.currentSize);
+        _picLen += up.currentSize;
+      }
+    } else if (up.status == UPLOAD_FILE_END) {
+      if (_picFile) _picFile.close();
+      // Half a picture would draw as a photo that turns to noise partway down.
+      _picOk = _picLen == picSize(_picPath);
+      if (!_picOk) {
+        tfs::remove(_picPath);
+        return;
+      }
+      // One lock picture, whichever way it last arrived; a black-and-white
+      // wallpaper leaves no grey copy (the page sends the grey one after).
+      const bool wall = strcmp(_picPath, wallimg::PATH) == 0 || strcmp(_picPath, wallimg::G2_PATH) == 0;
+      if (strcmp(_picPath, lockimg::PATH) == 0) tfs::remove(lockimg::G2_PATH);
+      if (strcmp(_picPath, lockimg::G2_PATH) == 0) tfs::remove(lockimg::PATH);
+      if (strcmp(_picPath, wallimg::PATH) == 0) tfs::remove(wallimg::G2_PATH);
+      // Settings ticks the card file this picture is, or says "sent from the
+      // phone" when none was kept.
+      if (strcmp(_picPath, wallimg::G2_PATH) != 0) {
+        const char* key = wall ? "wp_src" : "lk_src";
+        const String nm = _portal.server().arg("name");
+        if (nm.length() && nm.length() < 40) _host->prefs().putString(key, nm.c_str());
+        else _host->prefs().remove(key);
+      }
+      _counts.pictures++;
+    } else {
+      if (_picFile) _picFile.close();
+      tfs::remove(_picPath);
+    }
+  }
+
   void sendPage();
 
   portal::Portal _portal;
+  bool _picOk = false;
+  uint32_t _picLen = 0;
+  const char* _picPath = lockimg::PATH;
+  File _picFile;
+  bool _homeFailed = false;
   ToolsHost* _host = nullptr;
   Counts _counts;
   uint32_t _lastOp = 0, _upBytes = 0;
@@ -283,143 +488,8 @@ class FilesServer {
 };
 
 inline void FilesServer::sendPage() {
-  static const char kPage[] PROGMEM = R"HTML(<!DOCTYPE html><html><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Toybox files</title><style>
-*{box-sizing:border-box}
-body{font:16px/1.5 system-ui,-apple-system,sans-serif;margin:0;padding:14px 14px 40px;
-background:#f5f5f3;color:#111;max-width:640px;margin-inline:auto}
-h1{font-size:20px;margin:0 0 4px}
-.sub{color:#666;font-size:14px;margin:0 0 14px}
-.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:12px;margin-bottom:12px}
-.row{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #eee}
-.row:last-child{border-bottom:0}
-.nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sz{color:#777;font-size:13px;white-space:nowrap}
-button{font:inherit;padding:7px 12px;border-radius:8px;border:1px solid #bbb;background:#fff}
-button.p{background:#111;color:#fff;border-color:#111;width:100%;padding:13px}
-button.s{padding:5px 9px;font-size:14px}
-h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:#666;margin:16px 0 6px}
-#drop{border:2px dashed #bbb;border-radius:10px;padding:18px;text-align:center;color:#666}
-select{font:inherit;padding:8px;border-radius:8px;border:1px solid #bbb;background:#fff}
-.bar{height:6px;background:#eee;border-radius:3px;overflow:hidden;margin-top:8px}
-.bar>i{display:block;height:100%;background:#111;width:0}
-.note{font-size:13px;color:#666;margin-top:8px}
-.err{color:#a00}
-</style></head><body>
-<h1>Toybox files</h1>
-<p class="sub" id="free">reading the card&hellip;</p>
-
-<div class="card">
-  <h2 style="margin-top:0">Add files</h2>
-  <div class="row" style="border:0;padding-top:0">
-    <select id="dir">
-      <option value="books">/books</option>
-      <option value="wallpapers">/wallpapers</option>
-      <option value="root">card root</option>
-    </select>
-    <span class="sz">.epub &middot; .tbk &middot; .tbi</span>
-  </div>
-  <div id="drop">Choose books or drop them here</div>
-  <input type="file" id="pick" multiple hidden>
-  <button class="p" style="margin-top:10px" onclick="pick.click()">CHOOSE FILES</button>
-  <div class="bar"><i id="pb"></i></div>
-  <div class="note" id="st">The screen on the device stays still while files
-    are moving &mdash; the card and the display share one wire.</div>
-</div>
-
-<div class="card">
-  <h2 style="margin-top:0">On the card</h2>
-  <div id="list"><p class="sub">reading&hellip;</p></div>
-  <div class="note">Renaming a book forgets which page you were on &mdash; the
-    device finds your place by the file name.</div>
-</div>
-
-<script>
-const $=s=>document.querySelector(s);
-const fmt=b=>b>=1048576?(b/1048576).toFixed(1)+' MB':b>=1024?Math.round(b/1024)+' KB':b+' B';
-let busy=false;
-
-async function load(){
-  try{
-    const r=await fetch('/ls',{cache:'no-store'});
-    const j=await r.json();
-    if(!j.card){$('#free').innerHTML='<span class="err">could not open the card &mdash; free '
-      +j.free+' KB, biggest '+j.big+' KB</span>';return}
-    $('#free').textContent=j.files.length+' files · '+j.freeMb+' MB free';
-    const l=$('#list');
-    if(!j.files.length){l.innerHTML='<p class="sub">nothing here yet</p>';return}
-    l.innerHTML='';
-    for(const f of j.files){
-      const d=document.createElement('div');d.className='row';
-      const nm=document.createElement('div');nm.className='nm';nm.textContent=f.p;
-      const sz=document.createElement('div');sz.className='sz';sz.textContent=fmt(f.s);
-      const mv=document.createElement('button');mv.className='s';mv.textContent='Rename';
-      const rm=document.createElement('button');rm.className='s';rm.textContent='Delete';
-      mv.onclick=()=>rename(f.p);rm.onclick=()=>remove(f.p);
-      d.append(nm,sz,mv,rm);l.append(d);
-    }
-  }catch(e){$('#free').innerHTML='<span class="err">the device stopped answering</span>'}
-}
-
-async function remove(p){
-  if(busy||!confirm('Delete '+p+' ?'))return;
-  const r=await fetch('/rm?p='+encodeURIComponent(p),{method:'POST'});
-  if(!r.ok)alert('could not delete that');
-  load();
-}
-
-async function rename(p){
-  if(busy)return;
-  const bare=p.split('/').pop();
-  // The device finds a book's saved page by its file name -- an epub through
-  // the hash of its path, a tbk through the hash of its name -- so a rename
-  // starts that book from the beginning again. The warning belongs here, in
-  // the same dialog as the decision, not in a paragraph nobody reads.
-  const book=/\.(epub|tbk)$/i.test(bare);
-  const msg=book
-    ?'New name\n\nHeads up: the device finds your place by the file name, so renaming this book forgets which page you were on.'
-    :'New name';
-  const to=prompt(msg,bare);
-  if(!to||to===bare)return;
-  const r=await fetch('/mv?p='+encodeURIComponent(p)+'&to='+encodeURIComponent(to),{method:'POST'});
-  if(!r.ok)alert('could not rename that — no slashes, and the name must be free');
-  load();
-}
-
-// One file at a time and strictly in order: the device writes straight to the
-// card as bytes arrive, and two at once would interleave into each other.
-async function send(files){
-  busy=true;const dir=$('#dir').value;
-  for(let i=0;i<files.length;i++){
-    const f=files[i];
-    $('#st').textContent='sending '+f.name+' ('+(i+1)+' of '+files.length+')…';
-    const fd=new FormData();fd.append('f',f,f.name);
-    await new Promise(res=>{
-      const x=new XMLHttpRequest();
-      x.open('POST','/up?dir='+dir);
-      x.upload.onprogress=e=>{
-        const pct=e.lengthComputable?(e.loaded/e.total*100):0;
-        $('#pb').style.width=((i+pct/100)/files.length*100)+'%';
-      };
-      x.onloadend=()=>{if(x.status!==200)alert('could not send '+f.name);res()};
-      x.send(fd);
-    });
-  }
-  $('#pb').style.width='0';
-  $('#st').textContent='done — the device screen will catch up in a moment.';
-  busy=false;load();
-}
-
-$('#pick').onchange=e=>{if(e.target.files.length)send([...e.target.files])};
-const dz=$('#drop');
-dz.ondragover=e=>{e.preventDefault();dz.style.borderColor='#111'};
-dz.ondragleave=()=>dz.style.borderColor='#bbb';
-dz.ondrop=e=>{e.preventDefault();dz.style.borderColor='#bbb';
-  if(e.dataTransfer.files.length)send([...e.dataTransfer.files])};
-load();
-</script></body></html>)HTML";
-  _portal.server().send_P(200, "text/html", kPage);
+  _portal.server().sendHeader("Content-Encoding", "gzip");
+  _portal.server().send_P(200, "text/html", (PGM_P)webgz::FILES, webgz::FILES_LEN);  // toybox-core/web/files.html
 }
 
 #endif

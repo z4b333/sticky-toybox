@@ -14,8 +14,8 @@
 
 namespace appvis {
 
-constexpr int GAMES = 4;   // wordle, nonogram, 2048, xo
-constexpr int TOOLS = 12;  // the tool shell's own apps, in ticons order
+constexpr int GAMES = 4;   // wordle, mines (was nonogram), 2048, xo
+constexpr int TOOLS = 23;  // the tool shell's own apps, in ticons order (C4 +6 games, C5 +2)
 constexpr int COUNT = GAMES + TOOLS;
 constexpr uint32_t ALL = (1u << COUNT) - 1;
 
@@ -30,10 +30,12 @@ inline bool visible(bool game, int idx) {
   return (g_mask & (1u << bitOf(game, idx))) != 0;
 }
 
+// Tool 9 was the manga reader (removed in v2): its bit is still set on old
+// devices and on new ones (ALL), but there is no tile for it to count.
 inline int shown() {
   int n = 0;
   for (int i = 0; i < COUNT; i++)
-    if (g_mask & (1u << i)) n++;
+    if ((g_mask & (1u << i)) && i != bitOf(false, 9)) n++;
   return n;
 }
 
@@ -52,11 +54,20 @@ inline void toggle(bool game, int idx) { g_mask ^= 1u << bitOf(game, idx); }
 // opinion about them, and "the new app is hidden" is the wrong default for
 // something just shipped. Hiding one afterwards sticks only until the next
 // boot; that is the accepted cost of not versioning the key.
+//
+// v2 apps (CALENDAR, FOCUS) are shown the same way, once: "vis_n" records how
+// many tools the stored mask knew about, so a tool newer than the mask is
+// switched on, and hiding it afterwards sticks.
 inline void load(Preferences& p) {
-  g_mask = (p.getUInt("vis", ALL) | (1u << bitOf(false, 9)) | (1u << bitOf(false, 10)) |
-            (1u << bitOf(false, 11))) &
-           ALL;
+  uint32_t m = p.getUInt("vis", ALL) | (1u << bitOf(false, 9)) | (1u << bitOf(false, 10)) |
+               (1u << bitOf(false, 11));
+  const int known = (int)p.getUInt("vis_n", 12);
+  for (int t = known; t < TOOLS; t++) m |= 1u << bitOf(false, t);
+  g_mask = m & ALL;
 }
-inline void save(Preferences& p) { p.putUInt("vis", g_mask); }
+inline void save(Preferences& p) {
+  p.putUInt("vis", g_mask);
+  p.putUInt("vis_n", TOOLS);
+}
 
 }  // namespace appvis

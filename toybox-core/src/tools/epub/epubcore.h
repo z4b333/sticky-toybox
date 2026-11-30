@@ -93,6 +93,10 @@ class Book {
   // CSS can say about a span is a rabbit hole with no floor.
   static constexpr uint8_t STYLE_BOLD = 1;
   static constexpr uint8_t STYLE_ITAL = 2;
+  // The word continues the one before it with no space between: a run longer
+  // than WORD_CAP (Thai and CJK have no spaces) cut into pieces. The cut falls
+  // where a line may break, and the layout joins the pieces back up.
+  static constexpr uint8_t STYLE_GLUE = 4;
   uint8_t wordStyle() const { return _outStyle; }
   int wordHeading() const { return _outStyle >> 4; }
 
@@ -100,6 +104,32 @@ class Book {
   // into `word`, but WORD_CAP is 96 bytes and a real image path can be longer,
   // so anything that means to open it should ask here.
   const char* imageName() const { return _imgName; }
+
+  // Every picture in the book a page could show -- each .jpg, .jpeg or .png
+  // entry, by name -- with its uncompressed size. For preparing them all
+  // when a book is first opened. Off the in-memory directory, so cheap.
+  void listImages(void (*fn)(void* ctx, const char* name, uint32_t usize), void* ctx);
+
+  // --- KOReader positions (xpointers) -------------------------------------
+  // KOReader, and Readest through it, name a place in a book by its path in
+  // the chapter's element tree: "/body/DocFragment[8]/body/div[2]/p[4]/
+  // text()[1].17" -- the 17th character of the first text run of the fourth
+  // <p> in the second <div> of the eighth spine item. This reader has no tree;
+  // it streams words and counts visible codepoints. So both directions replay
+  // the chapter through the SAME tokenizer that counts the reader's offsets,
+  // with a small element stack riding along, and the two can never disagree
+  // about where a character is. Indices are always written (p[1], text()[1]),
+  // as CrossPoint does; both KOReader and Readest read them.
+  //
+  // Each call opens the chapter itself, so whatever chapter was streaming is
+  // closed -- the caller reopens its own afterwards.
+  bool xpointerFor(int spineIdx, uint32_t offset, char* out, int cap);
+  // false when the path is not in this file (a different edition, or a DOM
+  // crengine built differently): the caller falls back to the percentage.
+  bool offsetFor(const char* xp, int& spineIdx, uint32_t& offset);
+  // Visible codepoints in a chapter -- for placing a bare percentage.
+  uint32_t chapterLength(int spineIdx);
+  struct Loc;  // the element stack, allocated only while one of the above runs
 
   // --- the table of contents ---------------------------------------------
   // Where the book says its chapters begin. EPUB3 keeps it in an XHTML nav
@@ -166,6 +196,14 @@ class Book {
   int _spineN = 0;
   uint32_t _cdOfs = 0;
   int _cdCount = 0;
+  // The zip's central directory, read whole on open (one card read; PSRAM,
+  // being over the 4 KB malloc line). Every name lookup walks this instead of
+  // two small card reads per entry -- and lookups happen on open, on every
+  // chapter open (so on every backward turn that replays a chapter) and for
+  // every picture. nullptr = too big or no memory: walkCD reads the card.
+  uint8_t* _cd = nullptr;
+  uint32_t _cdSize = 0;
+  static constexpr uint32_t CD_MAX = 1024u * 1024u;
   const char* _err = "";
   char _opfDir[128] = "";
   Ent _cover{};
@@ -211,6 +249,8 @@ class Book {
   uint32_t _wordStart = 0;
   uint8_t _wordStyle = 0;   // the style the word in hand started in
   uint8_t _outStyle = 0;    // ...and the one the caller is holding
+  bool _glueNext = false;   // the next word starts where a long run was cut
+  void tokSplitWord(uint32_t cp);
   uint8_t _boldDepth = 0;   // nested <b>/<strong>
   uint8_t _italDepth = 0;   // nested <i>/<em>/<cite>
   uint8_t _headLevel = 0;   // 1..6 while inside an <h1>..<h6>
@@ -219,6 +259,14 @@ class Book {
   bool _outReady = false;
   bool _wordSinceBreak = false;
   int _queued = 0;              // TOK_PARA or TOK_END waiting behind the slot
+
+  Loc* _loc = nullptr;
+  void locFree();
+  void locBody();
+  void locPush(const char* name);
+  void locPop(const char* name);
+  void locText(uint32_t at, uint32_t cp);
+  bool locRun(int spineIdx);
 };
 
 // --- CrossPoint sidecar compatibility ---------------------------------------
@@ -228,18 +276,18 @@ class Book {
 // against a real 32-bit libstdc++. Both firmwares run 32-bit toolchains, so
 // both derive the same directory from the same path string.
 uint32_t cpHash(const char* s, size_t len);
-// CrossPoint/CrossInk moved their book-cache hash from 32-bit std::hash
-// (MurmurHashUnaligned2 -- cpHash above) to FNV-1a 64. Current builds write
-// the FNV directory and keep the Murmur one only to migrate old cards, so a
-// firmware that still writes Murmur is invisible to them. Toybox now does as
-// they do: write FNV, read FNV first and Murmur second.
+// The pre-v2 position folders: FNV-1a 64 (older Toybox) and the Murmur 32
+// one (CrossPoint's). v2 keeps positions in each book's own folder
+// (book_store.h); these are only read, once per book, to move an old
+// position across (EpubTool::adoptOldPosition) and to show it on the shelf
+// until then.
 uint64_t fnvHash64(const char* s, size_t len);
 void cacheDir(const char* bookPath, char* out, int cap);        // FNV: "/.crosspoint/epub_<u64>"
-void cacheDirLegacy(const char* bookPath, char* out, int cap);  // Murmur32, read-only fallback
+void cacheDirLegacy(const char* bookPath, char* out, int cap);  // Murmur32
 
 struct Progress {
   uint16_t spine = 0;
-  uint16_t page = 0;        // advisory: CrossPoint re-derives the page from offset
+  uint16_t page = 0;        // advisory: the reader re-derives the page from offset
   uint16_t pageCount = 0;   // advisory
   uint32_t offset = 0;      // the portable position
   bool hasOffset = false;

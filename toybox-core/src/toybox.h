@@ -24,8 +24,17 @@ class Toybox {
   // A side button press, offered to the open app. False means nothing wanted
   // it, and the caller can do whatever it would have done otherwise.
   bool onButton(SideBtn b);
+  void onHold(int x, int y);
+  // The open app's hold time (ToolApp::holdMs), 0 for the default.
+  uint16_t holdMs() const { return (_where == Where::App && _active) ? _active->holdMs() : 0; }
+  void onBothHeld();
   void tick();
   bool wantsTick() const;
+  // A running app that only keeps time: the host may light-sleep between ticks.
+  bool canNap() const;
+  // Before power-off: the open app writes what it is holding (ToolApp::flush).
+  void flush();
+  void beforeSleep();  // D: the open app's last word before the power goes
 
   // Where the back button goes. Apps reach this through ToolsHost::goHub(),
   // which every host forwards here.
@@ -37,14 +46,22 @@ class Toybox {
   // tapped cover goes straight to the book's own loading face instead of
   // flashing the shelf list on the way.
   void open(bool game, int idx, bool paint = true);
-  // Opens the notes tool at its pairing screen. Settings uses this for the lock
-  // screen picture; see ToolsHost::goPairPicture.
-  void openPairPicture();
 
   // The two button holds on the home screen. Settings is no longer reachable
   // by touch on the standalone device -- the gear moved off the glass and onto
   // the physical button beside it.
   void openSettings();
+  // The setup steps; fromBoot = a new device, which ends at the hub.
+  void openSetup(bool fromBoot);
+  // v2 Wake to Book: open the book read last, at its place. False when
+  // there is none (or it is gone), and the caller shows home instead.
+  bool openLastBook();
+  // v2 Wake to Last app (owner, 27 Nov, in place of Wake to Book): the app
+  // open last; a reader goes on into its book. False when there is none.
+  bool openLastApp();
+  // v2: an updated device that has not opened setup sees "New: Setup" over
+  // home, once each power-on, until it does.
+  void offerSetup() { _hub.showUpgrade(!_host->prefs().getBool("su_seen", false)); }
   // Reopens the last app that was opened, from NVS, so it survives power-off.
   // False means there is nothing to resume (or it is hidden), and the caller
   // owns the low beep that says so.
@@ -61,6 +78,7 @@ class Toybox {
   // True only on the home page itself, not the folder pages: the holds belong
   // to the screen with the hint marks on it.
   bool atHubHome() const { return _where == Where::Hub && _hub.atHome(); }
+  bool inSettings() const { return _where == Where::Settings; }
 
   const char* activeTitle() const { return _active ? _active->title() : "TOYBOX"; }
 
@@ -77,6 +95,10 @@ class Toybox {
   // What the preview harness needs to assert on: which app is up, and whether
   // the settings screen is showing.
   ToolApp* hostActive() { return _active; }
+  void hostGoHome() {
+    _hub.goHome();
+    goHub();
+  }
   bool hostIsGame() const { return _activeIsGame; }
   int hostIdx() const { return _activeIdx; }
   bool hostInApp() const { return _where == Where::App; }

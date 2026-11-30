@@ -9,13 +9,13 @@
 // second firmware is being maintained -- but the seam stays, because the
 // preview harness is the other host: every screen in this file is rendered on
 // a PC through a ToolsCanvas that writes .pgm files, which is how a layout bug
-// is caught before it reaches glass. Card compatibility with CrossPoint is a
-// separate thing entirely and still holds -- see claude/crosspoint-compatibility
-// or docs/PORTING.md's note.
+// is caught before it reaches glass. (Card compatibility with CrossPoint ended
+// in v2 too: positions live in each book's folder -- docs/PORTING.md.)
 #pragma once
 #include <Arduino.h>
 #include <Preferences.h>
 
+#include "ota_core.h"
 #include "unicode.h"
 
 // Text size buckets. Each host maps these onto whatever fonts it has.
@@ -23,22 +23,28 @@ enum TSize : uint8_t { TS_SMALL = 0, TS_MED = 1, TS_LARGE = 2, TS_HUGE = 3 };
 
 // The smallest size a string is still readable at, given its script.
 //
-// Thai floors one step above whatever it was asked for. This is not about the
-// line box -- it is about what fills the box. A Thai line has to leave room for
-// two storeys of marks above the letters and one below, so the base letters
-// occupy maybe half the height that Latin does in the same box, and Thai set at
-// the same nominal size reads visibly smaller beside it. Standing it a step
-// taller is what makes the two look the same size.
+// Thai never sits at the smallest size: in an 18 px box its two storeys of
+// marks above the letters and one below leave the letters themselves too
+// small to read. Above that it stays where it was asked to be. (Up to v1.4 it
+// went a step up at every size, because Loma, the Thai face then, drew a good
+// deal smaller than the DejaVu beside it. The v2 faces are drawn as pairs --
+// Noto Sans with Noto Sans Thai Looped, Prompt with its own Thai -- and a
+// step up made the Thai the bigger of the two.)
 //
 // Han and hangul fill their box the way Latin does, so they only need the box
 // not to be tiny -- which, since the scale moved up, TS_SMALL no longer is.
 inline TSize scriptFloor(const char* s, TSize sz) {
-  if (sz >= TS_LARGE || !s) return sz;
+  if (sz != TS_SMALL || !s) return sz;
   for (const char* p = s; *p;) {
-    if (uni::thai(uni::next(p))) return sz < TS_MED ? TS_MED : TS_LARGE;
+    if (uni::thai(uni::next(p))) return TS_MED;
   }
   return sz;
 }
+
+#ifdef TOYBOX_HOST
+// Host-only: told about every string textClipped had to shorten.
+inline void (*g_clipHook)(const char* s, int maxW) = nullptr;
+#endif
 
 class ToolsCanvas {
  public:
@@ -53,6 +59,29 @@ class ToolsCanvas {
   virtual void drawLine(int x0, int y0, int x1, int y1, int thickness, bool black) = 0;
   virtual void fillCircle(int cx, int cy, int r, bool black) = 0;
   virtual void drawCircle(int cx, int cy, int r, int thickness, bool black) = 0;
+
+  // A one-bit picture's ink, from the top-left corner: `w` x `h`, rows of
+  // w/8 bytes, MSB first, 1 = white. Black pixels are drawn; white ones leave
+  // the canvas as it was. The default goes pixel by pixel; the device writes
+  // the framebuffer directly, which is what makes a cover, a picture page or
+  // a lock-screen picture cost a few milliseconds instead of two hundred.
+  // d61 (owner): the kit's fade behind a popup -- three quarters of the ink
+  // taken off whatever is drawn so far, so the page stays a faint shape and
+  // does not compete with the popup. The device does it on the framebuffer.
+  virtual void fade() {}
+
+  virtual void inkBits(const uint8_t* bits, int w, int h) {
+    const int stride = w / 8;
+    for (int y = 0; y < h; y++) {
+      const uint8_t* row = bits + (size_t)y * stride;
+      for (int xb = 0; xb < stride; xb++) {
+        const uint8_t v = row[xb];
+        if (v == 0xFF) continue;
+        for (int k = 0; k < 8; k++)
+          if (!(v & (0x80 >> k))) fillRect(xb * 8 + k, y, 1, 1, true);
+      }
+    }
+  }
 
   // `ital` is the EPUB reader's alone: it is the only screen with a style run
   // inside a line. Measured and drawn through the same argument on purpose --
@@ -140,6 +169,9 @@ class ToolsCanvas {
       text(x, y, s, sz, black, bold);
       return;
     }
+#ifdef TOYBOX_HOST
+    if (g_clipHook) g_clipHook(s, maxW);  // the harness lists every cut string
+#endif
     const int dots = textWidth("...", sz, bold);
     char buf[192];
     int n = 0;
@@ -228,6 +260,9 @@ enum class SideBtn : uint8_t { Up, Down, Ok };
 class ToolsHost {
  public:
   virtual ~ToolsHost() = default;
+  // Updates over Wi-Fi (ota_core.h). nullptr on a port, or a partition table,
+  // without them: the settings page then shows the version and nothing to press.
+  virtual ota::Device* otaDevice() { return nullptr; }
   virtual ToolsCanvas& canvas() = 0;
   virtual Preferences& prefs() = 0;
   // Re-render the active tool and push it to the panel. full=true forces an
@@ -261,14 +296,24 @@ class ToolsHost {
   // scan), grey pages, or ink over a photo wallpaper -- those use
   // refresh(true).
   void refreshUi() { refreshFast(8); }
-  virtual void beep(uint8_t kind) = 0;  // 0 tap, 1 confirm, 2 reject, 3 alarm
+  // Knock back what is on the panel, in place, so a banner can sit over it
+  // (v2). A host without a readable framebuffer leaves it as it is.
+  virtual void fadeBehind() {}
+  // Push what is in the framebuffer as it stands, without re-rendering the
+  // screen underneath -- for a banner laid over the last frame.
+  virtual void showAsIs() {}
+  virtual void beep(uint8_t kind) = 0;  // 0 tap, 1 confirm, 2 reject, 3 alarm, 4 focus chime, 5 slow focus chime
+  // Timing, for finding out where a page turn's time goes before guessing.
+  // A monotonic millisecond clock and one line to the serial console; the
+  // defaults do nothing, so a host without a console pays nothing.
+  virtual uint32_t nowMs() { return 0; }
+  virtual void perfLog(const char* line) { (void)line; }
   virtual void goHub() = 0;
   // Opens the notes tool straight into its pairing screen, where the phone's
   // page carries the picture uploader. The settings screen uses this for the
   // lock screen picture rather than growing a second web server: the browser
   // has to do the cropping and dithering either way, and one pairing screen is
   // easier to keep honest than two. A host with no notes tool leaves this be.
-  virtual void goPairPicture() {}
   // Turn the whole canvas a quarter at a time, 0..3, the way the sleeping note
   // turns when the device is. An app that asks for this gets a canvas whose
   // width and height have swapped, and taps arrive in the same rotated space,
@@ -294,6 +339,22 @@ class ToolsHost {
   // on the board, or a host with no board at all -- and callers fall back to
   // asking with a button.
   virtual int deviceOrientation() { return -1; }
+  // C5 (Level, Climate): the raw sensors. Accelerometer counts on three axes
+  // at +/-2 g (16384 = 1 g), the SHT40's temperature (tenths of a degree C)
+  // and humidity (%), the battery's own temperature. False when a chip did
+  // not answer.
+  virtual bool accel3(int& x, int& y, int& z) {
+    (void)x, (void)y, (void)z;
+    return false;
+  }
+  virtual bool climate(int& tDeciC, int& rh) {
+    (void)tDeciC, (void)rh;
+    return false;
+  }
+  virtual bool batteryTemp(int& deciC) {
+    (void)deciC;
+    return false;
+  }
   // `corner` is a short string for the bar's right end -- the clock, so far,
   // and only on screens that are redrawn often enough for one to be true. It
   // shares the corner with the "?", which wins: a screen with rules keeps its
@@ -315,6 +376,19 @@ class ToolsHost {
   // other screen would rather spend the pixels on its own content.
   virtual int batteryPercent() const { return -1; }
   virtual bool charging() const { return false; }
+  // C6 battery care: stop charging at 80 % while awake. On by default.
+  virtual bool batteryCare() const { return false; }
+  virtual void setBatteryCare(bool on) { (void)on; }
+  // C6 charging dashboard on plug-in. On by default.
+  virtual bool chargeDash() const { return false; }
+  virtual void setChargeDash(bool on) { (void)on; }
+  // Its picture beside the weather: 0 none, 1 home wallpaper, 2 lock-screen
+  // picture, 3 recent book cover.
+  virtual int chargePic() const { return 0; }
+  virtual void setChargePic(int p) { (void)p; }
+  // A rule around that picture. On by default.
+  virtual bool chargePicBorder() const { return true; }
+  virtual void setChargePicBorder(bool on) { (void)on; }
 
   // Whether the device beeps at all. It belongs to the host: the reader has its
   // own idea about sound, and the standalone firmware keeps it in its own NVS.
@@ -332,6 +406,13 @@ class ToolsHost {
   virtual bool clockHHMM(int& hour, int& minute) const {
     (void)hour;
     (void)minute;
+    return false;
+  }
+  // The date under home's clock. Same rule: false draws nothing.
+  virtual bool clockDate(int& year, int& month, int& day) const {
+    (void)year;
+    (void)month;
+    (void)day;
     return false;
   }
 
@@ -354,7 +435,7 @@ class ToolsHost {
   // the device's face so that leaving an app never leaves the firmware
   // wearing its clothes.
   //
-  // Anything not chosen is the built-in DejaVu, which is also what every
+  // Anything not chosen is the built-in Noto Sans, which is also what every
   // face falls back to per character: the card packs are Latin, Cyrillic and
   // punctuation, so Thai and CJK come off the baked tables underneath
   // whatever is on top.
@@ -393,6 +474,9 @@ class ToolsHost {
   // the default and the state every screen the firmware draws for itself is
   // in.
   virtual void fontContent(bool on) { (void)on; }
+  // Draw in built-in face n until fontContent(false) puts the device's face
+  // back: the font page shows each built-in in itself.
+  virtual void typefaceDraw(int n) { (void)n; }
 
   // The sizes the open app's card family ships, for an app that lets somebody
   // choose one -- a family is cut at eight or ten sizes and the firmware's own
@@ -446,6 +530,15 @@ class ToolsHost {
     (void)name;
     return false;
   }
+  // d30: a w x h 1-bit miniature of a card picture for the wallpaper grid
+  // (rows MSB first, a set bit black). False when it could not be read.
+  virtual bool sdPictureThumb(const char* name, uint8_t* out, int w, int h) {
+    (void)name;
+    (void)out;
+    (void)w;
+    (void)h;
+    return false;
+  }
 
   // Recipe files on the SD card: bare names of the .json files in /recipes
   // (schema.org Recipe JSON-LD, saved from a website). -1 when no card
@@ -483,50 +576,13 @@ class ToolsHost {
     return false;
   }
 
-  // Covers shared with the CrossPoint/CrossInk family, which caches a
-  // finished cover.bmp beside its reading position. Grab: if one is waiting
-  // in the book's cache directory, file it as this device's cover art and
-  // skip the decode -- true means the cover exists now. Put: leave OUR
-  // finished cover there for them, never clobbering one that exists. Both
-  // are called mid-open, with the card already awake; a host with no card
-  // declines and the decoder does what it always did.
-  virtual bool crossCoverGrab(const char* file) {
-    (void)file;
-    return false;
-  }
-  virtual bool crossCoverPut(const char* file) {
-    (void)file;
-    return false;
-  }
-
-  // Books: pre-converted .tbk volumes on the SD card (tools/make_tbk.py).
-  // A page is 48,000 bytes in the framebuffer's own layout, so the reader
-  // copies rather than decodes. While a book is open the card stays powered
-  // and mounted -- that is the whole experiment this API exists to run --
-  // and bookClose() must be called before anything else wants the panel,
-  // because it re-initialises the controller on the way out.
-  struct BookInfo {
-    // Absolute, and 128 for the same reason as EpubInfo: a book inside a
-    // series folder carries the folder in its path, and two series can both
-    // hold a "vol01.tbk".
-    char file[128];
-    char title[41];
-    uint32_t pages = 0;
-    bool rtl = false;
-    uint8_t bpp = 1;  // 1 = B/W, 2 = four-level grey
-    // The file carries a cover made on a PC. Page 0 is only ever the cover by
-    // accident -- a trimmed scan starts at the story -- so when a book says it
-    // has a real one, that is what the strip and the loading screen show.
-    bool cover = false;
-  };
-  // A series folder under /books, and how many books of ONE kind it holds --
-  // the .tbk reader and the EPUB reader each see only their own, so neither
-  // offers a door onto an empty room.
+  // A series folder under /books, and how many books of one kind it holds,
+  // so the shelf never offers a door onto an empty room.
   struct ShelfFolder {
     char name[64];
     uint16_t count = 0;
   };
-  // `ext` is ".tbk" or ".epub", lowercase with the dot.
+  // `ext` is ".epub", lowercase with the dot.
   virtual int shelfFolders(ShelfFolder* out, int max, const char* ext) {
     (void)out;
     (void)max;
@@ -540,57 +596,12 @@ class ToolsHost {
   virtual uint32_t heapFree() const { return 0; }
   virtual uint32_t heapLargest() const { return 0; }
 
-  static constexpr uint32_t BOOK_PAGE_BYTES = 48000;
-  // `dir` is "/books" for the top level (which also picks up books loose in
-  // the card's root), or "/books/<series>" inside a folder.
-  virtual int bookList(BookInfo* out, int max, const char* dir) {
-    (void)out;
-    (void)max;
-    (void)dir;
-    return -1;  // no card, or no host support
-  }
-  virtual bool bookOpen(const char* file) {
-    (void)file;
-    return false;
-  }
-  virtual bool bookPage(uint32_t idx, uint8_t* dst) {
-    (void)idx;
-    (void)dst;
-    return false;
-  }
-  // The embedded cover: 48,000 bytes, 480x800 one bit, the framebuffer's own
-  // convention. Only valid while the book is open, and only when BookInfo::
-  // cover said there is one.
-  virtual bool bookCover(uint8_t* dst) {
-    (void)dst;
-    return false;
-  }
-  virtual void bookClose() {}
   // Show a 2-bit page in true four-level grey, bypassing the canvas: grey is
   // a hardware waveform, not a drawing primitive. False means the host cannot
   // (guest hosts, the preview harness), and the reader dithers the page down
   // to 1-bit instead -- readable everywhere, grey where the glass allows it.
-  static constexpr uint32_t BOOK_PAGE_BYTES_GREY = 96000;
   virtual bool bookShowGrey(const uint8_t* packed2bpp) {
     (void)packed2bpp;
-    return false;
-  }
-  // The same, straight off the card: the host streams the page through the
-  // waveform a band at a time and the reader never holds one. A grey page is
-  // 96,000 bytes, and 96 KB of contiguous heap is not something this device
-  // reliably has once the UI has been running -- which is why every grey book
-  // refused to open before this existed.
-  virtual bool bookShowGreyPaged(uint32_t idx) {
-    (void)idx;
-    return false;
-  }
-  // A slice of a page, for drawing a grey one through the canvas when the
-  // waveform cannot be used (the footer is up, or the host has no grey).
-  virtual bool bookPageSlice(uint32_t idx, uint32_t off, uint8_t* dst, uint32_t n) {
-    (void)idx;
-    (void)off;
-    (void)dst;
-    (void)n;
     return false;
   }
 
@@ -606,8 +617,9 @@ class ToolsHost {
 
   struct EpubInfo {
     char file[128];  // absolute card path; real release filenames run long
-    char title[41];
+    char title[61];  // 60 characters (owner, 27 Nov; was 40)
     bool cont = false;  // a reading position already exists on the card
+    bool synced = false;  // its position has synced with Readest at least once
     // Where that position is, in the book's own words: the name of the chapter
     // as its contents row spells it, out of the sidecar the reader writes when
     // it closes a book. Empty means no sidecar, and the shelf says nothing --
@@ -634,8 +646,8 @@ class ToolsHost {
   }
   virtual uint32_t epubSize() { return 0; }
   virtual void epubClose() {}
-  // Sidecar files beside the book (CrossPoint's progress.bin). Only valid
-  // while an EPUB session holds the bus.
+  // Small files the reader keeps about a book (its position, its chapter
+  // note, bookmarks). Only valid while an EPUB session holds the bus.
   virtual int sdReadFile(const char* path, void* dst, int max) {
     (void)path;
     (void)dst;
@@ -672,6 +684,17 @@ class ToolsHost {
     (void)max;
     return -1;
   }
+  // d52: one folder ("/books", "/" for the root), and how many files it has.
+  virtual int sdMgrListIn(const char* dir, SdFile* out, int max) {
+    (void)dir;
+    (void)out;
+    (void)max;
+    return -1;
+  }
+  virtual int sdMgrCount(const char* dir) {
+    (void)dir;
+    return -1;
+  }
   virtual bool sdMgrDelete(const char* path) {
     (void)path;
     return false;
@@ -696,6 +719,10 @@ class ToolsHost {
     return false;
   }
   virtual uint32_t sdMgrFreeMb() { return 0; }
+  virtual bool sdMgrExists(const char* path) {
+    (void)path;
+    return false;
+  }
 
   // Files on the card addressed by path, for things the device makes rather
   // than the owner: cover art. Writing streams, because a panel-sized cover
@@ -731,6 +758,23 @@ class ToolsHost {
     (void)dst;
     (void)max;
     return -1;
+  }
+  // Moving and removing the device's own files (book_store.h's move into one
+  // folder per book). Same rule as the stream: only while something already
+  // holds the bus. sdMove makes the destination's folders and replaces a
+  // file already there; sdRmdir removes an EMPTY folder only.
+  virtual bool sdMove(const char* from, const char* to) {
+    (void)from;
+    (void)to;
+    return false;
+  }
+  virtual bool sdRemove(const char* path) {
+    (void)path;
+    return false;
+  }
+  virtual bool sdRmdir(const char* path) {
+    (void)path;
+    return false;
   }
 
   // Y coordinate where a tool's own content may start (below the top bar).
@@ -775,8 +819,29 @@ class ToolApp {
   virtual void render(ToolsCanvas& c) = 0;
   virtual void onTap(int x, int y) = 0;
   virtual void onSwipe(int dx, int dy) { (void)dx; (void)dy; }
+  // A finger held still for about 1.5 s (v2): the focus timer's way out.
+  virtual void onHold(int x, int y) { (void)x; (void)y; }
+  // How long that hold takes in this app, in ms; 0 is the device's default
+  // (1.5 s, long enough never to fire by accident). Mines flags on a hold, and
+  // a flag that takes a second and a half is a game nobody finishes.
+  virtual uint16_t holdMs() const { return 0; }
+  // Both side buttons held together for two seconds.
+  virtual void onBothHeld() {}
   virtual void tick() {}                       // ~50 Hz, for running timers
   virtual bool wantsTick() const { return false; }
+  // True when the app only needs its ticks to keep time -- nothing on a
+  // network, nothing streaming -- so the host may light-sleep between them
+  // (v2: a running timer used to hold the chip fully awake).
+  virtual bool napsOk() const { return false; }
+  // Write out anything the app is holding back in RAM. The reader saves its
+  // place a moment AFTER a page turn rather than during it (the three small
+  // files cost ~420 ms, a third of a turn); the shell calls this before the
+  // app is deleted and before the device powers off, so a held-back place
+  // is never lost to either.
+  virtual void flush() {}
+  // The device is about to power off (D: the reader sends its place to
+  // Readest first). Called before flush(); may block for a network round.
+  virtual void beforeSleep() {}
   // The two side buttons, for an app that has something for them to do. Only
   // flashcards does: a hand holding the device can grade a card without the
   // other hand coming up to the panel. Everything else leaves these alone, and

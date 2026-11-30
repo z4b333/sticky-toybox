@@ -35,6 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "book_store.h"
 #include "lock_image.h"
 #include "lockscreen.h"
 #include "tiny_fs.h"
@@ -57,11 +58,25 @@ inline uint32_t key(const char* file) {
 inline void path(const char* file, char* out, int cap) {
   snprintf(out, (size_t)cap, "/th_%08lx", (unsigned long)key(file));
 }
-// On the card, in a folder of our own. Hidden, so the phone's file list and
-// the readers' book lists both walk straight past it.
+// On the card, in the book's own folder (book_store.h). Hidden, so the
+// phone's file list and the readers' book lists both walk straight past it.
 inline void bigPath(const char* file, char* out, int cap) {
-  snprintf(out, (size_t)cap, "/.toybox/covers/%08lx.tbc", (unsigned long)key(file));
+  bstore::file(file, "cover.tbc", out, cap);
 }
+// Where covers lived before the per-book folders: /.toybox/covers (the
+// 1/8-scan decode) and /.toybox/covers2 (f8f3985 only). Not moved -- an old
+// one may be the soft decode or CrossPoint's copy of it -- just removed once
+// the book's new cover is written.
+inline void sweepOldCovers(ToolsHost& h, uint32_t k) {
+  char p[48];
+  snprintf(p, sizeof(p), "/.toybox/covers/%08lx.tbc", (unsigned long)k);
+  h.sdRemove(p);
+  snprintf(p, sizeof(p), "/.toybox/covers2/%08lx.tbc", (unsigned long)k);
+  h.sdRemove(p);
+  h.sdRmdir("/.toybox/covers");  // empty folders only: the last book out turns off the light
+  h.sdRmdir("/.toybox/covers2");
+}
+inline void sweepOldCovers(ToolsHost& h, const char* file) { sweepOldCovers(h, key(file)); }
 // Where the full-size covers used to live, before they moved to the card.
 // Swept as books are reopened rather than in a migration nobody would test.
 inline void staleFlashPath(const char* file, char* out, int cap) {
@@ -83,13 +98,71 @@ inline constexpr uint32_t BAND_BYTES = 4800;  // 80 rows of the big cover
 inline constexpr int BAND_ROW_BYTES = BIG_W / 8;  // 60, one row of a 1-bit cover
 
 inline bool haveLock() { return tbimg::have(LOCK_PATH); }
+// d47: the grey cover, on the card beside the 1-bit one and in flash for the
+// lock screen. Kept only while Tones is 4 greys; the flash copy always
+// belongs to the same book as the 1-bit one, or is not there.
+inline constexpr const char* LOCK_G2 = "/lockcover.g2";
+inline constexpr const char* LOCK_G2_TMP = "/lockcover.gtmp";
+inline void bigGreyPath(const char* file, char* out, int cap) { bstore::file(file, "cover.g2", out, cap); }
+inline bool haveLockGrey() { return tbg2::have(LOCK_G2); }
+inline bool haveBigGrey(ToolsHost& h, const char* file) {
+  char p[bstore::PATH_CAP];
+  bigGreyPath(file, p, sizeof(p));
+  uint8_t probe[4];
+  return h.sdReadSlice(p, tbg2::BITS - sizeof(probe), probe, sizeof(probe)) == (int)sizeof(probe);
+}
+inline bool stashGreyForLock(ToolsHost& h, const char* file) {
+  char p[bstore::PATH_CAP];
+  bigGreyPath(file, p, sizeof(p));
+  uint8_t* buf = (uint8_t*)malloc(BAND_BYTES);
+  bool ok = buf && tfs::appendOpen(LOCK_G2_TMP);
+  if (ok) {
+    const uint8_t hdr[tbg2::HEADER] = {'T', 'B', 'G', '1', (uint8_t)(tbg2::W & 255), (uint8_t)(tbg2::W >> 8),
+                                       (uint8_t)(tbg2::H & 255), (uint8_t)(tbg2::H >> 8)};
+    ok = tfs::appendChunk(hdr, sizeof(hdr));
+    for (uint32_t off = 0; ok && off < tbg2::BITS; off += BAND_BYTES) {
+      const uint32_t n = tbg2::BITS - off < BAND_BYTES ? tbg2::BITS - off : BAND_BYTES;
+      ok = h.sdReadSlice(p, off, buf, n) == (int)n && tfs::appendChunk(buf, n);
+    }
+    tfs::appendClose();
+  }
+  free(buf);
+  if (ok) ok = tfs::rename(LOCK_G2_TMP, LOCK_G2);
+  if (!ok) {
+    tfs::remove(LOCK_G2_TMP);
+    tfs::remove(LOCK_G2);
+  }
+  return ok;
+}
+
+// d72: the rows of the lock cover's letterbox at num/den -- what the Reading
+// card and On page leave off above and below.
+inline int lockTrim(int num, int den) { return tbimg::bandRows(tbimg::blankBand(LOCK_PATH), num, den); }
+
+// The two v2 covers laid over the (already faded) page the reader left on
+// the panel. COVER_INK: the full cover's black only, its white leaving the
+// page showing. COVER_ON_PAGE: three fifths of the cover, a little above
+// centre, with a solid offset shadow so it reads as a card on the page (d70,
+// owner: the frame round it went; the shadow stays).
+inline bool drawOverPage(ToolsCanvas& c, uint8_t mode) {
+  if (mode == lock::EMPTY_COVER_INK) return tbimg::draw(c, LOCK_PATH);
+  const int ow = tbimg::W * 3 / 5, oh = tbimg::H * 3 / 5;
+  const int x = (c.width() - ow) / 2, y = (c.height() - oh) / 2 - 20;
+  // d72 (owner): a wide cover's white bands are left off, the card and its
+  // shadow as tall as the cover itself.
+  const int t = lockTrim(3, 5);
+  c.fillRect(x + 8, y + t + 8, ow, oh - 2 * t, true);
+  if (tbimg::drawScaled(c, LOCK_PATH, x, y, 3, 5, t)) return true;
+  c.fillRect(x, y, ow, oh, false);
+  return false;
+}
 
 // Copies this book's full-size cover off the card into that file. False when
 // the book has no cover yet (the very first open, before the builder has run)
 // or the card is gone -- and the lock screen falls back to GOODBYE, which is
 // what it does for a picture that was never sent.
 inline bool stashForLock(ToolsHost& h, const char* file) {
-  char p[48];
+  char p[bstore::PATH_CAP];
   bigPath(file, p, sizeof(p));
   // 48,008 bytes, and not one of them in a buffer of its own. This used to
   // malloc the whole picture to hand to tfs::write, which is a transient
@@ -121,6 +194,10 @@ inline bool stashForLock(ToolsHost& h, const char* file) {
     ok = tfs::rename(LOCK_TMP, LOCK_PATH);
   else
     tfs::remove(LOCK_TMP);  // half a picture is not a lock screen
+  // d47: the grey cover follows, from the same book -- or none, never the
+  // last book's.
+  if (ok && lock::load(h.prefs()).grey && haveBigGrey(h, file)) stashGreyForLock(h, file);
+  else tfs::remove(LOCK_G2);
   return ok;
 }
 
@@ -129,7 +206,7 @@ inline bool stashForLock(ToolsHost& h, const char* file) {
 // every open would be a cost paid by everyone for a setting most people leave
 // alone.
 inline bool noteForLock(ToolsHost& h, const char* file) {
-  if (lock::load(h.prefs()).empty != lock::EMPTY_COVER) return false;
+  if (!lock::usesCover(lock::load(h.prefs()).empty)) return false;
   return stashForLock(h, file);
 }
 
@@ -151,7 +228,7 @@ inline bool complete(ToolsHost& h, const char* file) {
 }
 
 inline bool haveBig(ToolsHost& h, const char* file) {
-  char p[48];
+  char p[bstore::PATH_CAP];
   bigPath(file, p, sizeof(p));
   uint8_t probe[4];
   return h.sdReadWhole(p, probe, sizeof(probe)) == (int)sizeof(probe);
@@ -205,6 +282,48 @@ inline bool load(const char* file, uint8_t* dst) {
   if (ok) memcpy(dst, buf, BYTES);
   free(buf);
   return ok;
+}
+
+// This book's old flash cover, from before covers moved to the card. Swept
+// on the open that is rebuilding the cover anyway, rather than in a
+// migration pass nobody would test.
+inline void sweepStale(const char* file) {
+  char stale[20];
+  staleFlashPath(file, stale, sizeof(stale));
+  if (tfs::exists(stale)) tfs::remove(stale);
+  if (tfs::exists("/cv_index")) tfs::remove("/cv_index");
+}
+
+// The strip thumbnail from its W x H grey: stretched and thresholded, because
+// at 96 px a dither is speckle and a threshold is a woodcut.
+inline bool saveSmallGrey(const uint8_t* small, const char* smallPath) {
+  // Static, not local: 1 KB of histogram and 2 KB of output on the loop
+  // task's stack is most of a crash, and only one cover is ever built at a
+  // time. See SET_LOOP_TASK_STACK_SIZE in main.cpp for the other half.
+  static uint32_t hist[256];
+  memset(hist, 0, sizeof(hist));
+  for (int i = 0; i < W * H; i++) hist[small[i]]++;
+  const uint32_t clip = (uint32_t)(W * H) / 50;  // 2%
+  int lo = 0, hi = 255;
+  for (uint32_t acc = 0; lo < 255; lo++) {
+    acc += hist[lo];
+    if (acc > clip) break;
+  }
+  for (uint32_t acc = 0; hi > 0; hi--) {
+    acc += hist[hi];
+    if (acc > clip) break;
+  }
+  if (hi - lo < 32) {
+    lo = 0;
+    hi = 255;  // a flat image: leave it alone
+  }
+  const int cut = lo + (hi - lo) / 2;
+  static uint8_t out[BYTES];
+  memset(out, 0xFF, sizeof(out));
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++)
+      if (small[(size_t)y * W + x] < cut) out[(size_t)y * (W / 8) + (x >> 3)] &= ~(0x80 >> (x & 7));
+  return tfs::write(smallPath, (const char*)out, sizeof(out));
 }
 
 // --- the streaming builder ----------------------------------------------------
@@ -261,16 +380,9 @@ class Builder {
     }
     memset(_small, 255, (size_t)W * H);
     bigPath(file, _bigPath, sizeof(_bigPath));
+    _key = key(file);
     path(file, _smallPath, sizeof(_smallPath));
-    // Sweep this book's old flash cover, from before they moved to the card.
-    // Done here rather than as a migration pass, so it costs one remove on
-    // the open that was rebuilding the cover anyway.
-    {
-      char stale[20];
-      staleFlashPath(file, stale, sizeof(stale));
-      if (tfs::exists(stale)) tfs::remove(stale);
-      if (tfs::exists("/cv_index")) tfs::remove("/cv_index");
-    }
+    sweepStale(file);
     // The card holds the picture, so this only works while something already
     // has the bus -- which, on a book's first open, something does.
     if (!_host->sdStreamOpen(_bigPath)) {
@@ -332,7 +444,10 @@ class Builder {
     if (!_live) return false;
     while (_nextOut < BIG_H) emitRow(_nextOut++);
     const bool ok = _host->sdStreamClose(true);
-    if (ok) saveSmall();
+    if (ok) {
+      saveSmall();
+      sweepOldCovers(*_host, _key);
+    }
     _live = false;
     freeAll();
     return ok;
@@ -408,38 +523,7 @@ class Builder {
     memset(_cnt + (size_t)(t % BAND) * BIG_W, 0, BIG_W);
   }
 
-  // The strip thumbnail: stretched and thresholded, because at 96 px a
-  // dither is speckle and a threshold is a woodcut.
-  void saveSmall() {
-    // Static, not local: 1 KB of histogram and 2 KB of output on the loop
-    // task's stack is most of a crash, and only one cover is ever built at a
-    // time. See SET_LOOP_TASK_STACK_SIZE in main.cpp for the other half.
-    static uint32_t hist[256];
-    memset(hist, 0, sizeof(hist));
-    for (int i = 0; i < W * H; i++) hist[_small[i]]++;
-    const uint32_t clip = (uint32_t)(W * H) / 50;  // 2%
-    int lo = 0, hi = 255;
-    for (uint32_t acc = 0; lo < 255; lo++) {
-      acc += hist[lo];
-      if (acc > clip) break;
-    }
-    for (uint32_t acc = 0; hi > 0; hi--) {
-      acc += hist[hi];
-      if (acc > clip) break;
-    }
-    if (hi - lo < 32) {
-      lo = 0;
-      hi = 255;  // a flat image: leave it alone
-    }
-    const int cut = lo + (hi - lo) / 2;
-    static uint8_t out[BYTES];
-    memset(out, 0xFF, sizeof(out));
-    for (int y = 0; y < H; y++)
-      for (int x = 0; x < W; x++)
-        if (_small[(size_t)y * W + x] < cut)
-          out[(size_t)y * (W / 8) + (x >> 3)] &= ~(0x80 >> (x & 7));
-    tfs::write(_smallPath, (const char*)out, sizeof(out));
-  }
+  void saveSmall() { saveSmallGrey(_small, _smallPath); }
 
   void freeAll() {
     free(_sum);
@@ -462,12 +546,11 @@ class Builder {
   int _srcW = 0, _srcH = 0, _outW = 0, _outH = 0, _xOff = 0, _yOff = 0;
   int _nextOut = 0, _smallRow = 0;
   bool _up = false;
-  char _bigPath[48] = {}, _smallPath[20] = {};
+  uint32_t _key = 0;
+  char _bigPath[bstore::PATH_CAP] = {}, _smallPath[20] = {};
   bool _live = false;
 };
 
-// A .tbk cover: the book's first page, which is already exactly panel-sized,
-// so this is the same pipeline with nothing to scale.
 // --- a cover the owner supplied ----------------------------------------------
 // "<book stem>.cover.tbi", beside the book on the card, in the same 480x800
 // one-bit format as a wallpaper or a lock screen picture.
@@ -532,7 +615,7 @@ inline bool coverFromSidecar(ToolsHost& h, const char* file) {
   // first 64 bytes far more often than not -- which made "replace the .tbi and
   // reopen" quietly do nothing. These four are a fifth, a half, three quarters
   // and near the end of the picture, where the ink is.
-  char big[48];
+  char big[bstore::PATH_CAP];
   bigPath(file, big, sizeof(big));
   {
     static const uint32_t kProbe[4] = {9600, 24000, 36000, 45600};
@@ -577,6 +660,7 @@ inline bool coverFromSidecar(ToolsHost& h, const char* file) {
     }
   }
   if (!h.sdStreamClose(true)) return true;
+  sweepOldCovers(h, file);
 
   // The strip thumbnail: stretched and thresholded, not dithered, exactly as
   // the builder does it -- at 96 px a dither is speckle and a threshold is a
@@ -617,39 +701,6 @@ inline bool coverFromSidecar(ToolsHost& h, const char* file) {
   path(file, smallPath, sizeof(smallPath));
   tfs::write(smallPath, (const char*)out, sizeof(out));
   return true;
-}
-
-// True when both pictures were written. The caller is expected to look: a
-// cover that did not get made leaves `have()` false, and the next open of the
-// book tries again.
-//
-// Deliberately no failure marker here, unlike the EPUB side. There the marker
-// exists because a cover that will not DECODE will never decode -- it is a
-// property of the file, and retrying it costs seconds on every open forever.
-// A .tbk cover decodes nothing: it is already the framebuffer's own bytes, so
-// every way this can fail (no heap for the bands, a card that stopped
-// answering, a full card) is a passing condition. Marking those permanently
-// would deny a book its cover for the rest of its life because the device was
-// briefly short of memory once.
-inline bool makeAndSave(ToolsHost& h, const char* file, const uint8_t* page, int bpp) {
-  Builder b;
-  if (!b.begin(h, file, 480, 800)) return false;
-  uint8_t line[480];
-  for (int y = 0; y < 800; y++) {
-    for (int x = 0; x < 480; x++) {
-      if (bpp == 2) {
-        const uint32_t i = (uint32_t)y * 480 + x;
-        const int lv = (page[i >> 2] >> (6 - 2 * (i & 3))) & 3;  // 0 black .. 3 white
-        line[x] = (uint8_t)(lv * 85);
-      } else {
-        line[x] = (page[(size_t)y * 60 + (x >> 3)] & (0x80 >> (x & 7))) ? 255 : 0;
-      }
-    }
-    b.row(y, line, 480);
-  }
-  // finish() writes the small picture only if the big one closed, so a failure
-  // here leaves neither -- not a thumbnail with no cover behind it.
-  return b.finish();
 }
 
 // Breaks `s` into lines that fit `maxW`, whole words wherever it can, and
@@ -699,8 +750,17 @@ inline int wrapLines(ToolsCanvas& c, const char* s, TSize sz, bool bold, int max
 // cannot happen would be a lie the second time round.
 inline void drawPlate(ToolsCanvas& c, const char* file, const char* title) {
   const int maxW = c.width() - 48;
-  char cap[64];
-  snprintf(cap, sizeof(cap), "%s", title ? title : "");
+  // The whole name, from the file: the shelf keeps only 40 bytes of it, and
+  // a series' volume number is usually what got cut ("...Reincarnation Vo").
+  char cap[96];
+  const char* slash = file ? strrchr(file, '/') : nullptr;
+  if (slash && slash[1]) {
+    snprintf(cap, sizeof(cap), "%s", slash + 1);
+    char* dot = strrchr(cap, '.');
+    if (dot && dot != cap) *dot = 0;
+  } else {
+    snprintf(cap, sizeof(cap), "%s", title ? title : "");
+  }
 
   // As large as it fits: the biggest face if the name lands in two lines,
   // one step down if it needs more. A name is what the person is waiting to
@@ -740,16 +800,12 @@ inline void drawLoading(ToolsHost& h, ToolsCanvas& c, const char* file, const ch
   // Off the card, borrowing the bus for the read if the reader has not taken
   // it yet. That costs about 150 ms and leaves the panel re-initialised,
   // which is free here: this is drawn as part of a full refresh anyway.
-  char p[48];
+  char p[bstore::PATH_CAP];
   bigPath(file, p, sizeof(p));
   if (uint8_t* buf = (uint8_t*)malloc(BIG_BYTES)) {
     const bool got = h.sdReadWhole(p, buf, BIG_BYTES) == BIG_BYTES;
     if (got) {
-      for (int y = 0; y < BIG_H; y++) {
-        const uint8_t* row = buf + (size_t)y * (BIG_W / 8);
-        for (int x = 0; x < BIG_W; x++)
-          if (!(row[x >> 3] & (0x80 >> (x & 7)))) c.fillRect(x, y, 1, 1, true);
-      }
+      c.inkBits(buf, BIG_W, BIG_H);
       free(buf);
       return;
     }
@@ -767,6 +823,247 @@ inline void drawLoading(ToolsHost& h, ToolsCanvas& c, const char* file, const ch
   }
 
   drawPlate(c, file, title);
+}
+
+// --- the homes' covers (v2, owner 27 Nov; sizes from the kit's final boards) ---
+// Made from the full-size cover on the card when a book opens: averaged down
+// (every source pixel counted, never sampled) and dithered again, so faces and
+// lettering survive. Three sizes, each its own file in flash:
+//   BIG   168x280, the Books home's "reading now" (5,880 bytes), kept for 2;
+//   LARGE 216x360, the two books read last in the Books app (9,720), kept for 3;
+//   MID   132x220, every other cover: also reading, the Today block, the
+//         Study drawer, the Books app's second row (3,740), kept for 6.
+struct Size {
+  int w, h, stride;
+  char tag;           // the file name's letter: "/bc...", "/lc...", "/mc..."
+  const char* keys;   // the prefs key holding the kept books, newest first
+  int keep;
+};
+inline constexpr Size HOME_BIG{168, 280, 21, 'b', "bc_keep", 2};
+inline constexpr Size HOME_LARGE{216, 360, 27, 'l', "lc_keep", 3};
+inline constexpr Size HOME_MID{132, 220, 17, 'm', "mc_keep", 6};
+inline constexpr int bytesOf(const Size& z) { return z.stride * z.h; }
+static_assert(HOME_BIG.stride * 8 >= HOME_BIG.w && HOME_LARGE.stride * 8 >= HOME_LARGE.w &&
+                  HOME_MID.stride * 8 >= HOME_MID.w, "a cover row must fit its stride");
+// d-test11..15 made 198x330 ('h') and 104x174 ('s'): those files go, once.
+struct OldSize { char tag; const char* keys; };
+inline constexpr OldSize OLD_SIZES[2] = {{'h', "hc_keep"}, {'s', "sc_keep"}};
+
+inline void coverPath(const Size& z, uint32_t k, char* out, int cap) {
+  snprintf(out, cap, "/%cc%08lx.b", z.tag, (unsigned long)k);
+}
+inline bool haveCover(const Size& z, const char* file) {
+  char p[20];
+  coverPath(z, key(file), p, sizeof(p));
+  return tfs::size(p) == (size_t)bytesOf(z);
+}
+// Fills `dst` (bytesOf(z)); false when there is none.
+inline bool loadCover(const Size& z, const char* file, uint8_t* dst) {
+  char p[20];
+  coverPath(z, key(file), p, sizeof(p));
+  size_t len = 0;
+  char* buf = tfs::readAlloc(p, len);
+  if (!buf) return false;
+  const bool ok = len == (size_t)bytesOf(z);
+  if (ok) memcpy(dst, buf, (size_t)bytesOf(z));
+  free(buf);
+  return ok;
+}
+inline bool haveHome(const char* file) { return haveCover(HOME_BIG, file); }
+
+// Reads the big cover a band at a time (as the lock-screen copy does).
+inline bool makeCover(ToolsHost& h, const Size& z, const char* file) {
+  if (haveCover(z, file)) return true;
+  char src[bstore::PATH_CAP];
+  bigPath(file, src, sizeof(src));
+  const int OW = z.w, OH = z.h, OS = z.stride;
+  uint8_t* band = (uint8_t*)malloc(BAND_BYTES);
+  uint8_t* out = (uint8_t*)malloc((size_t)bytesOf(z));
+  uint16_t* sum = (uint16_t*)calloc((size_t)OW, sizeof(uint16_t));
+  int16_t* err = (int16_t*)calloc((size_t)2 * (OW + 2), sizeof(int16_t));
+  bool ok = band && out && sum && err;
+  if (ok) memset(out, 0xFF, (size_t)bytesOf(z));  // 1 = white
+  int curTy = 0, rowsIn = 0;
+  auto flush = [&](int ty) {
+    // One output row: the white share of its box, then Floyd-Steinberg.
+    int16_t* e0 = err + (ty & 1) * (OW + 2) + 1;
+    int16_t* e1 = err + ((ty + 1) & 1) * (OW + 2) + 1;
+    for (int x = -1; x <= OW; x++) e1[x] = 0;
+    uint8_t* row = out + (size_t)ty * OS;
+    for (int tx = 0; tx < OW; tx++) {
+      const int sx0 = tx * BIG_W / OW, sx1 = (tx + 1) * BIG_W / OW;
+      const int n = (sx1 - sx0) * (rowsIn ? rowsIn : 1);
+      int v = n ? (int)sum[tx] * 255 / n : 255;
+      v += e0[tx];
+      const int q = v >= 128 ? 255 : 0;
+      const int d = v - q;
+      e0[tx + 1] += d * 7 / 16;
+      e1[tx - 1] += d * 3 / 16;
+      e1[tx] += d * 5 / 16;
+      e1[tx + 1] += d / 16;
+      if (!q) row[tx >> 3] &= (uint8_t) ~(0x80 >> (tx & 7));
+      sum[tx] = 0;
+    }
+    rowsIn = 0;
+  };
+  for (uint32_t off = 0; ok && off < (uint32_t)BIG_BYTES; off += BAND_BYTES) {
+    const uint32_t n = (uint32_t)BIG_BYTES - off < BAND_BYTES ? (uint32_t)BIG_BYTES - off : BAND_BYTES;
+    if (h.sdReadSlice(src, off, band, (int)n) != (int)n) {
+      ok = false;
+      break;
+    }
+    for (uint32_t r = 0; r < n / BAND_ROW_BYTES; r++) {
+      const int sy = (int)(off / BAND_ROW_BYTES + r);
+      const int ty = sy * OH / BIG_H;
+      if (ty != curTy) {
+        flush(curTy);
+        curTy = ty;
+      }
+      const uint8_t* srow = band + r * BAND_ROW_BYTES;
+      for (int tx = 0; tx < OW; tx++) {
+        const int sx0 = tx * BIG_W / OW, sx1 = (tx + 1) * BIG_W / OW;
+        uint16_t w = 0;
+        for (int sx = sx0; sx < sx1; sx++) w += (srow[sx >> 3] >> (7 - (sx & 7))) & 1;
+        sum[tx] += w;
+      }
+      rowsIn++;
+    }
+  }
+  if (ok) flush(curTy);
+  char p[20];
+  coverPath(z, key(file), p, sizeof(p));
+  if (ok) ok = tfs::write(p, (const char*)out, (size_t)bytesOf(z));
+  free(band);
+  free(out);
+  free(sum);
+  free(err);
+  if (!ok) return false;
+  // Kept for the newest `keep` books; the one pushed out goes.
+  Preferences& pr = h.prefs();
+  uint32_t kept[8] = {};
+  const int had = pr.isKey(z.keys) ? (int)(pr.getBytes(z.keys, kept, sizeof(kept)) / 4) : 0;
+  const uint32_t k = key(file);
+  uint32_t now[8] = {k};
+  int w = 1;
+  for (int i = 0; i < had; i++) {
+    if (kept[i] == k) continue;
+    if (w < z.keep) {
+      now[w++] = kept[i];
+    } else {
+      char old[20];
+      coverPath(z, kept[i], old, sizeof(old));
+      tfs::remove(old);
+    }
+  }
+  pr.putBytes(z.keys, now, (size_t)w * 4);
+  return true;
+}
+// The files of the earlier sizes, and their lists, go the first time.
+inline void dropOldSizes(Preferences& pr) {
+  for (const OldSize& o : OLD_SIZES) {
+    if (!pr.isKey(o.keys)) continue;
+    uint32_t kept[8] = {};
+    const int had = (int)(pr.getBytes(o.keys, kept, sizeof(kept)) / 4);
+    for (int i = 0; i < had; i++) {
+      char old[20];
+      snprintf(old, sizeof(old), "/%cc%08lx.b", o.tag, (unsigned long)kept[i]);
+      tfs::remove(old);
+    }
+    pr.remove(o.keys);
+  }
+}
+inline bool makeHome(ToolsHost& h, const char* file) {
+  dropOldSizes(h.prefs());
+  const bool a = makeCover(h, HOME_BIG, file);
+  const bool b = makeCover(h, HOME_LARGE, file);
+  const bool m = makeCover(h, HOME_MID, file);
+  return a && b && m;
+}
+
+// Draws a cover file at its own size, top-left at (x, y).
+inline void inkCover(ToolsCanvas& c, const Size& z, const uint8_t* bits, int x, int y) {
+  for (int ty = 0; ty < z.h; ty++) {
+    const uint8_t* row = bits + (size_t)ty * z.stride;
+    int run = -1;
+    for (int tx = 0; tx <= z.w; tx++) {
+      const bool ink = tx < z.w && !(row[tx >> 3] & (0x80 >> (tx & 7)));
+      if (ink && run < 0) run = tx;
+      if (!ink && run >= 0) {
+        c.fillRect(x + run, y + ty, tx - run, 1, true);
+        run = -1;
+      }
+    }
+  }
+}
+
+// A book's cover at (x, y) at size z: the sharp one when made, else the strip
+// thumbnail fitted in, else an outlined stand-in with the title.
+inline void drawCover(ToolsCanvas& c, const Size& z, const char* file, const char* title, int x, int y) {
+  if (uint8_t* bits = (uint8_t*)malloc((size_t)bytesOf(z))) {
+    const bool got = loadCover(z, file, bits);
+    if (got) inkCover(c, z, bits, x, y);
+    free(bits);
+    if (got) return;
+  }
+  static uint8_t small[BYTES];
+  if (load(file, small)) {
+    int dh = z.h, dw = z.h * W / H;
+    if (dw > z.w) { dw = z.w; dh = z.w * H / W; }
+    const int ox = x + (z.w - dw) / 2, oy = y + (z.h - dh) / 2;
+    for (int ty = 0; ty < dh; ty++) {
+      const uint8_t* row = small + (size_t)(ty * H / dh) * (W / 8);
+      int run = -1;
+      for (int tx = 0; tx <= dw; tx++) {
+        const int sx = tx * W / (dw ? dw : 1);
+        const bool ink = tx < dw && !(row[sx >> 3] & (0x80 >> (sx & 7)));
+        if (ink && run < 0) run = tx;
+        if (!ink && run >= 0) {
+          c.fillRect(ox + run, oy + ty, tx - run, 1, true);
+          run = -1;
+        }
+      }
+    }
+    return;
+  }
+  c.drawRect(x, y, z.w, z.h, 2, true);
+  for (int k = 8; k < z.w + z.h; k += 14) {  // light hatching
+    int x0 = x + k, y0 = y;
+    if (x0 > x + z.w - 1) { y0 += x0 - (x + z.w - 1); x0 = x + z.w - 1; }
+    int len = x0 - x;
+    if (len > y + z.h - 1 - y0) len = y + z.h - 1 - y0;
+    if (len > 0) c.drawLine(x0, y0, x0 - len, y0 + len, 1, true);
+  }
+  // The title on a white plate in the middle, as the kit draws a cover.
+  const int pw = z.w * 2 / 3, ph = z.h / 5, px = x + (z.w - pw) / 2, py = y + (z.h - ph) / 2;
+  c.fillRect(px, py, pw, ph, false);
+  c.drawRect(px, py, pw, ph, 2, true);
+  c.textClipped(px + 4, py + 4, pw - 8, title ? title : "", TS_SMALL, true, true);
+}
+
+// How far through, as the kit draws it on a cover's foot: a white strip with
+// an outlined bar inside (owner, 27 Nov: bars, not percentages).
+inline void coverBar(ToolsCanvas& c, int x, int y, int w, int h, int pct) {
+  if (pct < 0) return;
+  if (pct > 100) pct = 100;
+  const int sy = y + h - 18;
+  c.fillRect(x, sy, w, 18, false);
+  c.drawRect(x + 4, sy + 4, w - 8, 10, 2, true);
+  const int fill = (w - 12) * pct / 100;
+  c.fillRect(x + 6, sy + 6, fill > 0 ? fill : 2, 6, true);
+}
+
+// An empty place: a dashed outline and "open a book".
+inline void openABook(ToolsCanvas& c, int x, int y, int w, int h) {
+  for (int k = 0; k < w; k += 10) {
+    c.fillRect(x + k, y, 5, 2, true);
+    c.fillRect(x + k, y + h - 2, 5, 2, true);
+  }
+  for (int k = 0; k < h; k += 10) {
+    c.fillRect(x, y + k, 2, 5, true);
+    c.fillRect(x + w - 2, y + k, 2, 5, true);
+  }
+  c.textCentered(x + w / 2, y + h / 2 - 20, "open a", TS_SMALL, true);
+  c.textCentered(x + w / 2, y + h / 2 + 2, "book", TS_SMALL, true);
 }
 
 }  // namespace bthumb

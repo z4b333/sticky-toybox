@@ -1,0 +1,259 @@
+<!DOCTYPE html><html><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Toybox notes</title><style>
+*{box-sizing:border-box}
+body{font:500 16px/1.5 -apple-system,system-ui,"Noto Sans",sans-serif;margin:0;color:#111;
+background:#F5F1E6 radial-gradient(#D9D2BF 1px,transparent 1.2px) 0 0/16px 16px}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:2px solid #111;background:#F5F1E6}
+.logo{width:44px;height:44px;background:#FFD84D;border:2px solid #111;border-radius:9px;box-shadow:2px 2px 0 #111;
+display:flex;align-items:center;justify-content:center;flex:none}
+.logo svg{display:block}
+.lab{font:600 11px/1.3 ui-monospace,"Noto Sans Mono",monospace;letter-spacing:2px;text-transform:uppercase}
+header h1{font-size:19px;font-weight:800;margin:0;line-height:1.2}
+.card{background:#fff;border:2px solid #111;box-shadow:4px 4px 0 #111;padding:16px;margin:0 0 22px}
+.sec{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.sec b{background:#111;color:#FFD84D;font:600 12px/1 ui-monospace,monospace;padding:4px 7px}
+.hint{font-size:13px;color:#4D483D;margin:6px 0 0}
+a{color:#111}
+footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
+/* The footer stays at the foot of the window on a tall screen. */
+body{min-height:100vh;display:flex;flex-direction:column}
+main{flex:1 0 auto;width:100%}
+main{padding:16px;max-width:600px;margin:0 auto}
+.row{display:flex;gap:8px;align-items:stretch;margin-bottom:10px}
+select,input[type=text]{flex:1;min-width:0;padding:11px;border:2px solid #111;border-radius:0;
+font-weight:600;font-size:16px;font-family:inherit;background:#fff;color:#111;-webkit-appearance:none}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 8px}
+.bar button{flex:0 0 auto;padding:8px 11px;background:#fff;color:#111;border:2px solid #111;
+font-weight:700;font-size:13px;font-family:inherit;cursor:pointer}
+.bar button:active{background:#111;color:#fff}
+textarea{width:100%;min-height:260px;padding:12px;border:2px solid #111;border-radius:0;color:#111;
+font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:20px;line-height:1.5;background:#fff}
+.sz{display:flex;gap:6px;margin-left:auto}
+.sz button{padding:6px 10px;background:#fff;color:#111;border:2px solid #111;font-weight:800;font-size:14px;
+font-family:inherit;cursor:pointer;min-width:44px}
+.sz button:active{background:#111;color:#fff}
+.go{display:flex;gap:10px;align-items:stretch;margin-top:14px}
+.go button.send{margin-top:0;flex:1}
+.pin{display:flex;align-items:center;gap:8px;padding:0 12px;border:2px solid #111;background:#fff;
+font-weight:700;font-size:15px;cursor:pointer;flex:none}
+.pin input{width:22px;height:22px;margin:0;accent-color:#111}
+button.send{width:100%;padding:16px;margin-top:14px;border:2px solid #111;background:#111;color:#fff;
+font-weight:700;font-size:17px;font-family:inherit;cursor:pointer;box-shadow:4px 4px 0 #FFD84D}
+button.send:active{transform:translate(2px,2px)}
+button.send:disabled{background:#4D483D}
+.cnt{font:600 12px/1.3 ui-monospace,monospace;color:#4D483D;text-align:right;margin:4px 0 0}
+.cnt.over{background:#FFD84D;color:#111;display:inline-block;float:right;padding:2px 6px}
+.pic{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none;font-size:15px}
+.pic .arr{margin-left:auto;font-size:20px}
+/* The preview mimics the panel: 800x480 of pure black on white, scaled down. */
+#pv{background:#fff;border:2px solid #111;box-shadow:3px 3px 0 #111;padding:16px;
+font-family:ui-monospace,Menlo,monospace;color:#000;aspect-ratio:5/3;overflow:hidden;margin:0 auto}
+#pv.up{aspect-ratio:3/5;max-width:340px}
+.turn{display:flex;margin:0 0 12px;border:2px solid #111}
+.turn button{flex:1;padding:10px;background:#fff;color:#111;border:0;border-left:2px solid #111;
+font-weight:700;font-size:14px;font-family:inherit;cursor:pointer}
+.turn button:first-child{border-left:0}
+.turn button.on{background:#111;color:#fff}
+#pv .h1{font-size:22px;font-weight:700;border-bottom:2px solid #000;padding-bottom:3px;margin:8px 0 6px}
+#pv .h2{font-size:18px;font-weight:700;margin:8px 0 4px}
+#pv .h3{font-size:15px;font-weight:700;margin:6px 0 3px}
+#pv .p{font-size:14px;margin:3px 0}
+#pv .li{font-size:14px;margin:3px 0;padding-left:20px;position:relative}
+#pv .li:before{content:"\25CF";position:absolute;left:2px;font-size:10px;top:2px}
+#pv .no{font-size:14px;margin:3px 0;padding-left:26px;position:relative}
+#pv .no b{position:absolute;left:0}
+#pv .ck{font-size:14px;margin:5px 0;padding-left:26px;position:relative}
+#pv .ck i{position:absolute;left:0;top:1px;width:15px;height:15px;border:2px solid #000;
+font-style:normal;text-align:center;line-height:13px;font-size:12px}
+#pv .ck.on span{text-decoration:line-through}
+#pv .q{font-size:14px;margin:4px 0;padding-left:12px;border-left:4px solid #000}
+#pv hr{border:0;border-top:2px solid #000;margin:8px 0}
+#pv .sp{height:8px}
+.ok{background:#FFD84D;border:2px solid #111;padding:10px 12px;margin-top:12px;
+font-size:14px;font-weight:600;display:none}
+@media (min-width:900px){
+main{max-width:1080px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:24px;align-items:start}
+main>.card:nth-child(2){grid-row:span 2}
+.card{margin:0}
+}
+</style></head><body>
+<header><div class="logo"><svg width="32" height="32" aria-hidden="true" viewBox="0 0 100 100"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#111"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#111"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#111"/><path d="M12 46H84L78 90H18Z" fill="#111" stroke="#111" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#111" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linecap="square"><path d="M25 58H45M35 58V84"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" stroke-linejoin="round"/></g></svg></div><div><div class="lab">Toybox &middot; notes</div>
+<h1>Notes on your Toybox</h1></div></header>
+<main>
+<div class="card">
+  <div class="sec"><b>1</b><span class="lab">Write</span>
+  <div class="sz"><button type="button" id="aminus" aria-label="Smaller text">A&minus;</button>
+  <button type="button" id="aplus" aria-label="Bigger text">A+</button></div></div>
+  <div class="row">
+  <select id="pick"><option value="">+ new note</option></select>
+  <input type="text" id="name" maxlength="24" placeholder="note name" value="my note">
+  </div>
+  <div class="bar">
+  <button type="button" data-l="# ">Title</button>
+  <button type="button" data-l="## ">Heading</button>
+  <button type="button" data-l="- ">Bullet</button>
+  <button type="button" data-l="1. ">Number</button>
+  <button type="button" data-l="- [ ] ">Checkbox</button>
+  <button type="button" data-l="&gt; ">Quote</button>
+  <button type="button" data-w="**">Bold</button>
+  <button type="button" data-i="---">Divider</button>
+  </div>
+  <textarea id="t" spellcheck="false" placeholder="Type here, or tap the microphone key on your keyboard and just talk."></textarea>
+  <div class="cnt" id="cnt"></div>
+  <p class="hint">Tap the microphone on your phone keyboard to dictate. Put the cursor on a
+  line and tap a button above to format it.</p>
+  <div class="go"><button class="send" id="send">Send to the Sticky</button>
+  <label class="pin"><input type="checkbox" id="pin">Pin on the Sticky</label></div>
+  <div class="ok" id="ok"></div>
+</div>
+
+<div class="card">
+  <div class="sec"><b>2</b><span class="lab">How it will look on the device</span></div>
+  <div class="turn"><button type="button" id="side" class="on">Sideways</button>
+  <button type="button" id="upr">Upright</button></div>
+  <div id="pv"></div>
+  <p class="hint">The box is one screenful. Anything below it becomes page 2 &mdash; the
+  device gets a MORE button. Tap a checkbox on the device to tick it off.</p>
+</div>
+
+</main>
+<footer>Toybox &middot; toybox.local</footer>
+
+<script>
+var prevV='',t=document.getElementById('t'),pv=document.getElementById('pv'),
+    nameI=document.getElementById('name'),pick=document.getElementById('pick'),
+    ok=document.getElementById('ok');
+
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function inline(s){return esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')}
+
+// Mirrors note_md.h so the preview and the panel agree.
+function render(src){
+ var out='',lines=src.split('\n'),num=0;
+ for(var i=0;i<lines.length;i++){
+  var l=lines[i].replace(/\s+$/,''),s=l.replace(/^\s+/,'');
+  if(!s){out+='<div class="sp"></div>';num=0;continue}
+  if(/^-{3,}\s*$/.test(s)){out+='<hr>';num=0;continue}
+  var m;
+  if((m=s.match(/^(#{1,3})\s+(.*)$/))){out+='<div class="h'+m[1].length+'">'+inline(m[2])+'</div>';num=0;continue}
+  if((m=s.match(/^[-*]\s+\[([ xX])\]\s*(.*)$/))){
+   var on=m[1]!==' ';
+   out+='<div class="ck'+(on?' on':'')+'"><i>'+(on?'&#10003;':'')+'</i><span>'+inline(m[2])+'</span></div>';num=0;continue}
+  if((m=s.match(/^[-*]\s+(.*)$/))){out+='<div class="li">'+inline(m[1])+'</div>';num=0;continue}
+  if((m=s.match(/^(\d+)\.\s+(.*)$/))){num++;out+='<div class="no"><b>'+num+'.</b>'+inline(m[2])+'</div>';continue}
+  if((m=s.match(/^>\s*(.*)$/))){out+='<div class="q">'+inline(m[1])+'</div>';num=0;continue}
+  out+='<div class="p">'+inline(s)+'</div>';num=0;
+ }
+ return out||'<div class="p" style="color:#999">empty</div>';
+}
+// The device keeps at most 4,000 bytes of a note and used to trim the rest in
+// silence after the send. The editor now owns that line: a live counter, and a
+// cut at the limit so what the phone shows is exactly what the device keeps.
+var LIMIT=4000,cnt=document.getElementById('cnt');
+function nbytes(s){return new Blob([s]).size}
+function clamp(){
+ var v=t.value,n=nbytes(v);
+ if(n<=LIMIT){cnt.textContent=n+' / '+LIMIT;cnt.className='cnt';return}
+ while(nbytes(v)>LIMIT)v=v.slice(0,-1);
+ var p=Math.min(t.selectionStart,v.length);
+ t.value=v;try{t.setSelectionRange(p,p)}catch(e){}
+ cnt.textContent=LIMIT+' / '+LIMIT+' \u2014 full: the note was cut off here';
+ cnt.className='cnt over';
+}
+function upd(){clamp();pv.innerHTML=render(t.value);prevV=t.value}
+// Enter on a list line starts the next one: 2. after 1., another box after a
+// box, another bullet. Enter on an empty item ends the list instead. Read from
+// the text itself rather than the key, because phone keyboards rarely say
+// which key it was.
+function carry(){
+ var v=t.value,c=t.selectionStart;
+ if(v.length!==prevV.length+1||c<1||v.charAt(c-1)!=='\n'||t.selectionEnd!==c){prevV=v;return}
+ var a=v.lastIndexOf('\n',c-2)+1,line=v.slice(a,c-1),m,next=null;
+ if((m=line.match(/^(\s*)(\d+)\.\s+(.*)$/)))next=m[3].trim()?m[1]+(parseInt(m[2],10)+1)+'. ':'';
+ else if((m=line.match(/^(\s*)([-*])\s+\[[ xX]\]\s*(.*)$/)))next=m[3].trim()?m[1]+m[2]+' [ ] ':'';
+ else if((m=line.match(/^(\s*)([-*])\s+(.*)$/)))next=m[3].trim()?m[1]+m[2]+' ':'';
+ if(next===null){prevV=v;return}
+ if(next===''){  // an empty item: the marker goes, and so does the new line
+  t.value=v.slice(0,a)+v.slice(c);t.selectionStart=t.selectionEnd=a;
+ }else{
+  t.value=v.slice(0,c)+next+v.slice(c);t.selectionStart=t.selectionEnd=c+next.length;
+ }
+ prevV=t.value;
+}
+t.addEventListener('input',function(){carry();upd()});
+var sideB=document.getElementById('side'),uprB=document.getElementById('upr');
+function turn(up){pv.className=up?'up':'';sideB.className=up?'':'on';uprB.className=up?'on':''}
+sideB.addEventListener('click',function(){turn(false)});
+uprB.addEventListener('click',function(){turn(true)});
+upd();
+
+// d77 (owner): the text size is the phone's own, remembered on the phone.
+var FS=20;try{FS=parseInt(localStorage.getItem('tb_note_fs'),10)||20}catch(e){}
+function setFs(n){FS=Math.max(14,Math.min(32,n));t.style.fontSize=FS+'px';
+ try{localStorage.setItem('tb_note_fs',FS)}catch(e){}}
+setFs(FS);
+document.getElementById('aminus').addEventListener('click',function(){setFs(FS-2)});
+document.getElementById('aplus').addEventListener('click',function(){setFs(FS+2)});
+
+// Toolbar: line prefixes toggle on every selected line; Bold wraps the selection.
+function eachLine(fn){
+ var v=t.value,s=t.selectionStart,e=t.selectionEnd;
+ var a=v.lastIndexOf('\n',s-1)+1,b=v.indexOf('\n',e);if(b<0)b=v.length;
+ var seg=v.slice(a,b).split('\n').map(fn).join('\n');
+ t.value=v.slice(0,a)+seg+v.slice(b);
+ t.selectionStart=t.selectionEnd=a+seg.length;t.focus();upd();
+}
+Array.prototype.forEach.call(document.querySelectorAll('.bar button'),function(btn){
+ btn.addEventListener('click',function(){
+  var l=btn.dataset.l,w=btn.dataset.w,ins=btn.dataset.i;
+  if(l){var p=l.replace('&gt;','>');
+   eachLine(function(line){
+    var bare=line.replace(/^(\s*)([-*]\s+\[[ xX]\]\s*|[-*]\s+|\d+\.\s+|#{1,3}\s+|>\s*)/,'$1');
+    return bare.trim()===''&&line.trim()!==''?line:bare.replace(/^(\s*)/,'$1'+p)});
+   return}
+  if(w){var v=t.value,s=t.selectionStart,e=t.selectionEnd;
+   if(s===e){t.value=v.slice(0,s)+'****'+v.slice(s);t.selectionStart=t.selectionEnd=s+2}
+   else{t.value=v.slice(0,s)+w+v.slice(s,e)+w+v.slice(e);t.selectionStart=t.selectionEnd=e+4}
+   t.focus();upd();return}
+  if(ins){var v2=t.value,s2=t.selectionStart;
+   var a2=v2.lastIndexOf('\n',s2-1)+1;
+   t.value=v2.slice(0,a2)+ins+'\n'+v2.slice(a2);
+   t.selectionStart=t.selectionEnd=a2+ins.length+1;t.focus();upd()}
+ });
+});
+
+// Load the note list so an existing note can be edited rather than replaced.
+fetch('/notes').then(function(r){return r.json()}).then(function(a){
+ a.forEach(function(n){var o=document.createElement('option');o.value=n;o.textContent=n;pick.appendChild(o)});
+ // d77: "Edit on phone" on the Sticky names the note to open on.
+ return fetch('/edit').then(function(r){return r.ok?r.text():''}).then(function(n){
+  if(n&&a.indexOf(n)>=0){pick.value=n;pick.dispatchEvent(new Event('change'))}});
+}).catch(function(){});
+pick.addEventListener('change',function(){
+ var n=pick.value;ok.style.display='none';
+ if(!n){t.value='';nameI.value='my note';upd();return}
+ nameI.value=n;
+ fetch('/note?n='+encodeURIComponent(n)).then(function(r){return r.text()})
+  .then(function(x){t.value=x;upd()});
+});
+
+document.getElementById('send').addEventListener('click',function(){
+ var b=this;b.disabled=true;b.textContent='Sending...';
+ var body='name='+encodeURIComponent(nameI.value||'note')+'&data='+encodeURIComponent(t.value)
+   +'&t='+(Date.now()-new Date().getTimezoneOffset()*60000)
+   +(document.getElementById('pin').checked?'&pin=1':'');
+ fetch('/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
+  .then(function(){b.disabled=false;b.textContent='Send to the Sticky';
+   ok.textContent=document.getElementById('pin').checked
+    ?'Saved and pinned. It stays on the Sticky\u2019s screen while it sleeps.'
+    :'Saved. It is on the screen now \u2014 keep editing and send again any time.';
+   ok.style.display='block';
+   if(!Array.prototype.some.call(pick.options,function(o){return o.value===nameI.value})){
+    var o=document.createElement('option');o.value=o.textContent=nameI.value;pick.appendChild(o)}
+   pick.value=nameI.value;})
+  .catch(function(){b.disabled=false;b.textContent='Send to the Sticky';
+   ok.textContent='Could not reach the Sticky. Still on the same Wi-Fi?';ok.style.display='block'});
+});
+upd();
+</script></body></html>

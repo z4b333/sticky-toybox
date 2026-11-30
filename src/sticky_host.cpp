@@ -1,4 +1,7 @@
+#include "ota.h"
 #include "sticky_host.h"
+#include "sleep_grey.h"
+#include "home_style.h"
 
 #include "cardfonts.h"
 
@@ -6,6 +9,7 @@
 #include "tools/book_thumbs.h"
 #include "tools/epub/epubcore.h"
 #include "tools/lock_image.h"
+#include "bmp_gray.h"
 
 StickyHost stickyHost;
 
@@ -13,11 +17,27 @@ extern Preferences prefs;  // opened in main.cpp
 
 Preferences& StickyHost::prefs() { return ::prefs; }
 
+// "[tb   1234] perf: ..." -- the same stamp and prefix main.cpp's TB_LOG puts
+// on boot lines, so one capture from the installer's console reads as one
+// timeline. Both UARTs, for the same reason TB_OUT writes both.
+void StickyHost::perfLog(const char* line) {
+#ifndef TOYBOX_HOST
+  Serial.printf("[tb %6lu] perf: %s\n", (unsigned long)millis(), line);
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial0.printf("[tb %6lu] perf: %s\n", (unsigned long)millis(), line);
+#endif
+#else
+  (void)line;
+#endif
+}
+
 void StickyHost::beep(uint8_t kind) {
   switch (kind) {
     case 0: buzzer::tap(); break;
     case 1: buzzer::confirm(); break;
     case 2: buzzer::error(); break;
+    case 4: buzzer::chime(); break;
+    case 5: buzzer::chimeSlow(); break;
     default: buzzer::win(); break;
   }
 }
@@ -34,6 +54,56 @@ void StickyHost::setSoundLevel(int lv) {
   // The old on/off key stays written so a downgrade to a build that only knows
   // about the switch still comes up the way the device is set.
   ::prefs.putBool("sound", lv > 0);
+}
+
+// C6 battery care. Read once, then cached: main.cpp asks every few seconds.
+namespace {
+int8_t g_care = -1;  // -1 = not read yet
+}
+bool StickyHost::batteryCare() const {
+  if (g_care < 0) g_care = ::prefs.getBool("bat_care", true) ? 1 : 0;
+  return g_care == 1;
+}
+void StickyHost::setBatteryCare(bool on) {
+  g_care = on ? 1 : 0;
+  ::prefs.putBool("bat_care", on);
+}
+namespace {
+int8_t g_dashPref = -1;
+}
+bool StickyHost::chargeDash() const {
+  if (g_dashPref < 0) g_dashPref = ::prefs.getBool("chg_dash", true) ? 1 : 0;
+  return g_dashPref == 1;
+}
+void StickyHost::setChargeDash(bool on) {
+  g_dashPref = on ? 1 : 0;
+  ::prefs.putBool("chg_dash", on);
+}
+namespace {
+int8_t g_picPref = -1;
+}
+int StickyHost::chargePic() const {
+  if (g_picPref < 0) {
+    const int p = ::prefs.getInt("chg_pic", 1);
+    g_picPref = (int8_t)(p < 0 || p > 3 ? 1 : p);
+  }
+  return g_picPref;
+}
+namespace {
+int8_t g_borderPref = -1;
+}
+bool StickyHost::chargePicBorder() const {
+  if (g_borderPref < 0) g_borderPref = ::prefs.getBool("chg_pbrd", true) ? 1 : 0;
+  return g_borderPref == 1;
+}
+void StickyHost::setChargePicBorder(bool on) {
+  g_borderPref = on ? 1 : 0;
+  ::prefs.putBool("chg_pbrd", on);
+}
+void StickyHost::setChargePic(int p) {
+  if (p < 0 || p > 3) return;
+  g_picPref = (int8_t)p;
+  ::prefs.putInt("chg_pic", p);
 }
 
 int StickyHost::sdWallpapers(char names[][SD_NAME_LEN], int max) {
@@ -58,11 +128,76 @@ bool isBmpExt(const char* n) {
 }
 }  // namespace
 
+// Home with the wallpaper in greys: Home drawn twice -- once with the
+// wallpaper left out, once with its area black -- which tells the home's own
+// ink (black in the first) and its own white boxes (white in the second) from
+// the wallpaper showing through. Those keep their black and white; everything
+// else takes the grey wallpaper's level. One grey paint.
+bool StickyHost::greyHome() {
+  // Only where the wallpaper shows: Home itself, in the Wallpaper style. The
+  // drawers and the other home styles cover it, and a grey paint there would
+  // be a second spent on nothing.
+  if (!toybox.atHubHome() || homestyle::get(prefs()) != homestyle::WALL || !wallimg::greyHome(prefs()) ||
+      !wallimg::haveG2())
+    return false;
+  size_t len = 0;
+  char* wall = tfs::readAlloc(wallimg::G2_PATH, len);
+  if (!wall) return false;
+  uint8_t* packed = sgrey::big(tbg2::BITS);
+  uint8_t* first = sgrey::big(EPD_BUF_SIZE);
+  bool ok = len == tbg2::FILE_SIZE && packed && first;
+  if (ok) {
+    wallimg::g_mode = 1;
+    epd.clear();
+    toybox.render(_canvas);
+    memcpy(first, epd.fb(), EPD_BUF_SIZE);
+    wallimg::g_mode = 2;
+    epd.clear();
+    toybox.render(_canvas);
+    wallimg::g_mode = 0;
+    const uint8_t* fb = epd.fb();
+    const uint8_t* wl = (const uint8_t*)wall + tbg2::HEADER;
+    for (int y = 0; y < tbg2::H; y++)
+      for (int x = 0; x < tbg2::W; x++) {
+        int px, py;
+        epdMapPixel(0, epd.panelFlipX(), epd.panelFlipY(), x, y, px, py);
+        const uint32_t bi = (uint32_t)py * EPD_WB + (px >> 3);
+        const uint8_t m = 0x80 >> (px & 7);
+        const size_t gi = (size_t)y * (tbg2::W / 4) + (x >> 2);
+        const int s = 6 - 2 * (x & 3);
+        int lv;
+        if (!(first[bi] & m)) lv = 0;    // the home's own ink
+        else if (fb[bi] & m) lv = 3;     // a white box of the home's
+        else lv = (wl[gi] >> s) & 3;     // the wallpaper
+        packed[gi] = (uint8_t)((packed[gi] & ~(3 << s)) | (lv << s));
+      }
+    ok = epd.displayGrey2bpp(packed);
+    if (!ok) {  // nothing grey went out: the usual 1-bit paint follows
+      epd.clear();
+    }
+  }
+  wallimg::g_mode = 0;
+  free(first);
+  free(packed);
+  free(wall);
+  return ok;
+}
+
 bool StickyHost::sdWallpaperTake(const char* name) {
   // A .bmp -- the format the CrossPoint/CrossInk/Xteink family trades art in
   // -- is dithered on the way through; the home screen stays 1-bit.
-  if (isBmpExt(name)) return sdcard::takeBmp(name, wallimg::PATH, 2);
-  return sdcard::takeTbi(name, wallimg::PATH);
+  // d47: a .bmp is also kept in four greys, for "Greys on Home"; a picture
+  // with no greys (a .tbi) leaves no grey file behind.
+  if (isBmpExt(name)) {
+    bmpg::g_fill = picfit::fill;  // d77: Fit or Fill, for this take only
+    bool ok = sdcard::takeBmp(name, wallimg::PATH, 2);
+    if (ok && !sdcard::takeBmp(name, wallimg::G2_PATH, 4)) tfs::remove(wallimg::G2_PATH);
+    bmpg::g_fill = false;
+    return ok;
+  }
+  if (!sdcard::takeTbi(name, wallimg::PATH)) return false;
+  tfs::remove(wallimg::G2_PATH);
+  return true;
 }
 
 bool StickyHost::sdLockTake(const char* name) {
@@ -71,7 +206,10 @@ bool StickyHost::sdLockTake(const char* name) {
   // .tbi stays the finished 1-bit picture it already is. Either way the
   // OTHER file goes: one picture, whichever way it last arrived.
   if (isBmpExt(name)) {
-    if (!sdcard::takeBmp(name, lockimg::G2_PATH, 4)) return false;
+    bmpg::g_fill = picfit::fill;  // d77: Fit or Fill, for this take only
+    const bool ok = sdcard::takeBmp(name, lockimg::G2_PATH, 4);
+    bmpg::g_fill = false;
+    if (!ok) return false;
     tfs::remove(lockimg::PATH);
     return true;
   }
@@ -80,19 +218,13 @@ bool StickyHost::sdLockTake(const char* name) {
   return true;
 }
 
-// --- covers shared with CrossInk ----------------------------------------------
-// CrossInk keeps a finished cover as cover.bmp inside the book's cache
-// directory (/.crosspoint/epub_<hash>/) and decodes one only when it is
-// missing. Reading theirs and leaving ours means a card moved between the
-// two firmwares decodes each cover exactly once, in whichever device the
-// book is opened first.
+// --- covers from a BMP ---------------------------------------------------------
 
 namespace {
 // Any BMP on the card becomes this book's cover art: parsed to grey, then
 // through the cover builder, which dithers, files both sizes and sweeps the
 // stale flash copy -- exactly as if the JPEG decoder had produced these
-// rows. One pipeline, whoever decoded; shared by the .cover.bmp sidecar and
-// the CrossInk cache.
+// rows. One pipeline, whoever decoded.
 bool bmpToCover(StickyHost& h, const char* bmpPath, const char* file) {
   uint8_t* gray = (uint8_t*)ps_malloc((size_t)480 * 800);
   if (!gray) return false;
@@ -121,79 +253,6 @@ bool StickyHost::coverFromBmp(const char* file) {
   return bmpToCover(*this, p, file);
 }
 
-bool StickyHost::crossCoverGrab(const char* file) {
-  char p[112];
-  {
-    char dir[64];
-    epubc::cacheDir(file, dir, sizeof(dir));
-    snprintf(p, sizeof(p), "%s/cover.bmp", dir);
-    if (!sdcard::exists(p)) {
-      epubc::cacheDirLegacy(file, dir, sizeof(dir));
-      snprintf(p, sizeof(p), "%s/cover.bmp", dir);
-      if (!sdcard::exists(p)) return false;
-    }
-  }
-  return bmpToCover(*this, p, file);
-}
-
-bool StickyHost::crossCoverPut(const char* file) {
-  // Mid-open only: the card is awake because a reader holds it. Never over a
-  // cover that already exists -- theirs is as good as ours.
-  if (!sdcard::busHeld()) return false;
-  char p[112];
-  {
-    char dir[64];
-    epubc::cacheDir(file, dir, sizeof(dir));
-    snprintf(p, sizeof(p), "%s/cover.bmp", dir);
-  }
-  if (sdcard::exists(p)) return true;
-  char big[48];
-  bthumb::bigPath(file, big, sizeof(big));
-  // A 1-bit BMP, the shape their converter writes: 62-byte header (file
-  // header, BITMAPINFOHEADER, a black-then-white palette), then bottom-up
-  // rows. At 480 wide a row is exactly 60 bytes -- already 4-aligned -- and
-  // our bit sense IS the palette's: index 1 is white. So the pixel bytes are
-  // the big cover's own, written back to front.
-  constexpr uint32_t ROWB = 60, ROWS = 800, HDR = 62;
-  constexpr uint32_t BAND_ROWS = 80, BAND = ROWB * BAND_ROWS;
-  uint8_t* band = (uint8_t*)malloc(BAND);
-  if (!band) return false;
-  // Probe the big cover before opening the stream: a book whose full-size
-  // cover was never written (or was dropped) should not leave a header-only
-  // cover.bmp behind.
-  if (sdcard::readSlice(big, 0, band, (int)ROWB) != (int)ROWB) {
-    free(band);
-    return false;
-  }
-  bool ok = sdcard::streamOpen(p);
-  if (ok) {
-    uint8_t h[HDR] = {0};
-    h[0] = 'B'; h[1] = 'M';
-    const uint32_t fileSize = HDR + ROWB * ROWS;
-    h[2] = (uint8_t)fileSize; h[3] = (uint8_t)(fileSize >> 8);
-    h[4] = (uint8_t)(fileSize >> 16); h[5] = (uint8_t)(fileSize >> 24);
-    h[10] = HDR;              // offBits
-    h[14] = 40;               // BITMAPINFOHEADER
-    h[18] = (uint8_t)(480 & 255); h[19] = 480 >> 8;   // width
-    h[22] = (uint8_t)(ROWS & 255); h[23] = ROWS >> 8;  // height, bottom-up
-    h[26] = 1;                // planes
-    h[28] = 1;                // bits per pixel
-    const uint32_t img = ROWB * ROWS;
-    h[34] = (uint8_t)img; h[35] = (uint8_t)(img >> 8); h[36] = (uint8_t)(img >> 16);
-    h[46] = 2;                // colours used
-    // palette: 0 = black (already zeroed), 1 = white
-    h[58] = h[59] = h[60] = 255;
-    ok = sdcard::streamWrite(h, HDR);
-  }
-  for (int b = (int)(ROWS / BAND_ROWS) - 1; ok && b >= 0; b--) {
-    ok = sdcard::readSlice(big, (uint32_t)b * BAND, band, (int)BAND) == (int)BAND;
-    for (int r = (int)BAND_ROWS - 1; ok && r >= 0; r--)
-      ok = sdcard::streamWrite(band + (uint32_t)r * ROWB, ROWB);
-  }
-  free(band);
-  return sdcard::streamClose(ok) && ok;
-}
-
 int StickyHost::shelfFolders(ShelfFolder* out, int max, const char* ext) {
   // Same shape on both sides, so one small buffer and a copy; folders are
   // few enough that this stays on the stack.
@@ -216,7 +275,6 @@ namespace {
 // contiguous run. It lives in BSS instead. Only one reader exists at a time,
 // and neither of these calls is re-entrant.
 constexpr int LIST_MAX = 32;
-sdcard::BookMeta g_bookScratch[LIST_MAX];
 sdcard::EpubMeta g_epubScratch[LIST_MAX];
 
 // And the phone's file list, for a blunter reason. sdcard::FileEntry is 132
@@ -235,53 +293,7 @@ static_assert(sizeof(g_mgrScratch) > 8192,
               "kept as a reminder: this array is bigger than the loop task's stack");
 }  // namespace
 
-int StickyHost::bookList(BookInfo* out, int max, const char* dir) {
-  if (max < 1) return 0;
-  if (max > LIST_MAX) max = LIST_MAX;
-  sdcard::BookMeta* metas = g_bookScratch;
-  const int n = sdcard::bookList(metas, max, dir);
-  for (int i = 0; i < (n < 0 ? 0 : n); i++) {
-    strncpy(out[i].file, metas[i].file, sizeof(out[i].file) - 1);
-    out[i].file[sizeof(out[i].file) - 1] = 0;
-    strncpy(out[i].title, metas[i].title, sizeof(out[i].title) - 1);
-    out[i].title[sizeof(out[i].title) - 1] = 0;
-    out[i].pages = metas[i].pages;
-    out[i].rtl = metas[i].rtl;
-    out[i].bpp = metas[i].bpp;
-    out[i].cover = metas[i].cover;
-  }
-  return n;
-}
 
-#ifndef TOYBOX_HOST
-namespace {
-// The open book, wearing the panel's GreySource interface. The card is
-// already powered and mounted for the reading session, so a band is a seek
-// and a read -- three passes over 96 KB is about a third of a second against
-// a grey refresh that takes three.
-struct CardGrey : Epd::GreySource {
-  uint32_t page;
-  explicit CardGrey(uint32_t p) : page(p) {}
-  bool read(uint32_t off, uint8_t* dst, uint32_t n) override {
-    return sdcard::bookReadPageSlice(page, off, dst, n);
-  }
-};
-}  // namespace
-
-bool StickyHost::bookShowGreyPaged(uint32_t idx) {
-  CardGrey src(idx);
-  return epd.displayGrey2bpp(src);
-}
-#else
-bool StickyHost::bookShowGreyPaged(uint32_t idx) {
-  (void)idx;
-  return false;  // the preview harness has no waveform to drive
-}
-#endif
-
-bool StickyHost::bookOpen(const char* file) { return sdcard::bookOpen(file); }
-bool StickyHost::bookPage(uint32_t idx, uint8_t* dst) { return sdcard::bookReadPage(idx, dst); }
-void StickyHost::bookClose() { sdcard::bookClose(); }
 
 int StickyHost::epubList(EpubInfo* out, int max, const char* dir) {
   if (max < 1) return 0;
@@ -294,6 +306,7 @@ int StickyHost::epubList(EpubInfo* out, int max, const char* dir) {
     strncpy(out[i].title, metas[i].title, sizeof(out[i].title) - 1);
     out[i].title[sizeof(out[i].title) - 1] = 0;
     out[i].cont = metas[i].cont;
+    out[i].synced = metas[i].synced;
     strncpy(out[i].place, metas[i].place, sizeof(out[i].place) - 1);
     out[i].place[sizeof(out[i].place) - 1] = 0;
     out[i].page = metas[i].page;
@@ -319,6 +332,18 @@ int StickyHost::sdMgrList(SdFile* out, int max) {
   sdcard::FileEntry* ents = g_mgrScratch;
   const int cap = max < sdcard::MGR_MAX_FILES ? max : sdcard::MGR_MAX_FILES;
   const int n = sdcard::mgrList(ents, cap);
+  for (int i = 0; i < (n < 0 ? 0 : n); i++) {
+    strncpy(out[i].path, ents[i].path, sizeof(out[i].path) - 1);
+    out[i].path[sizeof(out[i].path) - 1] = 0;
+    out[i].size = ents[i].size;
+  }
+  return n;
+}
+
+int StickyHost::sdMgrListIn(const char* dir, SdFile* out, int max) {
+  sdcard::FileEntry* ents = g_mgrScratch;
+  const int cap = max < sdcard::MGR_MAX_FILES ? max : sdcard::MGR_MAX_FILES;
+  const int n = sdcard::mgrListIn(dir, ents, cap);
   for (int i = 0; i < (n < 0 ? 0 : n); i++) {
     strncpy(out[i].path, ents[i].path, sizeof(out[i].path) - 1);
     out[i].path[sizeof(out[i].path) - 1] = 0;
@@ -389,6 +414,9 @@ int StickyHost::fontFamilies(char names[][FONT_FAMILY_LEN], int max) {
 // one, which is the face this firmware has always drawn in.
 static int builtInIndex(const StickyHost& h, const char* name) {
   if (!name || !name[0]) return 0;
+  // v1 called the default face DejaVu. Anyone who picked it by name gets the
+  // face that replaced it, not a card family called "DejaVu" that is not there.
+  if (strcmp(name, "DejaVu") == 0) return 0;
   for (int i = 0; i < h.typefaceCount(); i++)
     if (strcmp(h.typefaceName(i), name) == 0) return i;
   return -1;
@@ -402,6 +430,14 @@ const char* StickyHost::fontFor(int slot) const {
     g_fontRead[slot] = true;
     const_cast<StickyHost*>(this)->prefs().getString(kFontKey[slot], g_fontName[slot],
                                                      FONT_FAMILY_LEN);
+    // v1's default face was called DejaVu; Noto Sans took its place as "".
+    if (strcmp(g_fontName[slot], "DejaVu") == 0) g_fontName[slot][0] = 0;
+    // d25: Prompt took IBM Plex Sans's place as the second built-in.
+    // (d-test25/26 had KoHo there: read it as Prompt too.)
+    if (strcmp(g_fontName[slot], "IBM Plex Sans") == 0 || strcmp(g_fontName[slot], "KoHo") == 0) {
+      snprintf(g_fontName[slot], FONT_FAMILY_LEN, "Prompt");
+      const_cast<StickyHost*>(this)->prefs().putString(kFontKey[slot], g_fontName[slot]);
+    }
   }
   return g_fontName[slot];
 }
@@ -500,6 +536,11 @@ bool StickyHost::faceSizeSet(int i) {
   return true;
 }
 
+void StickyHost::typefaceDraw(int n) {
+  gfx::contentFace(false);
+  gfx::setTypeface(n);
+}
+
 void StickyHost::fontContent(bool on) {
   gfx::contentFace(on);
   // The baked cut belongs to the same choice as the card family: an app set to
@@ -507,9 +548,18 @@ void StickyHost::fontContent(bool on) {
   // the device's own face back, which is the state every firmware screen draws
   // in.
   if (!on) {
-    gfx::setTypeface(builtInIndex(*this, fontFor(FONT_DEVICE)) > 0 ? 1 : 0);
+    const int dev = builtInIndex(*this, fontFor(FONT_DEVICE));
+    gfx::setTypeface(dev > 0 ? dev : 0);
     return;
   }
   const int built = g_fontSlotOpen >= 0 ? builtInIndex(*this, fontFor(g_fontSlotOpen)) : 0;
   gfx::setTypeface(built > 0 ? built : 0);
+}
+
+ota::Device* StickyHost::otaDevice() {
+#ifdef TOYBOX_HOST
+  return ota::hostDevice();
+#else
+  return otadev::device(prefs());
+#endif
 }

@@ -80,9 +80,21 @@ phone held next to the device.
 Everything can be tested on a PC. There are two host-side programs in
 `test/host/`:
 
-`test_logic.cpp` covers game logic: the nonogram generator and solver, Wordle
-scoring, 2048 moves, Sudoku uniqueness, Battleship rules and its network
-protocol, and the XO game-tree proof.
+`test_logic.cpp` covers game logic: Wordle scoring, 2048 moves, Sudoku
+uniqueness, Mines (first tap safe, flood, flags, chords), Battleship rules, its
+three opponent levels and its network protocol (fire-again rule included), the
+XO game-tree proof, and the C4 games: Four in a Row (wins in every direction,
+Undo, the three levels' win/block and node budget), the deck and Blackjack
+(soft aces, payouts, 20,000 hands that balance), Codebreaker scoring with
+repeats, Memory's deal and turning rules, and Tower of Hanoi (3-7 discs in
+the minimum, Undo).
+
+```
+cd test/host
+g++ -std=gnu++17 -O2 -DTOYBOX_HOST -I ../../toybox-core/src -I . -I mock \
+  test_logic.cpp -o test_logic
+./test_logic
+```
 
 `host_preview.cpp` builds the firmware against a fake display, renders every
 screen to an image file, and checks the results. It verifies tap routing, the
@@ -96,15 +108,50 @@ cd test/host
 g++ -std=gnu++17 -O2 -w -DTOYBOX_HOST -I . -I mock -I ../../src \
   -I ../../toybox-core/src -I ../../lib/QRCode/src -I ../../lib/miniz/src -I ../../lib/tjpgd/src \
   host_preview.cpp ../../lib/QRCode/src/qrcode.c ../../src/gfx.cpp \
-  ../../src/fonts_intl.cpp ../../src/sensors.cpp ../../src/sticky_host.cpp ../../src/sdcard.cpp \
+  ../../src/fonts_script.cpp ../../src/sensors.cpp ../../src/sticky_host.cpp ../../src/sdcard.cpp \
+  ../../src/cardfonts.cpp \
   ../../toybox-core/src/toybox.cpp ../../toybox-core/src/hub.cpp ../../toybox-core/src/epubcore.cpp \
-  ../../toybox-core/src/epubcover.cpp -x c ../../lib/tjpgd/src/tjpgd.c -x none \
+  ../../toybox-core/src/epubcover.cpp ../../toybox-core/src/epubart.cpp -x c ../../lib/tjpgd/src/tjpgd.c -x none \
   ../../lib/miniz/src/toybox_miniz_impl.c \
   ../../toybox-core/src/settings.cpp ../../toybox-core/src/wordle.cpp \
-  ../../toybox-core/src/nonogram.cpp ../../toybox-core/src/game2048.cpp \
+  ../../toybox-core/src/mines.cpp ../../toybox-core/src/game2048.cpp \
   ../../toybox-core/src/xo.cpp -o preview
 ./preview
 ```
+
+### Updates over Wi-Fi
+
+`ota_test.cpp` checks the decisions behind updates (see `docs/OTA.md`):
+
+```
+cd test/host
+g++ -std=gnu++17 -O2 -I ../../toybox-core/src ota_test.cpp -o ota_test
+./ota_test ../../docs/firmware/version.json
+```
+
+`host_preview` loads `docs/firmware/base_font.tfp` before it draws anything
+(the device maps the same bytes from its `base_font` partition); point
+`TOYBOX_BASE_PACK` elsewhere to try another.
+
+### Reading sync (KOReader / Readest)
+
+`kosync_test.cpp` checks the sync code that needs no screen: MD5, the book's
+KOReader "binary" id, the JSON, the upload-or-ask rule, and every xpointer in
+`fixtures/kosync.epub`, both directions, against positions computed by an
+independent Python reading of the same rules (`tools/kosync_reference.py`).
+
+```
+cd test/host
+g++ -std=gnu++17 -O2 -w -DTOYBOX_HOST -I . -I mock -I ../../src \
+  -I ../../toybox-core/src -I ../../lib/miniz/src \
+  kosync_test.cpp ../../toybox-core/src/epubcore.cpp \
+  ../../lib/miniz/src/toybox_miniz_impl.c -o kosync_test
+./kosync_test fixtures/kosync.epub fixtures/kosync_expect.txt
+```
+
+The phone's clock page (time, time zone, home Wi-Fi, sync account) is driven
+in Chromium by `test/web/test_clock_page.py`, and the Readest library's phone
+search page by `test/web/test_lib_page.py` (run both from `test/web`).
 
 ## Releasing
 

@@ -4,7 +4,8 @@
 //   g++ -std=gnu++17 -O2 -w -DTOYBOX_HOST -I . -I mock -I ../../src \
 //     -I ../../toybox-core/src -I ../../lib/miniz/src -I ../../lib/tjpgd/src \
 //     epub_cli.cpp ../../toybox-core/src/epubcore.cpp ../../toybox-core/src/epubcover.cpp \
-//     ../../lib/miniz/src/toybox_miniz_impl.c ../../lib/tjpgd/src/tjpgd.c -o epub_cli
+//     ../../toybox-core/src/epubart.cpp -x c ../../lib/tjpgd/src/tjpgd.c \
+//     ../../lib/miniz/src/toybox_miniz_impl.c -x none -o epub_cli
 //   ./epub_cli book.epub
 #include <chrono>
 #include <cstdio>

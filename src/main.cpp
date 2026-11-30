@@ -8,6 +8,7 @@
 #include <Preferences.h>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
+#include "charger.h"
 #include <esp_system.h>
 
 #include "bmp_gray.h"
@@ -17,15 +18,23 @@
 #include "gfx.h"
 #include "cardfonts.h"
 #include "sdcard.h"
+#include "ota.h"
 #include "sensors.h"
 #include "service.h"
+#include "chrome.h"
 #include "sticky_host.h"
 #include "tools/book_thumbs.h"
+#include "tools/charge_dash.h"
+#include "tools/climate_calc.h"
 #include "tools/lock_image.h"
 #include "tools/lockscreen.h"
 #include "tools/tool_note.h"
 #include "touch.h"
 #include "tour.h"
+#include "lock_faces.h"
+#include "sleep_grey.h"
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 #include "welcome.h"
 
 Preferences prefs;
@@ -178,42 +187,58 @@ void showPinned() {
   epd.displayFull();
 }
 
-// The grey way down. A picture painted at the four levels the panel really
-// has, straight through the grey path -- no canvas, no footer, nothing on it
-// but the picture, because a photograph the panel does justice to deserves
-// the whole panel. Card art first, matcha's convention (/sleep.bmp, else a
-// random face from /.sleep or /sleep), then the grey lock picture a card
-// .bmp was turned into. False means nothing grey to show; the 1-bit canvas
-// path takes over as it always did.
-bool paintGreySleep() {
-  uint8_t* gray = (uint8_t*)ps_malloc((size_t)bmpg::OUT_W * bmpg::OUT_H);
-  uint8_t* packed = (uint8_t*)ps_malloc(tbg2::BITS);
-  bool done = false;
-  if (gray && packed) {
-    // sleepArtGray borrows the card bus and re-initialises the panel on the
-    // way out -- which suits the grey render, whose first pass is a full
-    // scrub anyway.
-    if (sdcard::sleepArtGray(gray)) {
-      bmpg::atkinson(gray, 4);
-      bmpg::pack2(gray, packed);
-      done = epd.displayGrey2bpp(packed);
-    }
-    if (!done && lockimg::haveG2()) {
-      size_t len = 0;
-      char* buf = tfs::readAlloc(lockimg::G2_PATH, len);
-      if (buf) {
-        if (len == tbg2::FILE_SIZE)
-          done = epd.displayGrey2bpp((const uint8_t*)buf + tbg2::HEADER);
-        free(buf);
-      }
-    }
-  }
-  free(gray);
-  free(packed);
-  return done;
+// Light sleep for up to `ms`, ended early by either side button, the power
+// button or the touch controller's interrupt line (all active low).
+void lightNap(uint32_t ms) {
+  static const int kPins[] = {PIN_BTN_UP, PIN_BTN_DOWN, PIN_BTN_OK, PIN_TP_INT};
+  for (const int p : kPins) gpio_wakeup_enable((gpio_num_t)p, GPIO_INTR_LOW_LEVEL);
+  esp_sleep_enable_gpio_wakeup();
+  esp_sleep_enable_timer_wakeup((uint64_t)ms * 1000ULL);
+  esp_light_sleep_start();
+  for (const int p : kPins) gpio_wakeup_disable((gpio_num_t)p);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
 }
 
-void powerOff(bool lowBattery = false) {
+// The v2 "Shutting down" banner, shown for a held power button. The
+// framebuffer is put back exactly as it was afterwards, because the sleep
+// path below may keep the page that was on it.
+void announceShutdown() {
+  static uint8_t* saved = nullptr;
+  if (!saved) saved = (uint8_t*)ps_malloc(EPD_BUF_SIZE);
+  if (!saved) return;  // no room: skip the banner, never the shutdown
+  memcpy(saved, epd.fb(), EPD_BUF_SIZE);
+  stickyHost.fadeBehind();
+  chrome2::banner(stickyHost.sharedCanvas(), stickyHost.sharedCanvas().height() / 2,
+                  chrome2::BI_POWER, "SHUTTING DOWN", "Your progress is saved");
+  epd.displayPartial();
+  // Long enough to read (owner, 21 Nov: it flashed by too fast to).
+  delay(1500);
+  memcpy(epd.fb(), saved, EPD_BUF_SIZE);
+}
+
+// C6: true while the charging dashboard (or its popup) is on the glass. Its
+// frame is never a "page" to keep under the lock screen.
+bool g_dashUp = false;
+bool usbIn() { return digitalRead(PIN_USB_IN) == HIGH; }
+
+void powerOff(bool lowBattery = false, bool announce = false) {
+  // D: an open book sends its place to Readest first, when the owner has
+  // asked for that on sleep. Not on a low battery: that power-off is urgent.
+  if (!lowBattery) {
+    toybox.beforeSleep();
+    // The sync strip ("SYNCING · THEN SLEEP") went over the page; the page
+    // kept under the lock screen is the page, not the strip (owner, 27 Nov:
+    // the popup showed under the cover). Into the framebuffer only -- the
+    // sleep below puts it on the glass once.
+    if (toybox.showingOwnPage()) {
+      epd.clear();
+      toybox.render(stickyHost.sharedCanvas());
+    }
+  }
+  // First, while the card and the app are both still there: a reader that
+  // has turned a page in the last few seconds has not saved its place yet.
+  toybox.flush();
+  if (announce && !lowBattery) announceShutdown();
   // E-paper keeps its last image with no power. If a note is pinned, leave that
   // on the panel instead of a goodbye card — that is the whole point of a note
   // you stick on the fridge.
@@ -226,15 +251,47 @@ void powerOff(bool lowBattery = false) {
   bool pinned = false;
   char pin[note::NAME_LEN + 1];
   pinned = !lowBattery && note::getPinned(pin);
-  const bool keepPage = lock::keepsPage(lock::config(), pinned, lowBattery,
+  // d47: a face built on the canvas with a grey picture laid into it.
+  const char* greyPath = nullptr;
+  int greyX = 0, greyY = 0, greyNum = 1, greyDen = 1, greyTrim = 0;
+  const bool keepPage = !g_dashUp && lock::keepsPage(lock::config(), pinned, lowBattery,
                                         toybox.showingOwnPage(), epd.rotation());
   if (keepPage) {
     // The page, knocked back to a grey texture so the picture over it reads as
     // a lock screen rather than as something spilled on the page. Then the
     // picture, whose white is already transparent -- tbimg::draw skips runs of
     // white -- so it lays over the page instead of replacing it.
-    epd.dim(lock::config().pageDim);
-    lockimg::drawOver(c);
+    // The small cover wants the page well back behind it; the page alone
+    // and the cover's ink keep the owner's own setting.
+    // d40 (owner): the page text's strength is the owner's setting (Settings
+    // > LOOK > Lock screen > Page text), for both faces over the page.
+    const uint8_t dimLv = lock::config().pageDim;
+    epd.dim(dimLv);
+    // A sideways page stays sideways; the cover and the picture are portrait
+    // and go over it upright (owner, 27 Nov).
+    epd.setRotation(0);
+    switch (lock::config().empty) {
+      case lock::EMPTY_COVER_INK:
+        // d41 (owner): See-thru can lay your picture's ink on the page instead.
+        if (lock::config().inkPicture && lockimg::drawOver(c)) break;
+        bthumb::drawOverPage(c, lock::config().empty);
+        break;
+      case lock::EMPTY_COVER_ON_PAGE:
+        bthumb::drawOverPage(c, lock::config().empty);
+        // d47: in four greys, the cover is laid in grey over the page.
+        if (lock::config().grey && bthumb::haveLockGrey()) {
+          greyPath = bthumb::LOCK_G2;
+          greyX = (EPD_W - tbg2::W * 3 / 5) / 2;
+          greyY = (EPD_H - tbg2::H * 3 / 5) / 2 - 20;
+          greyNum = 3;
+          greyDen = 5;
+          greyTrim = bthumb::lockTrim(3, 5);  // d72: the letterbox stays page
+        }
+        break;
+      default:
+        lockimg::drawOver(c);
+        break;
+    }
   } else {
     epd.clear();
     // A pinned note goes down at its resting angle whatever the device was
@@ -249,8 +306,10 @@ void powerOff(bool lowBattery = false) {
   // The one screen that gets the panel's real greys: an unpinned power-off
   // set to show a picture. paintGreySleep paints the panel itself, so the
   // whole canvas path -- footer included -- is skipped.
-  const bool paintedGrey = !keepPage && !lowBattery && !pinned &&
-                           lock::config().empty == lock::EMPTY_PICTURE && paintGreySleep();
+  // d47 (owner): only when Tones is 4 greys; in black and white the picture
+  // is dithered onto the canvas below like everything else.
+  bool paintedGrey = !keepPage && !lowBattery && !pinned && lock::config().grey &&
+                     lock::config().empty == lock::EMPTY_PICTURE && sgrey::pictureGrey(epd);
   if (keepPage) {
     // Already done above: the page is on the panel with the picture over it.
   } else if (paintedGrey) {
@@ -260,28 +319,46 @@ void powerOff(bool lowBattery = false) {
     // "shopping list" the owner has no idea why it stopped responding.
     c.textTrackedCentered(EPD_W / 2, 300, "BATTERY EMPTY", TS_LARGE, true, true, 3);
     c.textCentered(EPD_W / 2, 350, "plug in the USB-C cable to wake it", TS_MED, true);
-  } else if (!drawPinnedFullScreen(c)) {
-    // Nothing pinned: whatever the lock screen settings asked for.
-    switch (lock::config().empty) {
-      // Asking for a picture that was never sent falls back to the card rather
-      // than to an empty panel that looks like a fault.
-      case lock::EMPTY_PICTURE:
-        if (lockimg::draw(c)) break;
-        // fall through
-      // The book you are in the middle of. Copied into flash when the book was
-      // opened, so this costs no card and no bus claim on the way to sleep.
-      // Asked to keep the page by somebody who was not reading one. The book
-      // they were last in is the honest next best thing.
-      case lock::EMPTY_PAGE:
-      case lock::EMPTY_COVER:
-        if (tbimg::draw(c, bthumb::LOCK_PATH)) break;
-        // fall through
-      default:
-        c.textTrackedCentered(EPD_W / 2, 200, "GOODBYE!", TS_HUGE, true, true, 4);
-        c.textCentered(EPD_W / 2, 260, "press the power button to play again", TS_MED, true);
-        break;
+  } else if (drawPinnedFullScreen(c)) {
+    // the pinned note is on the panel
+  } else {
+    // Nothing pinned: whatever the lock screen settings asked for, each with
+    // the same fall-backs (d40, owner): the book's faces fall back to your
+    // picture when there is no book page (or no book at all) to show, and
+    // everything ends at Goodbye rather than at an empty panel.
+    const uint8_t e = lock::config().empty;
+    const bool grey = lock::config().grey;
+    bool done = false;
+    if (e == lock::EMPTY_READING) {
+      done = lockface::reading(c, stickyHost);
+      if (done && grey && bthumb::haveLockGrey()) {
+        greyPath = bthumb::LOCK_G2;
+        greyTrim = bthumb::lockTrim(3, 5);  // d72: the letterbox stays white
+        greyX = lockface::COVER_X;
+        greyY = lockface::COVER_Y + greyTrim;  // d76: the cover sits on the title
+        greyNum = 3;
+        greyDen = 5;
+      }
+    } else if (e == lock::EMPTY_COMING) {
+      done = lockface::comingUp(c, stickyHost);
+    } else if (e == lock::EMPTY_COVER) {
+      done = (grey && (paintedGrey = sgrey::paintFile(epd, bthumb::LOCK_G2))) ||
+             tbimg::draw(c, bthumb::LOCK_PATH);
+    }
+    // Not in a book when it sleeps: the page faces show your picture first --
+    // in greys too, when Tones says so (d47: before, only a 1-bit picture
+    // could stand in, and a grey one fell through to Goodbye).
+    if (!done && e != lock::EMPTY_GOODBYE) {
+      done = (grey && (paintedGrey = sgrey::paintFile(epd, lockimg::G2_PATH))) || sgrey::picture1(c);
+    }
+    if (!done && lock::usesCover(e)) done = tbimg::draw(c, bthumb::LOCK_PATH);
+    if (!done) {
+      c.textTrackedCentered(EPD_W / 2, 200, "GOODBYE!", TS_HUGE, true, true, 4);
+      c.textCentered(EPD_W / 2, 260, "press the power button to play again", TS_MED, true);
     }
   }
+  if (!paintedGrey && greyPath)
+    paintedGrey = sgrey::paintWith(epd, greyPath, greyX, greyY, greyNum, greyDen, greyTrim);
   if (!paintedGrey) epd.displayFull();
   epd.deepSleep();
   delay(50);
@@ -292,6 +369,7 @@ void powerOff(bool lowBattery = false) {
   delay(100);
   // ...and if USB keeps us alive, deep-sleep with wake on the power button.
   esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_OK, 0);
+  charger::beforeDeepSleep();  // keep charging while asleep on the cable
   esp_deep_sleep_start();
 }
 
@@ -304,7 +382,7 @@ void handlePowerButton() {
   if (digitalRead(PIN_BTN_OK) == LOW) {
     noteActivity();
     if (g_okDownSince == 0) g_okDownSince = millis();
-    if (millis() - g_okDownSince > 2000) powerOff();
+    if (millis() - g_okDownSince > 2000) powerOff(false, true);
     return;
   }
   const bool wasDown = g_okDownSince != 0;
@@ -387,6 +465,21 @@ void handleSideButtons() {
     return;
   }
 
+  // Both held together for two seconds: one event, once per hold (Focus ends
+  // early on it). The single presses that began it still went through above.
+  static uint32_t bothSince = 0;
+  static bool bothFired = false;
+  if (upNow && downNow) {
+    if (!bothSince) bothSince = millis() | 1;
+    if (!bothFired && millis() - bothSince >= 2000) {
+      bothFired = true;
+      noteActivity();
+      toybox.onBothHeld();
+    }
+  } else {
+    bothSince = 0;
+    if (!upNow && !downNow) bothFired = false;
+  }
   const bool pressed = (upNow && !upWas) || (downNow && !downWas);
   upWas = upNow;
   downWas = downNow;
@@ -410,12 +503,65 @@ void handleIdleSleep() {
   if (millis() - g_lastActivity > idle) powerOff();
 }
 
+// The v2 low-battery banner: once at 20 % and once at 10 % per discharge,
+// over the faded screen, with an OK that any tap answers. Charging back past
+// 25 % arms both again.
+bool g_bannerUp = false;
+int g_batteryWarned = 101;
+
+void showBatteryBanner(int pct) {
+  ToolsCanvas& c = stickyHost.sharedCanvas();
+  stickyHost.fadeBehind();
+  char label[24];
+  snprintf(label, sizeof(label), "BATTERY %d%%", pct);
+  const int okH = 52;
+  const int bottom = chrome2::banner(c, c.height() / 2, chrome2::BI_BATTERY, label,
+                                     pct <= 10 ? "Charge me now" : "Charge soon",
+                                     "Sync pauses below 10%.", okH + 14, pct);
+  c.button(28, bottom - 28 - okH, c.width() - 56, okH, "OK", true);
+  epd.displayPartial();
+  g_bannerUp = true;
+  buzzer::tap();
+}
+
+// C6 battery care: with the setting on, charging stops at 80 % and starts
+// again below 75 %, through the charger's /CE pin. Only while awake -- a
+// powered-off Sticky on the cable is not running to watch, so the sleep path
+// re-allows charging (charger::beforeDeepSleep). USB still powers the device
+// while charging is held off; only the cell is left alone.
+constexpr int CARE_STOP_PCT = 80, CARE_RESUME_PCT = 75;
+void handleBatteryCare() {
+  static uint32_t last = 0;
+  static bool first = true;
+  if (!first && millis() - last < 10000) return;
+  first = false;
+  last = millis();
+  const int pct = sensors::batteryPercent();
+  bool allow = charger::allowed();
+  if (!stickyHost.batteryCare() || pct < 0) allow = true;
+  else if (pct >= CARE_STOP_PCT) allow = false;
+  else if (pct < CARE_RESUME_PCT) allow = true;
+  if (allow != charger::allowed()) {
+    charger::allow(allow);
+    TB_LOG("battery care: %d%%, charging %s\n", pct, allow ? "on" : "held");
+  }
+}
+
 void handleLowBattery() {
   if (millis() - g_lastBatteryCheck < 60000) return;
   g_lastBatteryCheck = millis();
   if (sensors::charging()) return;
   const int pct = sensors::batteryPercent();
   if (pct >= 0 && pct <= LOW_BATTERY_PCT) powerOff(true);
+  if (pct > 25) g_batteryWarned = 101;
+  if (pct < 0 || g_bannerUp || g_pinnedMode) return;
+  for (const int at : {10, 20}) {
+    if (pct <= at && g_batteryWarned > at) {
+      g_batteryWarned = at;
+      showBatteryBanner(pct);
+      return;
+    }
+  }
 }
 }  // namespace
 
@@ -432,6 +578,18 @@ void handleLowBattery() {
 // restarts instead of telling you why.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
+// d54 (owner: Readest and the weather stopped connecting). The framework
+// builds mbedTLS to take its memory from the ~300 KB of internal RAM, which
+// Wi-Fi, the reader and the panel buffers also live in; a handshake needs
+// 40-50 KB of it at once, and with a book open there was no longer room. The
+// 8 MB PSRAM takes it instead (ESP-IDF's own MBEDTLS_EXTERNAL_MEM_ALLOC
+// arrangement), internal RAM only if PSRAM is ever full.
+static void* tlsCalloc(size_t n, size_t size) {
+  void* p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return p ? p : heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+static void tlsFree(void* p) { heap_caps_free(p); }
+
 void setup() {
   // Power latch FIRST or the board dies when USB is unplugged.
   gpio_hold_dis((gpio_num_t)PIN_PWR_HOLD);
@@ -440,6 +598,9 @@ void setup() {
   pinMode(PIN_PWR_LOCK, OUTPUT);
   digitalWrite(PIN_PWR_HOLD, HIGH);
   digitalWrite(PIN_PWR_LOCK, HIGH);
+  // Then the charger: until this pin is driven LOW the battery never charges.
+  charger::begin();
+  mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree);  // before any TLS
 
   Serial.begin(115200);
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -470,17 +631,24 @@ void setup() {
   pinMode(PIN_SD_PWR, OUTPUT);
   digitalWrite(PIN_SD_PWR, LOW);
 
+  pinMode(PIN_USB_IN, INPUT);
   pinMode(PIN_BTN_UP, INPUT_PULLUP);
   pinMode(PIN_BTN_DOWN, INPUT_PULLUP);
   pinMode(PIN_BTN_OK, INPUT_PULLUP);
 
   prefs.begin("toybox", false);
+  // A build that arrived over Wi-Fi is on trial until it gets as far as its
+  // second pass through loop(). This counts the boot and, after three that
+  // never got there, goes back to the slot it came from. First thing after
+  // NVS, before anything a broken build could crash in.
+  otadev::bootGuard(prefs);
   buzzer::begin();
   // Volume if this device has ever been told one, otherwise whatever the
   // on/off switch was set to before volume existed.
   buzzer::setLevel((buzzer::Level)prefs.getInt(
       "sound_lv", prefs.getBool("sound", true) ? (int)buzzer::Level::High : 0));
   TB_LOG("settings loaded, sound level %d\n", (int)buzzer::level());
+  TB_LOG("usb sense (GPIO9): %s\n", usbIn() ? "HIGH, cable in" : "LOW, no cable");
 
   if (!epd.begin()) {
     TB_LOG("EPD alloc failed\n");
@@ -510,6 +678,10 @@ void setup() {
   } else {
     TB_LOG("panel: answered\n");
   }
+  // Which of the two controllers this board carries. The SSD2677 replaced the
+  // SSD1677 for supply reasons; the driver asks at boot and says so here.
+  TB_LOG("panel: controller %s (chip id 0x%02X, busy idle %s)\n", epd.chipName(),
+         (unsigned)epd.chipId(), epd.busyIdleHigh() ? "high" : "low");
 
   // Whatever the service screen last saved about this particular board, before
   // the first pixel is drawn or the first tap is read.
@@ -602,11 +774,17 @@ void setup() {
     }
   }
 
+  bool newDevice = false, justUpdated = false;
   if (welcome::pending(prefs)) {
     const bool updated = prefs.isKey("welcome");
+    newDevice = !updated;
+    justUpdated = updated;
     ToolsCanvas& c = stickyHost.sharedCanvas();
     epd.clear();
-    welcome::render(c, updated);
+    // The version before this one, still stored until the welcome is marked seen.
+    char was[40] = {};
+    if (updated) prefs.getString("welcome", was, sizeof(was));
+    welcome::render(c, updated, was);
     epd.displayFull();
     // Sound as well as picture, because a flash is watched with the panel dark
     // and this is the moment it stops being dark. The two are different on
@@ -623,11 +801,17 @@ void setup() {
            updated ? "the updated card" : "the first-boot card");
     const uint32_t shown = millis();
     const char* how = "timed out";
+    bool wantTour = false;
     for (;;) {
       TouchEvent ev;
       touch.poll(ev);
       if (ev.tapped) {
-        how = "tapped";
+        // After an update the card has two buttons: Tour, or Home. Anywhere
+        // but Tour is Home -- a tap that misses should not cost four cards.
+        if (updated && !welcome::TOUR_BTN.hit(ev.x, ev.y) && !welcome::HOME_BTN.hit(ev.x, ev.y))
+          continue;
+        wantTour = updated && welcome::TOUR_BTN.hit(ev.x, ev.y);
+        how = wantTour ? "tour" : "tapped";
         break;
       }
       if (digitalRead(PIN_BTN_UP) == LOW || digitalRead(PIN_BTN_DOWN) == LOW) {
@@ -644,7 +828,10 @@ void setup() {
     // The tour rides the same once-per-version gate. Each card waits for a tap
     // or a side button, bounded like the welcome was: a card that could not be
     // got past would be a worse bug than an unlabelled icon.
-    for (int card = 0; card < tour::CARDS; card++) {
+    // d34 (owner): a new device is offered the tour as the first choice of
+    // its setup instead; an updated one sees it here, once per version.
+    // d36: and an updated one only when Tour was chosen on the update card.
+    for (int card = 0; card < (wantTour ? tour::CARDS : 0); card++) {
       epd.clear();
       tour::render(c, card);
       epd.displayFull();
@@ -678,12 +865,29 @@ void setup() {
   // Waking goes to whichever the settings say. With a note pinned the note is
   // usually the thing you came back to, but not everyone agrees, so it asks.
   char pinned[note::NAME_LEN + 1];
-  if (note::getPinned(pinned) && lock::config().wake == lock::WAKE_NOTE) {
+  if (newDevice) {
+    // A device's very first boot goes through the setup steps (v2); they
+    // end at the hub. An updated device skips them -- Settings > DEVICE >
+    // Setup runs them again on request.
+    TB_LOG("new device: opening setup\n");
+    toybox.openSetup(true);
+  } else if (justUpdated) {
+    // d36 (owner): the boot after an update lands on Home, whatever the
+    // wake setting says -- the update card's buttons both promise it.
+    TB_LOG("updated: opening the hub\n");
+    toybox.offerSetup();
+    stickyHost.refresh(true);
+  } else if (note::getPinned(pinned)) {
+    // d38 (owner): a pinned note always opens on wake, ready to tick or
+    // strike; "Wake to" is for when nothing is pinned.
     TB_LOG("opening the pinned note \"%s\"\n", pinned);
     g_pinnedMode = true;
     showPinned();
+  } else if (lock::config().wake == lock::WAKE_APP && toybox.openLastApp()) {
+    TB_LOG("woke to the last app\n");
   } else {
     TB_LOG("opening the hub\n");
+    toybox.offerSetup();  // v2: "New: Setup" over home, until it has been opened
     stickyHost.refresh(true);
   }
   // One note when setup finishes, so a board with a dead panel can still say it
@@ -692,19 +896,264 @@ void setup() {
   TB_LOG("ready -- %u B heap free\n", (unsigned)ESP.getFreeHeap());
 }
 
+// --- C6: the charging dashboard ----------------------------------------------------
+// Plugging in while awake (GPIO9 rising) puts up a landscape popup with Cancel;
+// three seconds later the dashboard takes the panel: clock, outside weather,
+// room, battery. Partial refresh on the minute, orientation checked every
+// 10 s, weather every 30 min. Touch does nothing; any button, or pulling the
+// cable, powers off with the normal lock screen. Owner, 24-25 Nov.
+enum class Dash : uint8_t { Off, Popup, On };
+Dash g_dash = Dash::Off;
+uint32_t g_dashT0 = 0, g_dashOrientAt = 0, g_dashWxAt = 0, g_dashUnplugAt = 0;
+int g_dashPrevRot = 0, g_dashRot = 0, g_dashSecs = -1, g_dashMinute = -1;
+bool g_dashWxTried = false;
+TRect g_dashCancel{0, 0, 0, 0};
+constexpr uint32_t DASH_POPUP_MS = 3000, DASH_ORIENT_MS = 10000, DASH_WX_MS = 30UL * 60 * 1000;
+
+void dashSetRotation(int r) {
+  epd.setRotation(r);
+  touch.setRotation(r);
+}
+
+int dashOrientation() {
+  const int o = sensors::imuPresent() ? sensors::orientation() : -1;
+  return o < 0 ? 0 : o;
+}
+
+void dashGather(chgdash::Info& in) {
+  sensors::Clock ck;
+  if (sensors::readClock(ck)) {
+    in.haveClock = true;
+    in.hh = ck.hour;
+    in.mm = ck.minute;
+    in.year = ck.year;
+    in.month = ck.month;
+    in.day = ck.day;
+  }
+  in.pct = sensors::batteryPercent();
+  if (!charger::allowed()) in.batt = chgdash::B_HELD;
+  else if (sensors::charging()) in.batt = chgdash::B_CHARGING;
+  else in.batt = in.pct >= 99 ? chgdash::B_FULL : chgdash::B_USB;
+  in.fahrenheit = prefs.getInt("cl_unit", 0) == 1;
+  in.noPlace = !wx::haveCity(prefs) || !homenet::haveWifi(prefs);
+  in.haveWx = !in.noPlace && wx::lastNow(prefs, in.now);
+  wx::Geo g{};
+  if (wx::geo(prefs, g) && g.found[0]) snprintf(in.place, sizeof(in.place), "%s", g.found);
+  else wx::city(prefs, in.place, sizeof(in.place));
+  // Only the town before the first comma: "Bangkok, Thailand" is too long.
+  if (char* comma = strchr(in.place, ',')) *comma = 0;
+  in.picBorder = stickyHost.chargePicBorder();
+  // The picture beside the weather, if the chosen one is in flash.
+  if (stickyHost.chargeDash()) {
+    switch (stickyHost.chargePic()) {
+      case 1:
+        if (wallimg::have()) in.pic = wallimg::PATH;
+        break;
+      case 2:
+        if (tbimg::have(lockimg::PATH)) in.pic = lockimg::PATH;
+        else if (lockimg::haveG2()) {
+          in.pic = lockimg::G2_PATH;
+          in.picGrey = true;
+        }
+        break;
+      case 3:
+        if (bthumb::haveLock()) in.pic = bthumb::LOCK_PATH;
+        break;
+      default:
+        break;
+    }
+  }
+  int t, rh;
+  if (sensors::readClimate(t, rh)) {
+    int oi = prefs.getInt("cl_off", clim::OFFSET_DEFAULT);
+    if (oi < 0 || oi >= clim::OFFSETS) oi = clim::OFFSET_DEFAULT;
+    const int off = clim::OFFSET_DECI[oi];
+    in.haveIndoor = true;
+    in.inRh = clim::correctedRh(t, rh, off);
+    in.inDeci = t + off;
+  }
+}
+
+void dashDraw(bool full) {
+  chgdash::Info in;
+  dashGather(in);
+  g_dashMinute = in.haveClock ? in.mm : -1;
+  chgdash::draw(stickyHost.sharedCanvas(), in);
+  if (full) epd.displayFull();
+  else epd.displayPartial();
+}
+
+void dashStart() {
+  g_dash = Dash::Popup;
+  g_dashUp = true;
+  g_dashT0 = millis();
+  g_dashPrevRot = epd.rotation();
+  g_dashSecs = 3;
+  // Portrait only (owner, 25 Nov). Over the screen that was showing, faded,
+  // like every other system banner; an app lying on its side is cleared
+  // instead, because its frame would sit sideways under the banner.
+  if (g_dashPrevRot == 0) {
+    stickyHost.fadeBehind();
+  } else {
+    dashSetRotation(0);
+    epd.clear();
+  }
+  g_dashCancel = chgdash::drawPopup(stickyHost.sharedCanvas(), g_dashSecs, sensors::batteryPercent());
+  epd.displayPartial();
+  buzzer::tap();
+  TB_LOG("dashboard: plugged in, popup\n");
+}
+
+void dashCancel() {
+  g_dash = Dash::Off;
+  g_dashUp = false;
+  dashSetRotation(g_dashPrevRot);
+  noteActivity();
+  buzzer::tap();
+  stickyHost.refresh(true);
+  TB_LOG("dashboard: cancelled\n");
+}
+
+void dashOpen() {
+  g_dash = Dash::On;
+  g_dashRot = dashOrientation();
+  dashSetRotation(g_dashRot);
+  g_dashOrientAt = millis();
+  g_dashWxTried = false;
+  dashDraw(true);
+  TB_LOG("dashboard: open, rotation %d\n", g_dashRot);
+}
+
+// Leaving is a power-off, as every button means sleep here. Waits for the
+// button to come up first, so a power button still held does not wake the
+// chip straight back out of the USB deep sleep.
+void dashSleep(const char* why) {
+  TB_LOG("dashboard: %s, powering off\n", why);
+  const uint32_t t = millis();
+  while ((digitalRead(PIN_BTN_OK) == LOW || digitalRead(PIN_BTN_UP) == LOW ||
+          digitalRead(PIN_BTN_DOWN) == LOW) &&
+         millis() - t < 5000)
+    delay(10);
+  dashSetRotation(0);
+  powerOff();
+}
+
+void dashLoop(const TouchEvent& ev) {
+  handleBatteryCare();
+  const bool anyBtn = digitalRead(PIN_BTN_OK) == LOW || digitalRead(PIN_BTN_UP) == LOW ||
+                      digitalRead(PIN_BTN_DOWN) == LOW;
+  // Pulled out: half a second of no USB, so a wiggle in the socket is not a
+  // power-off.
+  if (!usbIn()) {
+    if (!g_dashUnplugAt) g_dashUnplugAt = millis() | 1;
+    if (millis() - g_dashUnplugAt > 500) {
+      if (g_dash == Dash::Popup) dashCancel();  // the popup alone just goes away
+      else dashSleep("unplugged");
+      g_dashUnplugAt = 0;
+      return;
+    }
+  } else {
+    g_dashUnplugAt = 0;
+  }
+  if (g_dash == Dash::Popup) {
+    if (ev.tapped && g_dashCancel.hit(ev.x, ev.y)) {
+      dashCancel();
+      return;
+    }
+    const uint32_t el = millis() - g_dashT0;
+    if (el >= DASH_POPUP_MS) {
+      dashOpen();
+      return;
+    }
+    const int secs = (int)((DASH_POPUP_MS - el + 999) / 1000);
+    if (secs != g_dashSecs) {
+      g_dashSecs = secs;
+      g_dashCancel = chgdash::drawPopup(stickyHost.sharedCanvas(), secs, sensors::batteryPercent());
+      epd.displayPartial();
+    }
+    delay(20);
+    return;
+  }
+  // On.
+  if (anyBtn) {
+    dashSleep("button");
+    return;
+  }
+  bool redraw = false, full = false;
+  if (millis() - g_dashOrientAt >= DASH_ORIENT_MS) {
+    g_dashOrientAt = millis();
+    const int o = dashOrientation();
+    if (o != g_dashRot) {
+      g_dashRot = o;
+      dashSetRotation(o);
+      redraw = full = true;
+    }
+  }
+  sensors::Clock ck;
+  if (sensors::readClock(ck) && ck.minute != g_dashMinute) redraw = true;
+  // Weather: once soon after opening (the page is up first, from the last
+  // reading), then every 30 minutes. One request, Wi-Fi off again after.
+  if (wx::haveCity(prefs) && homenet::haveWifi(prefs) &&
+      (!g_dashWxTried || millis() - g_dashWxAt >= DASH_WX_MS)) {
+    g_dashWxTried = true;
+    g_dashWxAt = millis();
+    wx::Now n{};
+    const wx::Result r = wx::fetch(prefs, n);
+    TB_LOG("dashboard: weather %s\n", wx::describe(r));
+    if (r == wx::Result::Ok) redraw = true;
+  }
+  if (redraw) dashDraw(full);
+  delay(50);
+}
+
 void loop() {
+  // setup() finished and one full pass ran: the build works. Not a timer --
+  // a device woken for ten seconds and put back to sleep is a working build,
+  // and a timer would count that wake as a failure.
+  static uint8_t passes = 0;
+  if (passes < 2 && ++passes == 2) otadev::confirm(prefs);
+
   TouchEvent ev;
+  // The open app may want a quicker hold than the default (Mines flags on
+  // one); asked every pass, since apps come and go between them.
+  touch.setHoldMs(toybox.holdMs());
   touch.poll(ev);
   if (ev.tapped || ev.swiped) noteActivity();
 
+  // C6: plugged in while awake -> the dashboard's popup. Edge only: a device
+  // that boots on the cable, or is woken on it, does not get one.
+  {
+    static bool usbWas = usbIn();
+    const bool usb = usbIn();
+    if (usb != usbWas) TB_LOG("usb: %s\n", usb ? "in" : "out");
+    if (g_dash == Dash::Off && usb && !usbWas && stickyHost.chargeDash() && !g_pinnedMode &&
+        !g_bannerUp && !toybox.inSettings())
+      dashStart();
+    usbWas = usb;
+  }
+  if (g_dash != Dash::Off) {
+    dashLoop(ev);
+    return;
+  }
+
   if (g_pinnedMode) {
-    if (ev.tapped) {
-      if (PINNED_HUB.hit(ev.x, ev.y) || PINNED_UNPIN.hit(ev.x, ev.y)) {
+    if (ev.held && PINNED_UNPIN.hit(ev.x, ev.y)) {
+      // d38 (owner): unpinning takes a hold, so a stray tap cannot do it.
+      note::setPinned("");
+      g_pinnedMode = false;
+      g_pinnedRotation = 0;
+      epd.setRotation(0);
+      touch.setRotation(0);
+      buzzer::confirm();
+      stickyHost.refresh(true);
+    } else if (ev.tapped && PINNED_UNPIN.hit(ev.x, ev.y)) {
+      buzzer::error();  // a tap is not enough: hold it
+    } else if (ev.tapped) {
+      if (PINNED_HUB.hit(ev.x, ev.y)) {
         // Unpinning from here rather than from the notes list, because this is
         // the screen you are looking at when you decide you are done with a
         // note. Either way the panel goes back to portrait first: apps are
         // portrait-only, and the hub is what both buttons end up at.
-        if (PINNED_UNPIN.hit(ev.x, ev.y)) note::setPinned("");
         g_pinnedMode = false;
         g_pinnedRotation = 0;
         epd.setRotation(0);
@@ -726,7 +1175,15 @@ void loop() {
     return;
   }
 
-  if (ev.tapped)
+  if (g_bannerUp && (ev.tapped || ev.swiped)) {
+    // A banner on the glass takes the next touch for itself: OK, or anywhere.
+    g_bannerUp = false;
+    buzzer::tap();
+    stickyHost.refresh(true);
+  } else if (ev.held) {
+    noteActivity();
+    toybox.onHold(ev.x, ev.y);
+  } else if (ev.tapped)
     toybox.onTap(ev.x, ev.y);
   else if (ev.swiped)
     toybox.onSwipe(ev.dx, ev.dy);
@@ -749,6 +1206,18 @@ void loop() {
   handleSideButtons();
   handlePowerButton();
   handleLowBattery();
+  handleBatteryCare();
   handleIdleSleep();
+  // v2: a running timer is the one thing that held the chip fully awake for
+  // minutes on end (~20-40 mA). Once nobody has touched it for a few
+  // seconds, nap in light sleep instead of spinning: up to a second at a
+  // time, woken early by a button or the touch line, with millis() carried
+  // across so the countdown stays true. Not on USB (the CDC console drops
+  // in light sleep, and there is no battery to save).
+  if (toybox.canNap() && !sensors::charging() && millis() - g_lastActivity > 5000 &&
+      !g_bannerUp) {
+    lightNap(1000);
+    return;
+  }
   delay(20);
 }

@@ -48,6 +48,15 @@ enum Empty : uint8_t {
   EMPTY_BLANK = 3,  // retired -- see kEmptyOffered
   EMPTY_COVER = 4,
   EMPTY_PAGE = 5,
+  // v2 (owner, 21 Nov): the cover over the page being read rather than on
+  // white. COVER_ON_PAGE puts a smaller cover in a frame over the faded
+  // page; COVER_INK lays the full cover's black on the faded page and leaves
+  // its white alone, so the page shows through.
+  EMPTY_COVER_ON_PAGE = 6,
+  EMPTY_COVER_INK = 7,
+  // d40 (owner): two faces drawn from what the device knows (lock_faces.h).
+  EMPTY_READING = 8,  // the book you are in: cover, title, chapter, % and streak
+  EMPTY_COMING = 9,   // the calendar for the next seven days
 };
 // What is actually offered, in the order the chips sit in. BLANK is gone
 // (owner's call): a panel showing nothing is what a flat battery looks like,
@@ -55,18 +64,37 @@ enum Empty : uint8_t {
 // VALUE stays where it is rather than the four being renumbered -- a stored
 // setting is a number in NVS, and shifting them would silently move somebody
 // from COVER to PAGE. A device still set to it is moved to GOODBYE on load.
-inline constexpr uint8_t kEmptyOffered[] = {EMPTY_PICTURE, EMPTY_GOODBYE, EMPTY_COVER, EMPTY_PAGE};
+// d40 (owner): Last page is no longer offered (a stored one becomes Cover on
+// page); Reading card and Coming up are new.
+// d41 (owner): Cover, On page and See-thru are one style, Cover, with a Size
+// choice on the settings page; the stored value is still the one of the three.
+inline constexpr uint8_t kEmptyOffered[] = {EMPTY_PICTURE, EMPTY_GOODBYE, EMPTY_COVER, EMPTY_READING,
+                                            EMPTY_COMING};
 inline constexpr int EMPTY_COUNT = (int)(sizeof(kEmptyOffered) / sizeof(kEmptyOffered[0]));
 inline constexpr uint8_t EMPTY_FIRST = EMPTY_PICTURE;
-inline constexpr uint8_t EMPTY_LAST = EMPTY_PAGE;
+inline constexpr uint8_t EMPTY_LAST = EMPTY_COMING;
+// The faces drawn over the faded page, whose page text has a strength setting.
+inline bool overPage(uint8_t e) { return e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK; }
+// Every mode that shows the book's cover, and needs it copied for the lock.
+inline bool usesCover(uint8_t e) {
+  return e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK || e == EMPTY_READING;
+}
 inline uint8_t emptyAt(int i) { return kEmptyOffered[i < 0 ? 0 : (i >= EMPTY_COUNT ? 0 : i)]; }
+// The three sizes of the one Cover style.
+// The styles whose picture or cover can be in greys (d47).
+inline bool usesTones(uint8_t e) {
+  return e == EMPTY_PICTURE || e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK ||
+         e == EMPTY_READING;
+}
+inline bool coverMode(uint8_t e) { return e == EMPTY_COVER || e == EMPTY_COVER_ON_PAGE || e == EMPTY_COVER_INK; }
 inline int emptyIndexOf(uint8_t v) {
+  if (v == EMPTY_COVER_ON_PAGE || v == EMPTY_COVER_INK) v = EMPTY_COVER;
   for (int i = 0; i < EMPTY_COUNT; i++)
     if (kEmptyOffered[i] == v) return i;
   return 1;  // GOODBYE's place
 }
 
-enum Wake : uint8_t { WAKE_NOTE = 0, WAKE_HUB = 1 };
+enum Wake : uint8_t { WAKE_NOTE = 0, WAKE_HUB = 1, WAKE_APP = 2 };  // APP: the last app (was Book)
 
 // How far the page behind the lock picture is knocked back. On one bit there
 // is no dimming, only how much of the ink is left standing, so these are the
@@ -91,8 +119,8 @@ inline constexpr int SLEEP_COUNT = (int)(sizeof(SLEEP_MINUTES) / sizeof(SLEEP_MI
 struct Config {
   uint8_t sleepIdx = 2;  // index into SLEEP_MINUTES; 5 minutes
   uint8_t empty = EMPTY_GOODBYE;
-  bool showTime = true;
-  bool showTemp = true;
+  bool showTime = false;
+  bool showTemp = false;
   bool showBattery = true;
   bool autoRotate = true;
   // Which way up a pinned note rests when it is not following the device.
@@ -106,6 +134,12 @@ struct Config {
   // there is no answer that suits both. Softened by default -- half was the
   // first guess and the owner found it too pale.
   uint8_t pageDim = PAGE_SOFT;
+  // d41 (owner): See-thru lays your picture's ink over the page instead of
+  // the cover's.
+  bool inkPicture = false;
+  // d47 (owner): Tones -- the lock picture and the book covers in the panel's
+  // four greys, or dithered to black and white.
+  bool grey = true;
 };
 
 inline Config load(Preferences& p) {
@@ -115,15 +149,25 @@ inline Config load(Preferences& p) {
   c.empty = (uint8_t)p.getInt("ls_empty", EMPTY_GOODBYE);
   // Anything not on offer -- a value from a future build, or BLANK from a
   // device set before it was retired -- comes back as GOODBYE.
+  if (c.empty == EMPTY_PAGE) c.empty = EMPTY_COVER_ON_PAGE;  // d40: Last page retired
   if (emptyIndexOf(c.empty) == 1) c.empty = EMPTY_GOODBYE;
   c.pinRotation = (uint8_t)(p.getInt("ls_pinrot", 0) & 3);
-  c.showTime = p.getBool("ls_time", true);
-  c.showTemp = p.getBool("ls_temp", true);
+  // v2: no clock or temperature on a sleeping panel -- they would be stale
+  // the moment it slept. The keys stay (an older build reads them) but are
+  // no longer offered or honoured.
+  (void)p.getBool("ls_time", false);
+  c.showTime = false;
+  c.showTemp = false;
   c.showBattery = p.getBool("ls_batt", true);
-  c.autoRotate = p.getBool("ls_rot", true);
+  // d38 (owner): "Turn with the device" is gone -- a pinned note rests at the
+  // angle chosen when it was pinned ("turn it, then tap to lock").
+  (void)p.getBool("ls_rot", true);
+  c.autoRotate = false;
   c.wake = (uint8_t)p.getInt("ls_wake", WAKE_NOTE);
-  if (c.wake > WAKE_HUB) c.wake = WAKE_NOTE;
+  if (c.wake > WAKE_APP) c.wake = WAKE_NOTE;
   c.pageDim = (uint8_t)p.getInt("ls_pdim", PAGE_SOFT);
+  c.inkPicture = p.getBool("ls_inkpic", false);
+  c.grey = p.getBool("ls_grey", true);
   if (c.pageDim > PAGE_GHOST) c.pageDim = PAGE_SOFT;
   return c;
 }
@@ -138,6 +182,8 @@ inline void save(Preferences& p, const Config& c) {
   p.putInt("ls_pinrot", c.pinRotation);
   p.putInt("ls_wake", c.wake);
   p.putInt("ls_pdim", c.pageDim);
+  p.putBool("ls_inkpic", c.inkPicture);
+  p.putBool("ls_grey", c.grey);
 }
 
 // The live copy. The settings page writes NVS and updates this in the same
@@ -145,12 +191,14 @@ inline void save(Preferences& p, const Config& c) {
 // and nothing has to thread a Preferences reference through the draw calls.
 // Does this power-off keep the panel as it is? Pure, so the harness can ask it
 // without a panel or a power button. Every "no" here is a case where the frame
-// on the glass is not a page: a pinned note owns the panel, a flat battery has
-// to say so, and the picture is portrait so a book being read sideways cannot
-// wear it.
+// on the glass is not a page: a pinned note owns the panel, and a flat battery
+// has to say so. A book read sideways keeps its sideways page too (owner,
+// 27 Nov): the cover or picture goes over it upright, as it always stands.
 inline bool keepsPage(const Config& c, bool pinned, bool lowBattery, bool showingPage,
                       int rotation) {
-  return c.empty == EMPTY_PAGE && showingPage && !pinned && !lowBattery && rotation == 0;
+  (void)rotation;
+  return (c.empty == EMPTY_PAGE || c.empty == EMPTY_COVER_ON_PAGE || c.empty == EMPTY_COVER_INK) &&
+         showingPage && !pinned && !lowBattery;
 }
 
 inline Config g_config;

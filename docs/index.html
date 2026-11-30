@@ -104,6 +104,9 @@
   .changes dt { font-weight: 650; font-variant-numeric: tabular-nums; }
   .changes dd { margin: 0; color: var(--muted); max-width: 68ch; }
   .changes dd a { color: var(--fg); }
+  .changes .whatsnew { margin: 6px 0 8px; padding-left: 1.2em; }
+  .changes .whatsnew li { margin: 2px 0; }
+  .changes .whatsnew b, .changes dd > b { color: var(--fg); }
   @media (max-width: 560px) {
     .changes dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   }
@@ -329,6 +332,40 @@
     </div>
   </section>
 
+  <!-- The card, for a first fill. Every folder is one the firmware already
+       reads (src/sdcard.cpp, card_text.h, ota_core.h CARD_DIR); keep this
+       list in step with them. -->
+  <section id="card">
+    <div class="wrap grid cols-2">
+      <div>
+        <p class="eyebrow">The SD card</p>
+        <h2>What goes where.</h2>
+        <p class="lede prose">A FAT32 card with these folders. Every one of
+        them is optional &mdash; make only the ones you use.</p>
+      </div>
+      <div class="prose">
+<div class="cardtree" role="list">
+          <div role="listitem"><code>SD card</code><span></span></div>
+          <div role="listitem"><code>├── books/</code><span>EPUBs, and .tbk from Toybox Slicer</span></div>
+          <div role="listitem"><code>│   └── Manga/</code><span>a folder inside is a shelf of its own</span></div>
+          <div role="listitem"><code>├── wallpapers/</code><span>.bmp pictures, for Home and the lock screen</span></div>
+          <div role="listitem"><code>├── sleep.bmp</code><span>the sleeping panel’s picture</span></div>
+          <div role="listitem"><code>├── sleep/</code><span>…or a folder of them, one at random</span></div>
+          <div role="listitem"><code>├── notes/</code><span>.md or .txt notes</span></div>
+          <div role="listitem"><code>├── decks/</code><span>flashcards: .tsv, .csv or .txt</span></div>
+          <div role="listitem"><code>├── recipes/</code><span>.json recipes</span></div>
+          <div role="listitem"><code>├── fonts/</code><span>one folder per family, .cpfont files</span></div>
+          <div role="listitem"><code>└── toybox/</code><span></span></div>
+          <div role="listitem"><code>    └── update/</code><span>toybox-app.bin and .tfp packs, for FROM SD CARD</span></div>
+        </div>
+        <p class="hint">Make wallpapers and sleep art with the
+        <a href="wallpaper.html">wallpaper maker</a>, notes and decks with the
+        <a href="editor.html">editor</a>. The card is only read when you open
+        something on it, so it can come out between uses.</p>
+      </div>
+    </div>
+  </section>
+
   <section id="install">
     <div class="wrap">
       <p class="eyebrow">Install</p>
@@ -389,10 +426,45 @@
             </esp-web-install-button>
           </div>
           <p class="hint"><b>UPDATE</b> is the one to use for every build after
-          your first. <b>FIRST&nbsp;INSTALL</b> adds the bootloader and partition
-          table &mdash; needed once on a new device, or to rescue one that will
-          not boot.</p>
+          your first. <b>FIRST&nbsp;INSTALL</b> also writes the bootloader
+          &mdash; needed once on a new device, or to rescue one that will not
+          boot.</p>
+          <p class="warn"><b>Moving from Toybox 1.x?</b> Use UPDATE once from
+          this page with your Sticky plugged in. Your notes, decks and settings
+          stay. Leave &ldquo;Erase device&rdquo; unticked, and tick your
+          language packs again. After this, updates come over Wi-Fi.</p>
         </div>
+      </div>
+
+      <!-- Updates over Wi-Fi (v2). The browser page cannot talk to the Sticky
+           on the home network itself -- an https page is not allowed to fetch
+           from http://toybox.local -- so this only explains, and links. The
+           Sticky fetches from this site; the computer route is a page the
+           Sticky serves. Plain navigation to http:// is allowed. -->
+      <div class="ota" id="ota">
+        <h3>After that: updates without the cable</h3>
+        <p>Once Toybox 2 is on your Sticky, you don't need the cable again.
+        The first two ways need a home Wi-Fi saved once (<b>Settings &rsaquo;
+        Home Wi-Fi</b>, or during setup); the card needs nothing.</p>
+        <ol class="steps">
+          <li><b>From this site.</b> On the Sticky: <b>Settings &rsaquo;
+          DEVICE &rsaquo; Update &amp; about &rsaquo; CHECK FOR UPDATE</b>. It downloads the
+          new version, checks it, and restarts into it.</li>
+          <li><b>From a computer.</b> Press <b>FROM A COMPUTER</b> on the
+          Sticky, open <a href="http://toybox.local">toybox.local</a> (or the
+          address the screen shows) on the same Wi-Fi, type the six-digit code
+          from the screen, and send it
+          <a href="firmware/toybox-app.bin" download>toybox-app.bin</a>.</li>
+          <li><b>From the SD card.</b> No Wi-Fi needed. Copy
+          <a href="firmware/toybox-app.bin" download>toybox-app.bin</a>, and
+          any font packs you want, into <code>toybox/update/</code> on the
+          card, then press <b>FROM SD CARD</b>. After installing, the files are
+          renamed to <code>.done</code> so they install only once.</li>
+        </ol>
+        <p class="hint">Any way your notes, books and settings stay. A new
+        version that can't start goes back to the old one by itself, and says
+        so under <b>Update &amp; about</b>. Keep the battery above 20&nbsp;% or
+        the Sticky plugged in.</p>
       </div>
 
       <!-- What each build changed. Short entries, newest first, five deep:
@@ -402,6 +474,24 @@
       <div class="changes">
         <h3>What changed</h3>
         <dl>
+          <div><dt>2.0.0</dt><dd><b>What&rsquo;s new in 2.0.</b>
+            <ul class="whatsnew">
+              <li><b>Updates over Wi-Fi</b> &mdash; from this site, from a
+              computer on the same Wi-Fi, or from the SD card. No cable after
+              this one.</li>
+              <li><b>Readest and KOReader sync</b> &mdash; reading progress
+              and highlights follow you between the Sticky and your other
+              readers.</li>
+              <li><b>Set up with your phone</b> &mdash; a first-boot walk
+              through language, look, home Wi-Fi, weather location and reading
+              sync.</li>
+              <li><b>New Today tiles</b> on the home screen.</li>
+              <li><b>Recipe step timers</b> &mdash; start one from the step
+              that needs it.</li>
+              <li><b>Airplane mode</b> to keep the radio off.</li>
+            </ul>
+            <b>Moving from 1.x?</b> Use UPDATE once, from this page, with the
+            cable. Everything stays.</dd></div>
           <div><dt>1.4.3</dt><dd><b>BLANK</b> is gone from the lock screen
             &mdash; a panel showing nothing is what a flat battery looks like,
             and GOODBYE says it better. A device set to it now shows
@@ -551,8 +641,9 @@
       </div>
       <div class="steps prose">
         <ol>
-          <li><b>Let it settle.</b> The first boot takes a few extra seconds
-            while it sets up storage.</li>
+          <li><b>Answer the setup.</b> The first boot walks through language,
+            look, home Wi-Fi, weather location and reading sync. Any step can
+            be skipped and changed later in Settings.</li>
           <li><b>Hold either side button while it powers on.</b> That reaches
             the service screen, which says what the board answered on each bus
             and can straighten the screen or the touch if your unit disagrees
@@ -587,11 +678,14 @@
         <details>
           <summary>Prefer the command line?</summary>
           <p>Update, keeping everything:</p>
-          <p><code>esptool --chip esp32s3 write_flash 0x10000 toybox-app.bin</code></p>
+          <p><code>esptool --chip esp32s3 write_flash 0x8000 toybox-parts.bin 0xe000 toybox-ota0.bin 0x10000 toybox-app.bin 0x5f0000 base_font.tfp</code></p>
           <p>First install (also writes bootloader and partition table; note this
           one resets the device's settings):</p>
           <p><code>esptool --chip esp32s3 write_flash 0x0 toybox-full.bin</code></p>
-          <p>Download <a href="firmware/toybox-app.bin">toybox-app.bin</a> or
+          <p>Download <a href="firmware/toybox-app.bin">toybox-app.bin</a>,
+          <a href="firmware/toybox-parts.bin">toybox-parts.bin</a>,
+          <a href="firmware/toybox-ota0.bin">toybox-ota0.bin</a> and
+          <a href="firmware/base_font.tfp">base_font.tfp</a>, or
           <a href="firmware/toybox-full.bin">toybox-full.bin</a>.</p>
         </details>
 
@@ -669,10 +763,18 @@
   // padded the gaps with 0xFF, which quietly erased NVS on every install --
   // that is exactly what these part-wise writes exist to stop.
   //
-  // UPDATE writes the app alone (plus any ticked font packs). FIRST INSTALL
-  // also writes the bootloader, the partition table and the OTA-data block --
-  // needed once on a blank device, or to recover one.
-  var OFFSETS = { zh: 0x410000, ko: 0x840000, ja: 0xa90000 };
+  // v2 moved everything BETWEEN those two (partitions_toybox.csv): two app
+  // slots for updates over Wi-Fi, the CJK base set, the language packs. So
+  // UPDATE now writes the partition table, the OTA-data block, the app and
+  // the base font every time -- which is what carries a v1 device across, and
+  // is harmless on a v2 one. NVS and LittleFS are still never written, so a
+  // v1 Sticky keeps its notes and settings. FIRST INSTALL adds the bootloader.
+  //
+  // A language pack that is not ticked gets its first 4 KB blanked: after the
+  // move, a pack partition can start in the middle of an old v1 pack, and a
+  // blank head is the unambiguous "not installed" (the magic check fails).
+  var OFFSETS = { zh: 0x710000, ko: 0x9e0000, ja: 0xac0000 };
+  var BASE_FONT = 0x5f0000;
   var urls = { update: null, install: null };
 
   // Appended to every firmware URL. A new build has a new commit, so it has a
@@ -684,15 +786,14 @@
 
   function makeManifest(kind) {
     var parts = [];
-    if (kind === 'install') {
-      parts.push({ path: fw('toybox-boot.bin'), offset: 0x0 });
-      parts.push({ path: fw('toybox-parts.bin'), offset: 0x8000 });
-      parts.push({ path: fw('toybox-ota0.bin'), offset: 0xe000 });
-    }
+    if (kind === 'install') parts.push({ path: fw('toybox-boot.bin'), offset: 0x0 });
+    parts.push({ path: fw('toybox-parts.bin'), offset: 0x8000 });
+    parts.push({ path: fw('toybox-ota0.bin'), offset: 0xe000 });
     parts.push({ path: fw('toybox-app.bin'), offset: 0x10000 });
-    document.querySelectorAll('input[name="pack"]:checked').forEach(function (c) {
+    parts.push({ path: fw('base_font.tfp'), offset: BASE_FONT });
+    document.querySelectorAll('input[name="pack"]').forEach(function (c) {
       parts.push({
-        path: new URL('firmware/' + c.value + '_full.tfp', location.href).href,
+        path: c.checked ? fw(c.value + '_full.tfp') : fw('blank4k.bin'),
         offset: OFFSETS[c.value]
       });
     });

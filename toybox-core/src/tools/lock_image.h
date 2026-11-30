@@ -19,6 +19,13 @@
 // Two pictures share one format and one loader: the lock screen's and the home
 // screen's wallpaper. They differ only in path, so everything below takes the
 // path and the two namespaces at the bottom are just names for the two files.
+// d77 (owner): how a card picture meets the panel's shape -- Fit (whole
+// picture, white edges) or Fill (covers the panel, edges cut). The Settings
+// page sets it around one take; the host's converter reads it.
+namespace picfit {
+inline bool fill = false;
+}
+
 namespace tbimg {
 
 inline constexpr uint32_t MAGIC = 0x31494254;  // 'TBI1', little endian
@@ -53,16 +60,76 @@ inline bool draw(ToolsCanvas& c, const char* path) {
     return false;
   }
 
-  // Runs of white are skipped a byte at a time, which is most of a photograph's
-  // sky and most of a line drawing's page.
-  const uint8_t* bits = b + HEADER;
-  for (int y = 0; y < H; y++) {
-    const uint8_t* row = bits + (size_t)y * STRIDE;
-    for (int xb = 0; xb < STRIDE; xb++) {
-      const uint8_t v = row[xb];
-      if (v == 0xFF) continue;
-      for (int k = 0; k < 8; k++)
-        if (!(v & (0x80 >> k))) c.fillRect(xb * 8 + k, y, 1, 1, true);
+  c.inkBits(b + HEADER, W, H);
+  free(buf);
+  return true;
+}
+
+// d72 (owner): a cover wider than the panel's shape is letterboxed when it is
+// stored -- white bands above and below. The rows of that band: the smaller
+// of the blank rows at the top and at the bottom, so the picture stays
+// centred; 0 when there is none, the file is missing, or it is all white.
+inline int blankBand(const char* path) {
+  size_t len = 0;
+  char* buf = tfs::readAlloc(path, len);
+  if (!buf) return 0;
+  if (len != FILE_SIZE) {
+    free(buf);
+    return 0;
+  }
+  const uint8_t* px = (const uint8_t*)buf + HEADER;
+  auto white = [&](int y) {
+    const uint8_t* r = px + (size_t)y * STRIDE;
+    for (int i = 0; i < STRIDE; i++)
+      if (r[i] != 0xFF) return false;
+    return true;
+  };
+  int top = 0, bot = 0;
+  while (top < H && white(top)) top++;
+  while (bot < H && white(H - 1 - bot)) bot++;
+  free(buf);
+  const int t = top < bot ? top : bot;
+  return 2 * t >= H - 16 ? 0 : t;
+}
+
+// `band` source rows at num/den, rounded up: the output rows to leave out at
+// the top and at the bottom.
+inline int bandRows(int band, int num, int den) { return (band * num + den - 1) / den; }
+
+// The same picture at num/den of its size, its top-left at (x, y): white
+// first (a frame for it to sit in), then its black, sampled nearest. For the
+// small cover laid over the page. `trim` output rows are left out at the top
+// and at the bottom (the letterbox, d72); the rest stay where they were.
+inline bool drawScaled(ToolsCanvas& c, const char* path, int x, int y, int num, int den, int trim = 0) {
+  size_t len = 0;
+  char* buf = tfs::readAlloc(path, len);
+  if (!buf) return false;
+  const uint8_t* b = (const uint8_t*)buf;
+  const uint32_t magic = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) |
+                         ((uint32_t)b[3] << 24);
+  const int w = b[4] | (b[5] << 8), h = b[6] | (b[7] << 8);
+  if (len != FILE_SIZE || magic != MAGIC || w != W || h != H) {
+    free(buf);
+    return false;
+  }
+  const uint8_t* px = b + HEADER;
+  const int ow = W * num / den, oh = H * num / den;
+  c.fillRect(x, y + trim, ow, oh - 2 * trim, false);
+  for (int oy = trim; oy < oh - trim; oy++) {
+    const int sy = oy * den / num;
+    const uint8_t* row = px + (size_t)sy * (W / 8);
+    int run = -1;
+    for (int ox = 0; ox <= ow; ox++) {
+      bool ink = false;
+      if (ox < ow) {
+        const int sx = ox * den / num;
+        ink = !(row[sx >> 3] & (0x80 >> (sx & 7)));
+      }
+      if (ink && run < 0) run = ox;
+      if (!ink && run >= 0) {
+        c.fillRect(x + run, y + oy, ox - run, 1, true);
+        run = -1;
+      }
     }
   }
   free(buf);
@@ -150,7 +217,28 @@ inline bool drawOver(ToolsCanvas& c) {
 
 namespace wallimg {
 inline constexpr const char* PATH = "/wallimg.tbi";
+// d47 (owner): the same wallpaper in four greys, kept beside the 1-bit one
+// when it came with greys. Home paints it when it first appears (if the
+// owner turned that on); every quick update in between uses the 1-bit file.
+inline constexpr const char* G2_PATH = "/wallimg.g2";
 inline bool have() { return tbimg::have(PATH); }
-inline void remove() { tfs::remove(PATH); }
-inline bool draw(ToolsCanvas& c) { return tbimg::draw(c, PATH); }
+inline bool haveG2() { return tbg2::have(G2_PATH); }
+inline void remove() {
+  tfs::remove(PATH);
+  tfs::remove(G2_PATH);
+}
+inline bool greyHome(Preferences& p) { return p.getBool("wp_grey", false); }
+// How the next home paint draws the wallpaper. 0 as it is; the grey home
+// paints the screen twice to learn which pixels are the home's own -- once
+// with the wallpaper left out (1), once with its area black (2).
+inline int g_mode = 0;
+inline bool draw(ToolsCanvas& c) {
+  if (g_mode == 1) return have();
+  if (g_mode == 2) {
+    if (!have()) return false;
+    c.fillRect(0, 0, c.width(), c.height(), true);
+    return true;
+  }
+  return tbimg::draw(c, PATH);
+}
 }  // namespace wallimg

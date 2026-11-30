@@ -9,6 +9,8 @@
 // show again" would be a door that locks behind you, and nobody would dare
 // press it.
 #pragma once
+#include <string.h>
+#include "../chrome.h"
 #include "decor.h"
 #include "tool_icons.h"
 #include "tools_ui.h"
@@ -23,10 +25,13 @@ struct Text {
   int8_t icon;  // index into it, -1 for a card with no emblem
 };
 
-inline constexpr TRect OK_BTN{40, 620, 400, 66};
-inline constexpr TRect NEVER_BTN{40, 702, 400, 56};
-
-enum class Tap : uint8_t { None, Dismiss, Never };
+// v2 (kit "SysHelp"): the dark button at the foot starts; above it a row with
+// a switch, "Don't show this again", which the button then honours.
+inline constexpr TRect OK_BTN{20, 714, 440, 60};
+inline constexpr TRect NEVER_BTN{0, 628, 480, 76};  // the switch row
+inline bool g_never = false;                        // the switch, until the card closes
+inline const void* g_card = nullptr;                // whose switch it is
+enum class Tap : uint8_t { None, Dismiss, Never, Toggle };  // Toggle: repaint
 
 // NVS keys are short; "h_" plus the game's own name keeps them unique and
 // readable in a dump.
@@ -48,51 +53,146 @@ inline void suppress(Preferences& p, const char* game) {
 
 // The heading is a parameter because not every card is about a game: the
 // flashcards card explains a tool, and "HOW TO PLAY" over a study screen reads
-// like a mistake.
-inline void render(ToolsCanvas& c, const Text& t, const char* heading = "HOW TO PLAY") {
-  c.textCentered(c.width() / 2, 46, heading, TS_LARGE, true, true);
-  decor::ornament(c, c.width() / 2, 80, 300, true);
+// like a mistake. The caller's bar carries the app's name; the heading sits
+// under it, bold, at the left (kit "SysHelp").
+inline void footer(ToolsCanvas& c, const TRect& ok, const TRect& sw, const char* label,
+                   const char* way_back) {
+  const int W = c.width();
+  const int sy = sw.y + (sw.h - 34) / 2;
+  const int sx = sw.x + sw.w - 20 - 68;
+  // d75: the words stop short of the switch. On the landscape card in a wider
+  // face "More > How to play brings this back" reached under it; the place to
+  // look is the part worth keeping.
+  const int room = sx - 12 - (sw.x + 20);
+  c.textClipped(sw.x + 20, sw.y + 12, room, "Don't show this again", TS_MED, true);
+  char back[64];
+  snprintf(back, sizeof(back), "%s", way_back);
+  if (c.textWidth(back, TS_SMALL) > room) {
+    char* cut = strstr(back, " brings this back");
+    if (cut) *cut = 0;
+  }
+  c.textClipped(sw.x + 20, sw.y + 12 + c.textHeight(TS_MED) + 2, room, back, TS_SMALL, true);
+  if (g_never) c.fillRect(sx, sy, 68, 34, true);
+  else c.drawRect(sx, sy, 68, 34, 2, true);
+  c.fillRect(g_never ? sx + 68 - 32 : sx + 4, sy + 4, 28, 26, !g_never);
+  c.fillRect(sw.x + 20, sw.y + sw.h - 1, (sw.w < W ? sw.w : W) - 40, 1, true);
+  c.button(ok.x, ok.y, ok.w, ok.h, label, true, TS_LARGE);
+}
+inline const char* okLabel(const char* heading) {
+  return strcmp(heading, "HOW TO PLAY") == 0 ? "Play" : "Got it";
+}
 
-  // The buttons are pinned to the bottom where the thumb is, so the emblem and
-  // the rules are centred in what is left rather than pushed against the top.
-  // A six-line card and an eleven-line one then sit the same way on the panel
-  // instead of one of them leaving a hole above GOT IT.
-  constexpr int TOP = 96, ICON = 76, ICON_GAP = 20, LINE = 34;
+inline void render(ToolsCanvas& c, const Text& t, const char* heading = "HOW TO PLAY",
+                   const char* way_back = "the ? above brings this back") {
+  // A switch left on in another app's card (closed with Back) is not this one's.
+  if (g_card != &t) {
+    g_never = false;
+    g_card = &t;
+  }
+  // "HOW TO PLAY" in caps belongs to a bar; here it reads as a sentence.
+  char head[32];
+  size_t n = 0;
+  for (const char* p = heading; *p && n < sizeof(head) - 1; p++, n++)
+    head[n] = (n == 0 || *p < 'A' || *p > 'Z') ? *p : (char)(*p + 32);
+  head[n] = 0;
+  constexpr int TOP = TOPBAR_H + 20, ICON = 76;
+  c.text(20, TOP, head, TS_LARGE, true, true);
   int lines = 0;
   for (int i = 0; i < MAX_LINES && t.lines[i]; i++) lines++;
-
-  const int blockH = (t.icon >= 0 ? ICON + ICON_GAP : 0) + lines * LINE;
-  int y = TOP + (OK_BTN.y - 16 - TOP - blockH) / 2;
-  if (y < TOP) y = TOP;
-
-  // The game's own hub icon, big, above its rules -- so the card that opens
-  // every game still looks like that particular game.
+  // The card fills the panel between the heading and the switch: the line
+  // step grows up to 46 px, and what is left is shared above and below
+  // (owner, 27 Nov: the cards left the lower half empty).
+  const int top = TOP + c.textHeight(TS_LARGE) + 16, bottom = NEVER_BTN.y - 16;
+  const int iconH = t.icon >= 0 ? ICON + 24 : 0;
+  int LINE = lines > 0 ? (bottom - top - iconH) / lines : 34;
+  if (LINE > 46) LINE = 46;
+  if (LINE < 34) LINE = 34;
+  int y = top + (bottom - top - iconH - lines * LINE) / 2;
+  if (y < top) y = top;
   if (t.icon >= 0) {
     if (t.game)
-      gicons::draw(c, t.icon, c.width() / 2, y + ICON / 2, ICON);
+      gicons::draw(c, t.icon, 20 + ICON / 2, y + ICON / 2, ICON);
     else
-      ticons::draw(c, t.icon, c.width() / 2, y + ICON / 2, ICON);
-    y += ICON + ICON_GAP;
+      ticons::draw(c, t.icon, 20 + ICON / 2, y + ICON / 2, ICON);
+    y += ICON + 24;
   }
-
-  // The rules read at the next size up now that the face is proportional: the
-  // same 26-character lines that filled the panel in the old pixel font take
-  // barely half of it, and rules are the one screen you actually read.
+  // A wider face (Prompt, 28 Nov) can run a line past the edge at 32 px; the
+  // card then steps down to 24 px rather than clip.
+  TSize ts = TS_LARGE;
+  for (int i = 0; i < lines; i++)
+    if (c.textWidth(t.lines[i], TS_LARGE) > c.width() - 40) ts = TS_MED;
   for (int i = 0; i < lines; i++) {
-    if (t.lines[i][0]) c.text(34, y, t.lines[i], TS_LARGE, true);
+    if (t.lines[i][0]) c.text(20, y, t.lines[i], ts, true);
     y += LINE;  // blank entries are deliberate paragraph breaks
   }
-
-  c.button(OK_BTN.x, OK_BTN.y, OK_BTN.w, OK_BTN.h, "GOT IT", true, TS_LARGE);
-  c.button(NEVER_BTN.x, NEVER_BTN.y, NEVER_BTN.w, NEVER_BTN.h, "DON'T SHOW AGAIN", false,
-           TS_MED);
-  c.textCentered(c.width() / 2, NEVER_BTN.y + NEVER_BTN.h + 8, "the ? above brings this back",
-                 TS_SMALL, true);
+  footer(c, OK_BTN, NEVER_BTN, okLabel(heading), way_back);
 }
 
 inline Tap hit(int x, int y) {
-  if (OK_BTN.hit(x, y)) return Tap::Dismiss;
-  if (NEVER_BTN.hit(x, y)) return Tap::Never;
+  if (NEVER_BTN.hit(x, y)) {
+    g_never = !g_never;
+    return Tap::Toggle;
+  }
+  if (OK_BTN.hit(x, y)) {
+    const bool never = g_never;
+    g_never = false;
+    return never ? Tap::Never : Tap::Dismiss;
+  }
+  return Tap::None;
+}
+
+// The same card on a landscape screen (C4: Hanoi is played on its side): the
+// emblem on the left, the rules beside it, the two buttons side by side along
+// the foot. A card of up to nine lines fits under the heading.
+inline constexpr TRect OK_WIDE{420, 384, 360, 60};
+inline constexpr TRect NEVER_WIDE{0, 372, 410, 84};
+inline void renderWide(ToolsCanvas& c, const Text& t, const char* heading, const char* way_back) {
+  // A switch left on in another app's card (closed with Back) is not this one's.
+  if (g_card != &t) {
+    g_never = false;
+    g_card = &t;
+  }
+  char head[32];
+  size_t n = 0;
+  for (const char* p = heading; *p && n < sizeof(head) - 1; p++, n++)
+    head[n] = (n == 0 || *p < 'A' || *p > 'Z') ? *p : (char)(*p + 32);
+  head[n] = 0;
+  constexpr int TOP = TOPBAR_H + 12, ICON = 120;
+  c.text(20, TOP, head, TS_LARGE, true, true);
+  int lines = 0;
+  for (int i = 0; i < MAX_LINES && t.lines[i]; i++) lines++;
+  // Rules at the large size, spread over the room down to the switch row and
+  // centred in it, the emblem centred beside them.
+  const int top = TOP + c.textHeight(TS_LARGE) + 10, bottom = NEVER_WIDE.y - 8;
+  int LINE = lines > 0 ? (bottom - top) / lines : 34;
+  if (LINE > 40) LINE = 40;
+  if (LINE < 30) LINE = 30;
+  const TSize ts = LINE >= 34 ? TS_LARGE : TS_MED;
+  int y = top + (bottom - top - lines * LINE) / 2;
+  if (y < top) y = top;
+  if (t.icon >= 0) {
+    const int iy = top + (bottom - top) / 2;
+    if (t.game)
+      gicons::draw(c, t.icon, 30 + ICON / 2, iy, ICON);
+    else
+      ticons::draw(c, t.icon, 30 + ICON / 2, iy, ICON);
+  }
+  for (int i = 0; i < lines; i++) {
+    if (t.lines[i][0]) c.text(t.icon >= 0 ? 190 : 20, y, t.lines[i], ts, true);
+    y += LINE;
+  }
+  footer(c, OK_WIDE, NEVER_WIDE, okLabel(heading), way_back);
+}
+inline Tap hitWide(int x, int y) {
+  if (NEVER_WIDE.hit(x, y)) {
+    g_never = !g_never;
+    return Tap::Toggle;
+  }
+  if (OK_WIDE.hit(x, y)) {
+    const bool never = g_never;
+    g_never = false;
+    return never ? Tap::Never : Tap::Dismiss;
+  }
   return Tap::None;
 }
 
@@ -102,29 +202,31 @@ inline Tap hit(int x, int y) {
 
 inline constexpr Text WORDLE{{
     "Guess the hidden 5-letter",
-    "word in six tries.",
+    "word in six tries. One word",
+    "a day; New word for more.",
     "",
     "After each guess:",
-    "solid tile - right letter,",
-    "right place",
-    "outlined - right letter,",
-    "wrong place",
-    "hatched - not in the word",
+    "black - right letter, right",
+    "place",
+    "striped - in the word, but",
+    "somewhere else",
+    "plain - not in the word",
 },
                             true,
                             0};
 
-inline constexpr Text NONOGRAM{{
-    "The numbers say how many",
-    "squares to fill in that",
-    "row or column, in order,",
-    "with a gap between runs.",
+inline constexpr Text MINES{{
+    "Clear every square that",
+    "has no mine under it.",
     "",
-    "Tap to fill. Switch to X",
-    "to mark squares you have",
-    "worked out are empty.",
+    "Tap to dig. A number says",
+    "how many mines touch it.",
+    "Hold to plant a flag.",
     "",
-    "HINT reveals one square.",
+    "Your first tap is always",
+    "safe. Tap a number whose",
+    "flags are all placed to dig",
+    "round it in one go.",
 },
                             true,
                             1};
@@ -147,13 +249,15 @@ inline constexpr Text G2048{{
 inline constexpr Text XO{{
     "Three in a row wins.",
     "",
-    "In 3 MARKS mode you only",
-    "ever have three marks on",
-    "the board. Place a fourth",
-    "and your oldest lifts off",
-    "- it is drawn faint for a",
-    "turn before it goes, so",
-    "you can plan around it.",
+    "Play the Sticky, or hand",
+    "it to a friend each turn.",
+    "",
+    "More > Rule: with 3 marks",
+    "you only ever have three",
+    "on the board. Place a",
+    "fourth and your oldest",
+    "lifts off - it is drawn",
+    "faint for a turn first.",
 },
                             true,
                             3};
@@ -162,13 +266,14 @@ inline constexpr Text SHIPS{{
     "Both fleets are hidden.",
     "Take turns firing.",
     "",
-    "Tap a square on ENEMY",
-    "WATERS to aim, then press",
-    "FIRE to commit. Aiming",
-    "costs nothing.",
+    "Place your five ships, or",
+    "Shuffle them. Then tap a",
+    "square to aim and tap it",
+    "again to fire.",
     "",
-    "Dot is a miss, block is a",
-    "hit. Sink all four ships.",
+    "Dot is a miss, black is a",
+    "hit. A hit fires again",
+    "(More can turn that off).",
 },
                             false,
                             7};
@@ -221,9 +326,10 @@ inline constexpr Text EPUB{{
     "options: contents, book-",
     "marks, and the text size.",
     "",
-    "Your place is kept on the",
-    "card itself, so it follows",
-    "the card between devices.",
+    "Your progress is kept on",
+    "the card itself, so it",
+    "follows the card between",
+    "devices.",
 },
                            false,
                            10};
@@ -231,17 +337,163 @@ inline constexpr Text EPUB{{
 inline constexpr Text SUDOKU{{
     "Fill every empty square so",
     "that each row, column and",
-    "3x3 box holds 1 to 9 once",
-    "each.",
+    "3x3 box holds 1 to 9 once.",
     "",
-    "Tap a square, then tap a",
-    "number. CLR empties it.",
+    "Tap a square, then a digit.",
+    "Bold digits came with the",
+    "puzzle; yours are slanted.",
     "",
-    "Large bold digits came",
-    "with the puzzle and cannot",
-    "be changed.",
+    "Notes writes small pencil",
+    "digits. Check strikes",
+    "through any that are wrong.",
 },
                             false,
                             8};
+
+// --- C4 ------------------------------------------------------------------------
+
+inline constexpr Text FOURROW{{
+    "Drop discs into the seven",
+    "columns. Four of yours in",
+    "a row wins: across, up or",
+    "on a slant.",
+    "",
+    "Tap a column to drop. The",
+    "Sticky answers at once.",
+    "",
+    "Undo takes back your move",
+    "and the Sticky's reply.",
+},
+                             false,
+                             14};
+
+inline constexpr Text BLACKJACK{{
+    "Get nearer 21 than the",
+    "dealer without going over.",
+    "Picture cards count 10,",
+    "aces 1 or 11.",
+    "",
+    "Hit takes a card, Stand",
+    "keeps your total. Double",
+    "doubles the bet for one",
+    "more card.",
+    "",
+    "The dealer draws to 17.",
+    "A blackjack pays 3 to 2.",
+},
+                               false,
+                               15};
+
+inline constexpr Text HILO{{
+    "One card is showing. Will",
+    "the next be higher or",
+    "lower?",
+    "",
+    "Aces are high. The same",
+    "rank is a push: the run",
+    "goes on.",
+    "",
+    "One wrong guess ends the",
+    "run. How long a streak",
+    "can you make?",
+},
+                          false,
+                          16};
+
+inline constexpr Text CODE{{
+    "The Sticky hides a row of",
+    "symbols. Find it in ten",
+    "tries.",
+    "",
+    "Fill a row, then Check.",
+    "A solid peg: right symbol,",
+    "right place. A ring: right",
+    "symbol, wrong place.",
+    "",
+    "Easy never repeats a",
+    "symbol; Hard hides five.",
+},
+                          false,
+                          17};
+
+// Shown on its side: nine lines at most, and wider ones.
+inline constexpr Text HANOI{{
+    "Move the whole tower to the",
+    "goal peg on the right.",
+    "",
+    "Tap a peg to lift its top disc,",
+    "then tap another to put it down.",
+    "A disc never goes on a smaller one.",
+    "",
+    "Four discs take 15 moves at best;",
+    "every disc more doubles it.",
+},
+                           false,
+                           18};
+
+inline constexpr Text MEMORY{{
+    "Every symbol is on two",
+    "cards. Turn two at a time.",
+    "",
+    "A pair stays face up. Two",
+    "that differ go back down",
+    "on your next tap.",
+    "",
+    "Find every pair in as few",
+    "flips as you can.",
+},
+                            false,
+                            19};
+
+// --- C5 ------------------------------------------------------------------------
+
+inline constexpr Text LEVEL{{
+    "Lay the Sticky flat: the",
+    "bubble shows both ways it",
+    "leans.",
+    "",
+    "Stand it on an edge: one",
+    "angle, and the screen",
+    "turns to read upright.",
+    "",
+    "Set zero makes the surface",
+    "it is on the level one.",
+    "OK on the side does it too.",
+},
+                           false,
+                           20};
+
+inline constexpr Text WORLDCLOCK{{
+    "Your time at the top, four",
+    "cities under it: their time,",
+    "the day, and how far ahead",
+    "or behind they are.",
+    "",
+    "Tap a city to choose another.",
+    "Not on the list? The list's",
+    "More tab: + Custom city adds",
+    "one from your phone.",
+    "",
+    "Summer time is followed.",
+},
+                                false,
+                                22};
+
+inline constexpr Text CLIMATE{{
+    "The room: temperature,",
+    "humidity, dew point, how",
+    "warm it feels.",
+    "",
+    "The Sticky runs a little",
+    "warm; More > Offset",
+    "corrects it.",
+    "",
+    "For the weather outside:",
+    "More > Weather location sets",
+    "it from your phone, then",
+    "tap Refresh.",
+},
+                             false,
+                             21};
 
 }  // namespace help

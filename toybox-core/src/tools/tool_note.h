@@ -5,10 +5,13 @@
 #pragma once
 #include "card_text.h"
 #include "flash_qr.h"
+#include "help.h"
+#include "import_screen.h"
 #include "lockscreen.h"
 #include "note_md.h"
 #include "note_store.h"
 #include "note_web.h"
+#include "reader_menu.h"
 #include "tools_draw.h"
 
 namespace nui {
@@ -19,8 +22,9 @@ inline constexpr int PANEL_X = 20, PANEL_W = 440;
 // Two ways in, side by side: the phone, and a file already on the card. WRITE
 // keeps the wider half because it is the one most people use and the one the
 // three steps below the rule are about.
-inline constexpr TRect WRITE_BTN{PANEL_X, 448, 268, 72};
-inline constexpr TRect CARD_BTN{PANEL_X + 280, 448, 160, 72};
+// d19: at the foot (owner), the list above them.
+inline constexpr TRect WRITE_BTN{PANEL_X, 672, 268, 72};
+inline constexpr TRect CARD_BTN{PANEL_X + 280, 672, 160, 72};
 
 // the card list: the same rows as the note list, under a line saying where
 // they came from -- the folder is half the instruction, and a screen that just
@@ -32,7 +36,7 @@ inline TRect cardRow(int i) {
 }
 
 // view
-inline constexpr TRect BODY{20, 52, 440, 590};
+inline constexpr TRect BODY{20, 60, 440, 582};
 inline constexpr TRect PREV_BTN{20, 654, 130, 50};
 inline constexpr TRect NEXT_BTN{160, 654, 130, 50};
 inline constexpr TRect PIN_BTN{20, 716, 150, 50};
@@ -72,12 +76,21 @@ inline constexpr int QR_X = 110, QR_Y = 140, QR_SIZE = 260;
 // The way out sits in the bottom band on every screen that has one. White space
 // above a bottom-anchored action reads as breathing room; the same white space
 // below it reads as a screen that stopped early.
-inline constexpr TRect ALT_BTN{40, 588, 400, 60};
-inline constexpr TRect DONE_BTN{40, 672, 400, 72};
+inline constexpr TRect ALT_BTN = importui::ALT_BTN;  // v2: the shared phone page (kit "NotesPair")
+inline constexpr TRect DONE_BTN = importui::DONE_BTN;
 
-inline TRect rowRect(int i) { return TRect{LIST_X, LIST_Y + i * ROW_H, LIST_W, ROW_H - 6}; }
+// d30 (kit "Notes, list"): two lines a note -- its name, and how far along
+// it is -- so the rows are taller than the card list's.
+inline constexpr int NOTE_ROW_H = 72;
+// d77: the hold menu's three buttons, stacked under the note's name.
+inline constexpr int MENU_BTN_H = 56, MENU_GAP = 12;
+inline constexpr int MENU_EXTRA = 3 * MENU_BTN_H + 2 * MENU_GAP + 8;
+inline TRect menuRect(int bottom, int k) {
+  return TRect{28, bottom - 28 - MENU_EXTRA + 8 + k * (MENU_BTN_H + MENU_GAP), 480 - 56, MENU_BTN_H};
+}
+inline TRect rowRect(int i) { return TRect{LIST_X, LIST_Y + i * NOTE_ROW_H, LIST_W, NOTE_ROW_H - 6}; }
 inline TRect delRect(int i) {
-  return TRect{LIST_X + LIST_W - DEL_W - 4, LIST_Y + i * ROW_H + 3, DEL_W, ROW_H - 12};
+  return TRect{LIST_X + LIST_W - DEL_W - 4, LIST_Y + i * NOTE_ROW_H + 12, DEL_W, NOTE_ROW_H - 30};
 }
 }  // namespace nui
 
@@ -89,8 +102,12 @@ inline TRect delRect(int i) {
 // you are finished with a note. Sending someone to the notes list to find the
 // note they are already reading, to press a button that says the opposite of
 // what they want, is the kind of path that gets designed and never walked.
-inline constexpr TRect PINNED_HUB{20, 748, 110, 44};
-inline constexpr TRect PINNED_UNPIN{144, 748, 120, 44};
+inline constexpr TRect PINNED_HUB{20, 748, 96, 44};
+// d38 (owner): Unpin is a hold, so a stray tap on the lock screen cannot undo
+// the pin; the button says so.
+inline constexpr TRect PINNED_UNPIN{126, 748, 140, 44};
+inline constexpr const char* PINNED_HINT = "tap: tick or cross";
+inline constexpr const char* PINNED_LOCK = "power re-locks";
 
 // Paints the pinned note edge to edge, with no app chrome — this is what stays
 // on the panel after the device powers down, and also what you see the moment
@@ -118,17 +135,19 @@ inline bool drawPinnedFullScreen(ToolsCanvas& c, bool live = false) {
   if (live) {
     // The note's own heading already names it, so the footer spends its width on
     // the two things a hand can do instead.
-    c.button(PINNED_HUB.x, PINNED_HUB.y, PINNED_HUB.w, PINNED_HUB.h, "HUB", false, TS_MED);
-    c.button(PINNED_UNPIN.x, PINNED_UNPIN.y, PINNED_UNPIN.w, PINNED_UNPIN.h, "UNPIN", false,
+    c.button(PINNED_HUB.x, PINNED_HUB.y, PINNED_HUB.w, PINNED_HUB.h, "Hub", false, TS_MED);
+    c.button(PINNED_UNPIN.x, PINNED_UNPIN.y, PINNED_UNPIN.w, PINNED_UNPIN.h, "Hold: unpin", false,
              TS_MED);
-    // Shorter than they were, because the buttons now take the left half of
-    // this band and text that ran under them was unreadable in both directions.
-    const char* hint = "tap a line to tick";
-    c.text(c.width() - 34 - c.textWidth(hint, TS_SMALL), c.height() - 46, hint, TS_SMALL,
-           true);
-    const char* lock = "power puts it back";
-    c.text(c.width() - 34 - c.textWidth(lock, TS_SMALL), c.height() - 26, lock, TS_SMALL,
-           true);
+    // d38 (owner): the footer says what a tap on a line does -- tick a box,
+    // cross out a line -- and that power locks it again. Right-aligned, and
+    // clipped short of the buttons in any face.
+    const int room = c.width() - 34 - (PINNED_UNPIN.x + PINNED_UNPIN.w + 10);
+    for (int k = 0; k < 2; k++) {
+      const char* t = k == 0 ? PINNED_HINT : PINNED_LOCK;
+      const int tw = c.textWidth(t, TS_SMALL, k == 0);
+      const int w = tw < room ? tw : room;
+      c.textClipped(c.width() - 34 - w, c.height() - (k == 0 ? 48 : 26), w, t, TS_SMALL, true, k == 0);
+    }
   } else {
     // The sleeping panel carries only what is still true hours later: how warm
     // the room is and how much charge is left. No clock -- see lock::footer --
@@ -208,6 +227,9 @@ class NoteTool : public ToolApp {
     _cardFiles = nullptr;
     _cardCount = 0;
     _screen = Screen::List;
+    // d18: the how-to that crowded the list's foot is a card now, shown the
+    // first time and behind the "?" after that.
+    _help = !help::suppressed(prefs(), "nt");
     refreshList();
   }
 
@@ -231,7 +253,7 @@ class NoteTool : public ToolApp {
     // The moment a phone is on the access point, step two is the useful screen
     // and step one is a picture of a thing already done. The device can see
     // this, so it should not be asking.
-    if (!_altQr && !_got && _net.hasClient()) {
+    if (!_altQr && !_got && !_net.home() && _net.hasClient()) {
       _altQr = true;
       host().beep(1);
       host().refresh(true);
@@ -246,6 +268,14 @@ class NoteTool : public ToolApp {
       _gotName[note::NAME_LEN] = 0;
       _got = true;
       _answered = false;
+      _pinnedIt = false;
+      if (_net.lastPin()) {
+        // d77 (owner): "Pin on the Sticky" was ticked on the phone -- pinned
+        // at the last way up, no question on the panel.
+        note::setPinned(_gotName);
+        _pinnedIt = true;
+        _answered = true;
+      }
       host().beep(3);
       host().refresh(true);
     }
@@ -256,7 +286,27 @@ class NoteTool : public ToolApp {
     // size and shape it will be asleep, and a top bar in the app's own
     // orientation would be a lie sitting on top of it.
     if (_screen == Screen::Orient) return renderOrient(c);
-    host().topBar(title());
+    host().topBar(title(), _screen == Screen::List);
+    if (_help && _screen == Screen::List) {
+      static const help::Text t{{
+                                    "Notes come from your phone.",
+                                    "",
+                                    "Tap WRITE and scan the code:",
+                                    "the editor opens by itself.",
+                                    "Type, or dictate with the",
+                                    "phone's mic key.",
+                                    "",
+                                    "CARD reads .md and .txt in /notes.",
+                                    "",
+                                    "Tap a line to tick or cross it.",
+                                    "A dot marks the pinned note.",
+                                    "Hold a note to pin, edit, delete.",
+                                },
+                                false,
+                                6};
+      help::render(c, t, "NOTES");
+      return;
+    }
     switch (_screen) {
       case Screen::List: renderList(c); break;
       case Screen::View: renderView(c); break;
@@ -269,6 +319,21 @@ class NoteTool : public ToolApp {
     // No back button here: the only ways out are the two buttons on it, and
     // both leave the panel the right way up again.
     if (_screen == Screen::Orient) return tapOrient(x, y);
+    if (_screen == Screen::List && _menu >= 0) return tapMenu(x, y);  // d77: the menu first
+    if (_help && _screen == Screen::List && !host().isBackTap(x, y)) {
+      const help::Tap t = help::hit(x, y);
+      if (t == help::Tap::None) return;
+      if (t == help::Tap::Toggle) {
+        host().beep(0);
+        host().refreshUi();
+        return;
+      }
+      if (t == help::Tap::Never) help::suppress(prefs(), "nt");
+      _help = false;
+      host().beep(1);
+      host().refreshUi();
+      return;
+    }
     if (host().isBackTap(x, y)) {
       if (_screen == Screen::View) {
         closeNote();
@@ -291,6 +356,23 @@ class NoteTool : public ToolApp {
   }
 
 #ifdef TOYBOX_HOST
+  bool hostNetHome() const { return _net.home(); }
+  // d77: the phone's Send (with or without "Pin on the Sticky"), the hold
+  // menu's buttons, and which note the phone page was asked to open on.
+  void hostPhoneSave(const char* n, int bytes, bool pin) {
+    _net.hostNoAutoNote();
+    _net.fakeResult(n, bytes, pin);
+  }
+  const char* hostEditName() const { return _net.editName(); }
+  TRect hostMenuRect(int k) const { return nui::menuRect(_menuBottom, k); }
+  bool hostMenuUp() const { return _menu >= 0; }
+  void hostRefreshList() { refreshList(); }
+  int hostListIndex(const char* name) const {
+    for (int i = 0; i < _count; i++)
+      if (strcmp(_infos[i].name, name) == 0) return i;
+    return -1;
+  }
+  bool hostNetUp() const { return _netOk; }
   // Where the preview harness should aim to hit a given kind of line. The tap
   // bands are laid out from the text metrics, so a harness that hard-codes a y
   // only tests the fonts it was written against -- and the CrossPoint pass
@@ -329,16 +411,15 @@ class NoteTool : public ToolApp {
         nameX = r.x + 32;
       }
       const TSize nsz = scriptFloor(_infos[i].name, TS_MED);
-      c.text(nameX, r.y + (r.h - c.textHeight(nsz)) / 2, _infos[i].name, nsz, true);
+      c.textClipped(nameX, r.y + 6, r.w - DEL_W - 24 - (nameX - r.x), _infos[i].name, nsz, true, true);
 
+      // Under the name: how far along it is, and whether it is the pinned one.
       const int tasks = _infos[i].todo + _infos[i].done;
       if (tasks > 0)
-        snprintf(buf, sizeof(buf), "%d/%d done", _infos[i].done, tasks);
+        snprintf(buf, sizeof(buf), "%d of %d left%s", _infos[i].todo, tasks, pinned ? " \xc2\xb7 pinned" : "");
       else
-        snprintf(buf, sizeof(buf), "%d chars", _infos[i].bytes);
-      const int tw = c.textWidth(buf, TS_SMALL);
-      c.text(r.x + r.w - DEL_W - 16 - tw, r.y + (r.h - c.textHeight(TS_SMALL)) / 2, buf,
-             TS_SMALL, true);
+        snprintf(buf, sizeof(buf), "%d chars%s", _infos[i].bytes, pinned ? " \xc2\xb7 pinned" : "");
+      c.text(nameX, r.y + 40, buf, TS_SMALL, true);
 
       // The x stands alone. It is still the whole delRect to a finger; the
       // frame around it was decoration, and eight frames a page was a wall.
@@ -346,32 +427,82 @@ class NoteTool : public ToolApp {
       c.textInBox(d.x, d.y, d.w, d.h, "x", TS_MED, true);
     }
 
-    c.button(WRITE_BTN.x, WRITE_BTN.y, WRITE_BTN.w, WRITE_BTN.h, "WRITE", true, TS_LARGE);
-    c.button(CARD_BTN.x, CARD_BTN.y, CARD_BTN.w, CARD_BTN.h, "CARD", false, TS_LARGE);
-    c.text(PANEL_X, WRITE_BTN.y + WRITE_BTN.h + 8,
-           "your phone, or /notes on the card", TS_MED, true);
-
-    // Body text is 24 px now, so the line pitch is 30 and the block below has
-    // one line less to spend. The dictation step lost its turnover, and the note
-    // count moved up beside the heading that follows it -- a number the list
-    // above already shows does not deserve a line of its own when the panel is
-    // this short of them.
-    c.drawLine(PANEL_X, 556, c.width() - 20, 556, 1, true);
-    c.text(PANEL_X, 564, "ON YOUR PHONE", TS_MED, true);
-    const char* steps[3] = {"1  tap WRITE, scan QR", "2  editor opens by itself",
-                            "3  dictate with the mic key"};
-    for (int i = 0; i < 3; i++) c.text(PANEL_X, 594 + i * 30, steps[i], TS_MED, true);
-
-    c.drawLine(PANEL_X, 686, c.width() - 20, 686, 1, true);
-    c.text(PANEL_X, 694, "ON THE DEVICE", TS_MED, true);
+    c.button(WRITE_BTN.x, WRITE_BTN.y, WRITE_BTN.w, WRITE_BTN.h, "Write", true, TS_LARGE);
+    c.button(CARD_BTN.x, CARD_BTN.y, CARD_BTN.w, CARD_BTN.h, "Card", false, TS_LARGE);
+    // d18: the how-to panel is the "?" card now; the count stays.
     snprintf(buf, sizeof(buf), "%d notes", _count);
-    c.text(c.width() - 20 - c.textWidth(buf, TS_MED), 694, buf, TS_MED, true);
-    c.text(PANEL_X, 724, "tap a line to tick or cross", TS_MED, true);
-    c.text(PANEL_X, 754, "a dot marks the pinned note", TS_MED, true);
+    c.textCentered(c.width() / 2, WRITE_BTN.y + WRITE_BTN.h + 16, buf, TS_SMALL, true);
+    if (_menu >= 0 && _menu < _count) renderMenu(c);
+  }
+
+  // d77 (owner): hold a note in the list for Pin / Edit on phone / Delete.
+  void onHold(int x, int y) override {
+    if (_screen != Screen::List || _help || _menu >= 0) return;
+    for (int i = 0; i < _count; i++)
+      if (nui::rowRect(i).hit(x, y) && !nui::delRect(i).hit(x, y)) {
+        _menu = (int8_t)i;
+        host().beep(1);
+        host().refresh(false);
+        return;
+      }
+  }
+
+  void renderMenu(ToolsCanvas& c) {
+    using namespace nui;
+    c.fade();
+    const bool pinned = note::isPinned(_infos[_menu].name);
+    const int bottom = chrome2::banner(c, c.height() / 2, chrome2::BI_NONE, "NOTE", _infos[_menu].name,
+                                       nullptr, MENU_EXTRA);
+    for (int k = 0; k < 3; k++) {
+      const TRect r = menuRect(bottom, k);
+      static const char* const L[3] = {nullptr, "Edit on phone", "Delete"};
+      c.button(r.x, r.y, r.w, r.h, k == 0 ? (pinned ? "Unpin" : "Pin on the screen") : L[k], k == 0,
+               TS_MED);
+    }
+    _menuBottom = bottom;
+  }
+
+  void tapMenu(int x, int y) {
+    using namespace nui;
+    const int i = _menu;
+    _menu = -1;
+    if (menuRect(_menuBottom, 0).hit(x, y)) {
+      if (note::isPinned(_infos[i].name)) {
+        note::setPinned("");
+        host().beep(1);
+        host().refreshUi();
+        return;
+      }
+      note::setPinned(_infos[i].name);
+      _returnTo = Screen::List;
+      return openOrient();
+    }
+    if (menuRect(_menuBottom, 1).hit(x, y)) {
+      char nm[note::NAME_LEN + 1];
+      strncpy(nm, _infos[i].name, note::NAME_LEN);
+      nm[note::NAME_LEN] = 0;
+      return openPair(nm);
+    }
+    if (menuRect(_menuBottom, 2).hit(x, y)) {
+      note::remove(_infos[i].name);
+      refreshList();
+      host().beep(2);
+      host().refreshUi();
+      return;
+    }
+    host().beep(0);  // anywhere else: the menu goes
+    host().refreshUi();
   }
 
   void tapList(int x, int y) {
     using namespace nui;
+    if (_menu >= 0) return tapMenu(x, y);
+    if (host().isHelpTap(x, y)) {
+      _help = true;
+      host().beep(1);
+      host().refreshUi();
+      return;
+    }
     for (int i = 0; i < _count; i++) {
       if (delRect(i).hit(x, y)) {
         note::remove(_infos[i].name);
@@ -440,7 +571,7 @@ class NoteTool : public ToolApp {
     // than over the list, because the list is what you tap next.
     if (_cardMsg) c.textInBox(PANEL_X, CARD_DONE.y - 88, nui::PANEL_W, 40, _cardMsg, TS_MED, true);
     c.text(PANEL_X, CARD_DONE.y - 40, "tap a file to bring it in", TS_MED, true);
-    c.button(CARD_DONE.x, CARD_DONE.y, CARD_DONE.w, CARD_DONE.h, "DONE", true, TS_LARGE);
+    c.button(CARD_DONE.x, CARD_DONE.y, CARD_DONE.w, CARD_DONE.h, "Done", true, TS_LARGE);
   }
 
   void tapCard(int x, int y) {
@@ -558,19 +689,18 @@ class NoteTool : public ToolApp {
     const bool hasNext = _next < _blockCount;
     const bool hasPrev = _pageDepth > 0;
     if (hasPrev || hasNext) {
-      c.button(PREV_BTN.x, PREV_BTN.y, PREV_BTN.w, PREV_BTN.h, "< BACK", false, TS_MED);
-      c.button(NEXT_BTN.x, NEXT_BTN.y, NEXT_BTN.w, NEXT_BTN.h, "MORE >", hasNext, TS_MED);
+      c.button(PREV_BTN.x, PREV_BTN.y, PREV_BTN.w, PREV_BTN.h, "< Back", false, TS_MED);
+      c.button(NEXT_BTN.x, NEXT_BTN.y, NEXT_BTN.w, NEXT_BTN.h, "More >", hasNext, TS_MED);
       char buf[24];
       snprintf(buf, sizeof(buf), "page %d", _pageDepth + 1);
       c.text(NEXT_BTN.x + NEXT_BTN.w + 24, PREV_BTN.y + 16, buf, TS_MED, true);
     }
     const bool pinned = note::isPinned(_name);
-    c.button(PIN_BTN.x, PIN_BTN.y, PIN_BTN.w, PIN_BTN.h, pinned ? "UNPIN" : "PIN",
+    c.button(PIN_BTN.x, PIN_BTN.y, PIN_BTN.w, PIN_BTN.h, pinned ? "Unpin" : "Pin",
              pinned, TS_MED);
-    c.button(EDIT_BTN.x, EDIT_BTN.y, EDIT_BTN.w, EDIT_BTN.h, "EDIT", false, TS_MED);
+    c.button(EDIT_BTN.x, EDIT_BTN.y, EDIT_BTN.w, EDIT_BTN.h, "Edit", false, TS_MED);
     // The label is the state: one A at each size the body can be.
-    c.button(SIZE_BTN.x, SIZE_BTN.y, SIZE_BTN.w, SIZE_BTN.h, "A",
-             false, nmd::g_body == TS_MED ? TS_SMALL : nmd::g_body == TS_LARGE ? TS_MED : TS_LARGE);
+    sizeButton(c, SIZE_BTN);
   }
 
   void tapView(int x, int y) {
@@ -593,7 +723,7 @@ class NoteTool : public ToolApp {
     if (EDIT_BTN.hit(x, y)) {
       free(_buf);
       _buf = nullptr;
-      return openPair();
+      return openPair(_name);
     }
     if (SIZE_BTN.hit(x, y)) {
       const TSize next = nmd::g_body == TS_MED    ? TS_LARGE
@@ -644,12 +774,31 @@ class NoteTool : public ToolApp {
   }
 
   // --- pairing -----------------------------------------------------------
-  void openPair() {
+  // d77: edit names the note the phone page opens on ("Edit on phone").
+  void openPair(const char* edit = nullptr) {
+    _net.setEdit(edit);
     _screen = Screen::Pair;
     _altQr = false;
     _got = false;
     _answered = false;
-    _netOk = _net.start();
+    // The home Wi-Fi first when one is saved (owner, as the Picker): the
+    // phone keeps its own network. The Sticky's own access point is the backup.
+    _netNote = nullptr;
+    _netOk = false;
+    _net.stop();  // one network at a time: whatever ran before goes first
+    if (homenet::canJoin(prefs())) {  // d67: not in Airplane mode
+      homenet::wifiName(prefs(), _joinName, sizeof(_joinName));
+      _joining = true;
+      host().refresh(false);  // "Joining ..." while the radio looks
+      _netOk = _net.startHome(prefs(), "/write");
+      _joining = false;
+      if (!_netOk) {
+        _netNote = "the home Wi-Fi did not answer";
+        _net.stop();
+      }
+    }
+    if (!_netOk) _netOk = _net.start();
+    importui::setWifiPopup(prefs(), _netNote != nullptr);
     host().beep(_netOk ? 1 : 2);
     host().refresh(true);
   }
@@ -664,41 +813,63 @@ class NoteTool : public ToolApp {
 
   void renderPair(ToolsCanvas& c) {
     using namespace nui;
+    // "Joining ..." first: while the radio looks for the home Wi-Fi nothing is
+    // up yet, and the failure screen drawn then was the owner's 27 Nov report
+    // (buttons dead for the wait, then the QR).
+    if (_joining) return importui::drawJoining(c, _joinName);
     if (!_netOk) {
-      c.textCentered(c.width() / 2, 300, "could not start wifi", TS_LARGE, true, true);
-      c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "BACK", true, TS_LARGE);
+      c.textCentered(c.width() / 2, 280, "Could not start Wi-Fi", TS_LARGE, true, true);
+      if (_netNote) c.textCentered(c.width() / 2, 330, _netNote, TS_MED, true);
+      c.textCentered(c.width() / 2, 370,
+                     _netNote ? "and the Sticky's own Wi-Fi did not start" : "the Sticky's own Wi-Fi did not start",
+                     TS_MED, true);
+      c.button(ALT_BTN.x, ALT_BTN.y, ALT_BTN.w, ALT_BTN.h, "Try again", false, TS_MED);
+      c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "Back", true, TS_LARGE);
       return;
     }
     if (_got) return renderPairDone(c);
-
-    char buf[64];
-    // Two steps, and the device moves between them itself when a phone joins
-    // its access point. It used to ask -- a button reading PAGE DIDN'T OPEN?
-    // under a QR code that is only a wifi credential, which promised something
-    // the code does not do and made the honest answer ("it joins the wifi, and
-    // then your phone usually opens the page on its own") sound like an excuse.
-    if (_altQr) {
-      c.textCentered(c.width() / 2, 64, "STEP 2 OF 2", TS_MED, true, true);
-      c.textCentered(c.width() / 2, 96, "phone joined", TS_MED, true);
-      fqr::draw(c, QR_X, QR_Y, QR_SIZE, _net.url());
-      c.textCentered(c.width() / 2, 406, "The editor should have opened.", TS_MED, true);
-      c.textCentered(c.width() / 2, 434, "If not, scan this or type it in:", TS_MED, true);
-      c.textCentered(c.width() / 2, 470, _net.url(), TS_MED, true, true);
-      c.button(ALT_BTN.x, ALT_BTN.y, ALT_BTN.w, ALT_BTN.h, "BACK TO THE WIFI CODE", false,
-               TS_MED);
-    } else {
-      c.textCentered(c.width() / 2, 64, "STEP 1 OF 2", TS_MED, true, true);
-      c.textCentered(c.width() / 2, 96, "join the device's wifi", TS_MED, true);
-      const String wifi = _net.wifiPayload();
-      fqr::draw(c, QR_X, QR_Y, QR_SIZE, wifi.c_str());
-      c.textCentered(c.width() / 2, 406, "Scan with your phone camera", TS_MED, true, true);
-      snprintf(buf, sizeof(buf), "%s   key %s", _net.ssid(), _net.password());
-      c.textCentered(c.width() / 2, 444, buf, TS_MED, true);
-      c.textCentered(c.width() / 2, 480, "this code joins the wifi, nothing more", TS_SMALL,
-                     true);
-      c.button(ALT_BTN.x, ALT_BTN.y, ALT_BTN.w, ALT_BTN.h, "SHOW THE LINK", false, TS_MED);
+    if (_net.home()) {
+      if (_net.editName()[0]) {
+        static const importui::Words E{"Scan to edit on your phone",
+                                       {"The note opens on the phone.", "Tap Send - it lands here.",
+                                        "Phone edits replace this copy."}};
+        return importui::draw(c, _net, false, E, nullptr);
+      }
+      static const importui::Words W{"Scan to write on your phone",
+                                     {"Type or dictate on the phone.", "Tap Send - it lands here.",
+                                      "Phone edits replace this copy."}};
+      return importui::draw(c, _net, false, W, nullptr);
     }
-    c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "DONE", false, TS_LARGE);
+
+    // Two steps, and the device moves between them itself when a phone joins
+    // its access point: the Wi-Fi code first, then the page's own address
+    // (kit "NotesPair": the QR in its shadowed frame, three numbered steps,
+    // the dark Done).
+    using importui::QR_SIZE;
+    using importui::QR_Y;
+    static const char* const kSteps[3] = {"Type or dictate on the phone.", "Tap Send - it lands here.",
+                                          "Phone edits replace this copy."};
+    char buf[64];
+    if (_altQr) {
+      importui::drawQr(c, _net.url());
+      c.textCentered(c.width() / 2, QR_Y + QR_SIZE + 26, "Scan to write on your phone", TS_MED, true, true);
+      importui::drawAddress(c, QR_Y + QR_SIZE + 62, _net.url());
+      importui::drawSteps(c, QR_Y + QR_SIZE + 150, kSteps);
+      c.button(ALT_BTN.x, ALT_BTN.y, ALT_BTN.w, ALT_BTN.h, "Back to the Wi-Fi code", false, TS_MED);
+    } else {
+      const String wifi = _net.wifiPayload();
+      importui::drawQr(c, wifi.c_str());
+      c.textCentered(c.width() / 2, QR_Y + QR_SIZE + 26, "Scan to join the Sticky's Wi-Fi", TS_MED, true, true);
+      snprintf(buf, sizeof(buf), "%s   key %s", _net.ssid(), _net.password());
+      c.textCentered(c.width() / 2, QR_Y + QR_SIZE + 70, buf, TS_MED, true);
+      c.textCentered(c.width() / 2, QR_Y + QR_SIZE + 108,
+                     _netNote ? _netNote : "the page opens once the phone joins", _netNote ? TS_MED : TS_SMALL,
+                     true, _netNote != nullptr);
+      // d18: the steps are behind "Show the link", with the link itself.
+      c.button(ALT_BTN.x, ALT_BTN.y, ALT_BTN.w, ALT_BTN.h, "Show the link", false, TS_MED);
+    }
+    c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "Done", true, TS_LARGE);
+    importui::drawWifiPopup(c);
   }
 
   void renderPairDone(ToolsCanvas& c) {
@@ -710,11 +881,11 @@ class NoteTool : public ToolApp {
     if (!_answered) {
       c.textCentered(c.width() / 2, 210, "Leave this on the screen", TS_MED, true);
       c.textCentered(c.width() / 2, 236, "when the device sleeps?", TS_MED, true);
-      c.button(PINNOW_BTN.x, PINNOW_BTN.y, PINNOW_BTN.w, PINNOW_BTN.h, "SHOW ON SCREEN", true,
+      c.button(PINNOW_BTN.x, PINNOW_BTN.y, PINNOW_BTN.w, PINNOW_BTN.h, "Show on screen", true,
                TS_LARGE);
       c.textCentered(PINNOW_BTN.x + PINNOW_BTN.w / 2, PINNOW_BTN.y + PINNOW_BTN.h + 12,
                      "stays on with the power off", TS_MED, true);
-      c.button(KEEP_BTN.x, KEEP_BTN.y, KEEP_BTN.w, KEEP_BTN.h, "JUST SAVE", false, TS_LARGE);
+      c.button(KEEP_BTN.x, KEEP_BTN.y, KEEP_BTN.w, KEEP_BTN.h, "Just save", false, TS_LARGE);
       c.textCentered(KEEP_BTN.x + KEEP_BTN.w / 2, KEEP_BTN.y + KEEP_BTN.h + 12,
                      "keep it in the notes list", TS_MED, true);
       return;
@@ -736,7 +907,7 @@ class NoteTool : public ToolApp {
     c.textCentered(c.width() / 2, 420, "keep editing on your phone", TS_MED, true);
     c.textCentered(c.width() / 2, 446, "and send again, or tap DONE", TS_MED, true);
     c.textCentered(c.width() / 2, 472, "to read it here", TS_MED, true);
-    c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "DONE", true, TS_LARGE);
+    c.button(DONE_BTN.x, DONE_BTN.y, DONE_BTN.w, DONE_BTN.h, "Done", true, TS_LARGE);
   }
 
   // --- which way up ------------------------------------------------------
@@ -785,6 +956,22 @@ class NoteTool : public ToolApp {
     host().refresh(true);
   }
 
+  // The text-size button: an A at the size the body is, and (d37, owner) an
+  // up-and-down arrow beside it, so it reads as "size" before it is pressed.
+  static void sizeButton(ToolsCanvas& c, const TRect& r) {
+    const TSize sz = nmd::g_body == TS_MED ? TS_SMALL : nmd::g_body == TS_LARGE ? TS_MED : TS_LARGE;
+    c.button(r.x, r.y, r.w, r.h, "", false, sz);
+    const int aw = c.textWidth("A", sz), gap = 10, arw = 12;
+    const int x0 = r.x + (r.w - (aw + gap + arw)) / 2;
+    c.text(x0, r.y + (r.h - c.textHeight(sz)) / 2, "A", sz, true);
+    const int ax = x0 + aw + gap + arw / 2, top = r.y + 12, bot = r.y + r.h - 12;
+    c.drawLine(ax, top, ax, bot, 2, true);
+    c.drawLine(ax, top, ax - 5, top + 6, 2, true);
+    c.drawLine(ax, top, ax + 5, top + 6, 2, true);
+    c.drawLine(ax, bot, ax - 5, bot - 6, 2, true);
+    c.drawLine(ax, bot, ax + 5, bot - 6, 2, true);
+  }
+
   void renderOrient(ToolsCanvas& c) {
     using namespace nui;
     // The note itself, edge to edge, exactly as it will be with the power off.
@@ -792,10 +979,18 @@ class NoteTool : public ToolApp {
     if (!drawPinnedFullScreen(c)) {
       c.textCentered(c.width() / 2, c.height() / 2, "nothing pinned", TS_LARGE, true);
     }
+    if (_gyro) {
+      // Owner, 27 Nov: the reader's way. The note turns with the device by
+      // itself; a black plate at the top says turn it, then tap to lock, and a
+      // tap anywhere keeps the angle it is at. d37 (owner): no size button
+      // here -- nothing on the note but the plate. d75: at the foot, off the
+      // note's title.
+      rmenu::drawLockPlate(c, true);
+      return;
+    }
     const TRect a = orientSizeRect(c.width(), c.height());
     c.fillRect(a.x - 4, a.y - 4, a.w + 8, a.h + 8, false);
-    c.button(a.x, a.y, a.w, a.h, "A", false,
-             nmd::g_body == TS_MED ? TS_SMALL : nmd::g_body == TS_LARGE ? TS_MED : TS_LARGE);
+    sizeButton(c, a);
     const TRect t = turnRect(c.width(), c.height());
     const TRect k = keepRect(c.width(), c.height());
     // Painted over the note rather than beside it: there is no beside. White
@@ -807,13 +1002,14 @@ class NoteTool : public ToolApp {
       c.text(t.x + 4, t.y + 2, "turn the device -", TS_SMALL, true);
       c.text(t.x + 4, t.y + 26, "the note follows", TS_SMALL, true);
     } else {
-      c.button(t.x, t.y, t.w, t.h, "TURN", false, TS_LARGE);
+      c.button(t.x, t.y, t.w, t.h, "Turn", false, TS_LARGE);
     }
-    c.button(k.x, k.y, k.w, k.h, "THIS WAY UP", true, TS_LARGE);
+    c.button(k.x, k.y, k.w, k.h, "This way up", true, TS_LARGE);
   }
 
   void tapOrient(int x, int y) {
     using namespace nui;
+    if (_gyro) return closeOrient(true);  // TAP TO LOCK: anywhere on the note
     if (orientSizeRect(canvas().width(), canvas().height()).hit(x, y)) {
       const TSize next = nmd::g_body == TS_MED    ? TS_LARGE
                          : nmd::g_body == TS_LARGE ? TS_HUGE
@@ -824,7 +1020,7 @@ class NoteTool : public ToolApp {
       host().refreshUi();  // the note reflows; every pixel may change
       return;
     }
-    if (!_gyro && turnRect(canvas().width(), canvas().height()).hit(x, y)) {
+    if (turnRect(canvas().width(), canvas().height()).hit(x, y)) {
       _orient = (_orient + 1) & 3;
       host().setCanvasRotation(_orient);
       host().beep(0);
@@ -836,6 +1032,7 @@ class NoteTool : public ToolApp {
   }
 
   void tapPair(int x, int y) {
+    if (importui::wifiPopupTap(host())) return;
     using namespace nui;
     if (_got && !_answered) {  // the prompt owns the screen until it is answered
       if (PINNOW_BTN.hit(x, y)) {
@@ -852,7 +1049,20 @@ class NoteTool : public ToolApp {
       return;
     }
     if (DONE_BTN.hit(x, y)) return closePair();
+    if (!_netOk && nui::ALT_BTN.hit(x, y)) {  // the radio refused: once more
+      _net.stop();
+      return openPair();
+    }
     if (!_got && _netOk && nui::ALT_BTN.hit(x, y)) {
+      if (_net.home()) {  // the backup: the Sticky's own access point
+        _net.stop();
+        _netNote = nullptr;
+        _altQr = false;
+        _netOk = _net.start();
+        host().beep(_netOk ? 1 : 2);
+        host().refresh(true);
+        return;
+      }
       _altQr = !_altQr;
       host().beep(0);
       host().refresh(true);
@@ -871,6 +1081,9 @@ class NoteTool : public ToolApp {
   static constexpr int kMaxPages = 12;
 
   Screen _screen = Screen::List;
+  bool _help = false;
+  int8_t _menu = -1;     // d77: the note held in the list, its menu up
+  int _menuBottom = 0;
   note::Info _infos[note::MAX_NOTES] = {};
   int _count = 0;
 
@@ -895,6 +1108,9 @@ class NoteTool : public ToolApp {
 
   nweb::NoteServer _net;
   bool _netOk = false, _altQr = false, _got = false;
+  bool _joining = false;
+  const char* _netNote = nullptr;
+  char _joinName[34] = {};
   bool _answered = false, _pinnedIt = false;
   char _gotName[note::NAME_LEN + 1] = {};
   int _gotBytes = 0;

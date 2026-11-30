@@ -409,11 +409,14 @@ inline int render(ToolsCanvas& c, const char* src, const Block* blocks, int coun
       }
 
       case Bullet: {
-        if (y + c.textHeight(g_body) > maxY) return i;
+        // d37 (owner): marks are sized and placed by the line's own text
+        // (Thai is set a size up), so they sit level with what they mark.
+        const TSize ts = bodySize(src + b.start, b, g_body);
+        if (y + c.textHeight(ts) > maxY) return i;
         const int rowTop = y;
-        c.fillCircle(area.x + 8, y + c.textHeight(g_body) / 2, 4, true);
-        y = drawRich(c, area.x + 26, y, area.w - 26, src + b.start, b.len,
-                     bodySize(src + b.start, b, g_body), false,
+        const int dot = ts >= TS_LARGE ? 5 : 4;
+        c.fillCircle(area.x + 8, y + c.textHeight(ts) / 2, dot, true);
+        y = drawRich(c, area.x + 26, y, area.w - 26, src + b.start, b.len, ts, false,
                      maxY, &over);
         if (over) return i;
         noteHit(hits, hitCount, maxHits, area, rowTop, y, i);
@@ -421,12 +424,16 @@ inline int render(ToolsCanvas& c, const char* src, const Block* blocks, int coun
       }
 
       case Numbered: {
-        if (y + c.textHeight(g_body) > maxY) return i;
+        // d37 (owner): the number in the line's own size, on its line, and the
+        // text set after room for "10." in that size -- so 1. and 2. line up
+        // and the largest size never runs the number into the words.
+        const TSize ts = bodySize(src + b.start, b, g_body);
+        if (y + c.textHeight(ts) > maxY) return i;
         snprintf(buf, sizeof(buf), "%d.", b.num);
         const int numTop = y;
-        c.text(area.x, y, buf, g_body, true, true);
-        y = drawRich(c, area.x + 44, y, area.w - 44, src + b.start, b.len,
-                     bodySize(src + b.start, b, g_body), false,
+        const int ind = c.textWidth("10.", ts, true) + 12;
+        c.text(area.x, y, buf, ts, true, true);
+        y = drawRich(c, area.x + ind, y, area.w - ind, src + b.start, b.len, ts, false,
                      maxY, &over);
         if (over) return i;
         noteHit(hits, hitCount, maxHits, area, numTop, y, i);
@@ -436,14 +443,22 @@ inline int render(ToolsCanvas& c, const char* src, const Block* blocks, int coun
       case Check: {
         // The box grows with the text beside it, or a largest-size list reads
         // as big words ticked by tiny boxes.
-        const int boxSize = g_body == TS_MED ? 22 : g_body == TS_LARGE ? 26 : 30;
+        // d37 (owner): by the line's own text, so Thai (a size up) and the
+        // largest size get a box -- and a tick -- that match them.
+        const TSize ts = bodySize(src + b.start, b, g_body);
+        const int th = c.textHeight(ts);
+        int boxSize = th * 2 / 3;
+        if (boxSize < 20) boxSize = 20;
+        if (boxSize > 40) boxSize = 40;
         if (y + boxSize > maxY) return i;
-        const int by = y + (c.textHeight(g_body) - boxSize) / 2;
+        const int by = y + (th - boxSize) / 2;
         c.drawRect(area.x, by, boxSize, boxSize, 2, true);
         if (b.checked) {
-          // a tick, drawn as two strokes so it reads at this size
-          c.drawLine(area.x + 5, by + 11, area.x + 9, by + 16, 3, true);
-          c.drawLine(area.x + 9, by + 16, area.x + 17, by + 5, 3, true);
+          // a tick, drawn as two strokes; d37 (owner): scaled with the box,
+          // so the largest size does not wear a small tick in its corner
+          const int k = boxSize, t = k >= 28 ? 4 : 3;
+          c.drawLine(area.x + k * 5 / 22, by + k * 11 / 22, area.x + k * 9 / 22, by + k * 16 / 22, t, true);
+          c.drawLine(area.x + k * 9 / 22, by + k * 16 / 22, area.x + k * 17 / 22, by + k * 5 / 22, t, true);
         }
         if (hits && hitCount && *hitCount < maxHits) {
           // Generous hit box: the row, not just the square.
@@ -451,9 +466,8 @@ inline int render(ToolsCanvas& c, const char* src, const Block* blocks, int coun
           hits[*hitCount].block = i;
           (*hitCount)++;
         }
-        const int textY = y;
-        y = drawRich(c, area.x + 36, textY, area.w - 36, src + b.start, b.len,
-                     bodySize(src + b.start, b, g_body), false,
+        const int textY = y, ind = boxSize + 14;
+        y = drawRich(c, area.x + ind, textY, area.w - ind, src + b.start, b.len, ts, false,
                      maxY, &over, b.checked);
         if (over) return i;
         y += 5;  // keep the boxes from stacking into a solid column

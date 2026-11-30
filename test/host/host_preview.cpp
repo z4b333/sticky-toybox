@@ -9,6 +9,7 @@
 #include <cstring>
 #include <utility>
 #include <vector>
+#include <functional>
 
 #include "appvis.h"
 #include "board_pins.h"
@@ -17,25 +18,99 @@
 #include "game2048.h"
 #include "service_ui.h"
 #include "tour.h"
+#include "lock_faces.h"
+#include "quick_open.h"
 #include "welcome.h"
 #include "sticky_host.h"
+#include "sleep_grey.h"
 #include "toybox.h"
+#include "tools/tool_calendar.h"
+#include "tools/tool_focus.h"
 #include "settings.h"
+#include "home_style.h"
+
+// The harness's stand-in for the firmware's ota::Device (src/ota.cpp): scripted
+// answers, so every screen of Settings > Update & about can be drawn and every
+// button's route checked without a radio.
+struct FakeOta : ota::Device {
+  ota::Err checkErr = ota::Err::Ok, installErr = ota::Err::Ok;
+  ota::Check result;
+  ota::Lan lanScript, lanNow;
+  int installs = 0, restarts = 0, checks = 0;
+  bool lanUp = false;
+  char rolled[ota::VER_MAX] = {};
+  const char* version() override { return "v2.0.0-beta.1-4-gab89111"; }
+  const char* slot() override { return "ota_0"; }
+  uint32_t slotBytes() override { return 0x2f0000; }
+  ota::Err check(ota::Check& out) override {
+    checks++;
+    out = result;
+    return checkErr;
+  }
+  ota::Err install(const ota::Check& c, ota::Progress p, void* ctx) override {
+    installs++;
+    if (p && c.needBase) p(ctx, 1, c.remote.base.bytes, c.remote.base.bytes);
+    if (p && c.needApp) {
+      p(ctx, 0, c.remote.app.bytes / 2, c.remote.app.bytes);
+      p(ctx, 0, c.remote.app.bytes, c.remote.app.bytes);
+    }
+    return installErr;
+  }
+  void restart() override { restarts++; }
+  bool lanStart() override {
+    lanUp = true;
+    lanNow = lanScript;
+    return lanNow.phase != ota::Lan::Failed;
+  }
+  void lanLoop() override {}
+  void lanStop() override {
+    lanUp = false;
+    lanNow.phase = ota::Lan::Off;
+  }
+  const ota::Lan& lan() const override { return lanNow; }
+  bool takeRollbackNotice(char* v, size_t n) override {
+    if (!rolled[0]) return false;
+    snprintf(v, n, "%s", rolled);
+    rolled[0] = 0;
+    return true;
+  }
+  // FROM SD CARD: a scripted card.
+  ota::Card cardScript;
+  ota::Err cardErr = ota::Err::Ok;
+  int cardScans = 0, cardInstalls = 0;
+  void cardScan(ota::Card& out) override {
+    cardScans++;
+    out = cardScript;
+  }
+  ota::Err cardInstall(const ota::Card& c, ota::Progress p, void* ctx) override {
+    cardInstalls++;
+    for (int i = 1; i <= ota::CARD_FILES; i++) {
+      const ota::CardFile& f = c.files[i % ota::CARD_FILES];
+      if (f.found && p) p(ctx, (uint8_t)(i % ota::CARD_FILES), f.bytes / 2, f.bytes);
+    }
+    return cardErr;
+  }
+};
+static FakeOta g_fakeOta;
 #include "bmp_gray.h"
 #include "cardfonts.h"
 #include "tools/cpfont_prep.h"
+#include "tools/thai_shape.h"
+#include "tools/thai_words.h"
 #include "tools/cpfont.h"
 #include "tools/lock_image.h"
 #include "tools/lockscreen.h"
-#include "nonogram.h"
+#include "mines.h"
 #include "tools/note_store.h"
-#include "tools/tool_book.h"
 #include "tools/tool_dice.h"
+#include "tools/tool_coin.h"
 #include "tools/bookmarks.h"
+#include "tools/book_store.h"
+#include "tools/epub/epub_art.h"
+#include <string>
 #include "tools/reader_menu.h"
 #include "tools/tool_epub.h"
 #include "tools/epub/epubcore.h"
-#include "tools/epub/koreader_sdr.h"
 #include "tools/recents.h"
 #include "tools/book_thumbs.h"
 #include "tools/epub/epub_png.h"
@@ -49,11 +124,41 @@
 #include "tools/tool_timer.h"
 #include "tools/tool_sea.h"
 #include "tools/tool_sudoku.h"
+#include "tools/tool_blackjack.h"
+#include "tools/tool_code.h"
+#include "tools/tool_fourrow.h"
+#include "tools/tool_hanoi.h"
+#include "tools/tool_hilo.h"
+#include "tools/tool_memory.h"
+#include "tools/tool_climate.h"
+#include "tools/tool_worldclock.h"
+#include "tools/charge_dash.h"
+#include "tools/tool_level.h"
 #include "touch.h"
 #include "tools/help.h"
 #include "tools/decor.h"
+
+// Where a book's position lives since v2: its own folder.
+static const char* posOf(const char* book) {
+  static char p[bstore::PATH_CAP];
+  bstore::file(book, "position.bin", p, sizeof(p));
+  return p;
+}
 #include "wordle.h"
 #include "xo.h"
+
+// TOYBOX_FACE=1 (the Prompt sweep): checks that read labels by their pixels
+// are written for Noto, so a miss is counted, not fatal -- the sweep is for
+// the overflow report at the end.
+static int g_faceSoftFails = 0;
+[[maybe_unused]] static void sweepAbort() {
+  if (getenv("TOYBOX_FACE")) {
+    g_faceSoftFails++;
+    return;
+  }
+  std::abort();
+}
+#define abort() sweepAbort()
 
 // --- Mock Epd implementation --------------------------------------------------
 Epd epd;
@@ -83,6 +188,8 @@ static bool g_dumpEnabled = true;
 // stale the moment a layout moves, and a guard that silently taps empty panel
 // reports the wrong screen rather than a failure.
 static void tapRect(const TRect& r);
+static void tapAct(int act);
+static bool g_keepWifiPrompt = false;  // d37: a shot of the popup wants it left up
 
 #ifdef TOYBOX_CP_FONTS
 // The CrossPoint pass renders every screen with the reader's own faces, which
@@ -102,8 +209,12 @@ bool Epd::begin() {
   _panelOk = true;  // the fake panel is always listening
   return true;
 }
-void Epd::clear(bool white) { memset(_fb, white ? 0xFF : 0x00, EPD_BUF_SIZE); }
+void Epd::clear(bool white) {
+  memset(_fb, white ? 0xFF : 0x00, EPD_BUF_SIZE);
+  gfx::boxReset();
+}
 void Epd::dim(uint8_t level) {
+  gfx::boxReset();  // what was there is now the faded page behind
   // A set bit is white, so this takes ink away and leaves the rest as it was.
   // The steps are how much survives: everything, three quarters, a half, a
   // quarter. Which one suits is taste -- a picture wants the page faint behind
@@ -123,7 +234,31 @@ void Epd::dim(uint8_t level) {
 }
 // No grey waveform on a PC: the reader falls back to its 1-bit dither, which
 // is also the only rendering a .pgm can hold.
-bool Epd::displayGrey2bpp(const uint8_t*) { return false; }
+static bool g_hostGrey = false;  // d47: a guard turns the grey path on to look at it
+static int g_greyCount = 0;
+bool Epd::displayGrey2bpp(const uint8_t* packed) {
+  if (!g_hostGrey || !packed) return false;
+  g_greyCount++;
+  if (g_dumpEnabled) {
+    g_screenPainted = true;
+    char name[128];
+    snprintf(name, sizeof(name), "preview_%02d_%s.pgm", g_dumpCounter++, g_dumpName);
+    FILE* f = fopen(name, "wb");
+    fprintf(f, "P5\n%d %d\n255\n", PANEL_W, PANEL_H);
+    // Back from the logical page to the panel's frame, as dumpFrame writes.
+    static uint8_t img[PANEL_W * PANEL_H];
+    for (int y = 0; y < 800; y++)
+      for (int x = 0; x < 480; x++) {
+        int px, py;
+        epdMapPixel(0, panelFlipX(), panelFlipY(), x, y, px, py);
+        img[py * PANEL_W + px] = (uint8_t)(((packed[(size_t)y * 120 + (x >> 2)] >> (6 - 2 * (x & 3))) & 3) * 85);
+      }
+    fwrite(img, 1, sizeof(img), f);
+    fclose(f);
+    printf("wrote %s\n", name);
+  }
+  return true;
+}
 void Epd::drawPixel(int x, int y, uint8_t color) {
   // Not a copy of the device mapping -- the same function. See epd.h.
   if (x < 0 || y < 0 || x >= logicalW() || y >= logicalH()) return;
@@ -137,8 +272,39 @@ void Epd::drawPixel(int x, int y, uint8_t color) {
     *p &= ~mask;
 }
 void Epd::fillRect(int x, int y, int w, int h, uint8_t color) {
+  if (w > 8 && h > 8) gfx::boxCover(x, y, w, h);
   for (int yy = y; yy < y + h; yy++)
     for (int xx = x; xx < x + w; xx++) drawPixel(xx, yy, color);
+}
+// The device's own fast path, line for line, so checkInkBits below tests the
+// code that ships against the pixel-at-a-time draw it replaced.
+void Epd::inkBits(const uint8_t* bits, int w, int h) {
+  if (w > logicalW()) w = logicalW() & ~7;
+  if (h > logicalH()) h = logicalH();
+  const int stride = w / 8;
+  int px0, py0, px1, py1, px2, py2;
+  epdMapPixel(rotation(), panelFlipX(), panelFlipY(), 0, 0, px0, py0);
+  epdMapPixel(rotation(), panelFlipX(), panelFlipY(), 1, 0, px1, py1);
+  epdMapPixel(rotation(), panelFlipX(), panelFlipY(), 0, 1, px2, py2);
+  const int dxX = px1 - px0, dyX = py1 - py0;
+  const int dxY = px2 - px0, dyY = py2 - py0;
+  for (int y = 0; y < h; y++) {
+    const uint8_t* row = bits + (size_t)y * stride;
+    int px = px0 + dxY * y, py = py0 + dyY * y;
+    for (int xb = 0; xb < stride; xb++) {
+      const uint8_t v = row[xb];
+      if (v == 0xFF) {
+        px += 8 * dxX;
+        py += 8 * dyX;
+        continue;
+      }
+      for (int k = 0; k < 8; k++) {
+        if (!(v & (0x80 >> k))) _fb[(uint32_t)py * EPD_WB + (px >> 3)] &= ~(0x80 >> (px & 7));
+        px += dxX;
+        py += dyX;
+      }
+    }
+  }
 }
 void Epd::drawRect(int x, int y, int w, int h, uint8_t color, int t) {
   fillRect(x, y, w, t, color);
@@ -191,8 +357,33 @@ void Epd::drawCircle(int cx, int cy, int r, uint8_t color, int thickness) {
 // the page it leads to lies down.
 static int* g_rotWatch = nullptr;
 
+// Layout audit (30 Nov): strings drawn over each other in the frame about to
+// be written, listed with the frame's name at the end of the run.
+static FILE* g_audit = nullptr;
+static void auditFrame(const char* name) {
+  if (!g_audit) g_audit = fopen(getenv("TOYBOX_FACE") ? "audit_prompt.txt" : "audit_noto.txt", "w");
+  for (int i = 0; i < gfx::g_boxN; i++)
+    for (int j = i + 1; j < gfx::g_boxN; j++) {
+      const gfx::TextBox &a = gfx::g_boxes[i], &b = gfx::g_boxes[j];
+      const int ix = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x);
+      const int iy = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
+      if (ix <= 2 || iy <= 4) continue;
+      if (a.x == b.x && a.y == b.y && strcmp(a.s, b.s) == 0) continue;  // drawn twice, same place
+      const int small = std::min(a.w * a.h, b.w * b.h);
+      if (ix * iy * 10 < small) continue;  // a corner kiss, not a collision
+      fprintf(g_audit, "OVERLAP %s | \"%s\" (%d,%d %dx%d) x \"%s\" (%d,%d %dx%d)\n", name, a.s, a.x, a.y, a.w,
+              a.h, b.s, b.x, b.y, b.w, b.h);
+    }
+  fflush(g_audit);
+}
+static void clipHook(const char* s, int maxW) {
+  if (!g_audit) g_audit = fopen(getenv("TOYBOX_FACE") ? "audit_prompt.txt" : "audit_noto.txt", "w");
+  fprintf(g_audit, "CLIP %s | \"%.60s\" in %d\n", g_dumpName, s, maxW);
+}
+
 static void dumpFrame(const uint8_t* fb) {
   if (!g_dumpEnabled) return;
+  auditFrame(g_dumpName);
   g_screenPainted = true;
   char name[128];
   snprintf(name, sizeof(name), "preview_%02d_%s.pgm", g_dumpCounter++, g_dumpName);
@@ -223,6 +414,12 @@ void Epd::displayFull() {
 void Epd::displayPartial() {
   g_paintCount++;
   g_partialCount++;
+  // The loading screen is a partial now (the open ends in a full anyway), so
+  // the first-paint watch has to see partials too.
+  if (g_rotWatch) {
+    *g_rotWatch = rotation();
+    g_rotWatch = nullptr;
+  }
   dumpFrame(_fb);
 }
 void Epd::deepSleep() {}
@@ -242,6 +439,8 @@ void tap() {}
 void confirm() { g_confirms++; }
 void error() {}
 void win() {}
+void chime() {}
+void chimeSlow() {}
 }  // namespace buzzer
 
 Touch touch;
@@ -275,11 +474,18 @@ static void hostLockInfo(lock::Info& i) {
 // the centred block -- so the two can disagree loudly rather than quietly.
 static void checkHubRouting(const char* label) {
   struct Want { bool game; int idx; };
-  struct Grp { Want items[6]; int n; };
+  struct Grp { Want items[16]; int n; };
   const Grp ALL[3] = {
-      {{{true, 0}, {true, 1}, {true, 2}, {true, 3}, {false, 7}, {false, 8}}, 6},
-      {{{false, 0}, {false, 1}, {false, 3}, {false, 4}, {false, 2}, {false, 11}}, 6},
-      {{{false, 9}, {false, 10}, {false, 5}, {false, 6}}, 4},
+      // C5: PLAY is fourteen -- nine on the first page, five on the second
+      // (Coin and Dice came over from UTILITY).
+      {{{true, 0}, {true, 1}, {true, 2}, {true, 3}, {false, 7}, {false, 8}, {false, 14},
+        {false, 15}, {false, 16}, {false, 17}, {false, 18}, {false, 19}, {false, 0},
+        {false, 1}},
+       14},
+      {{{false, 3}, {false, 4}, {false, 2}, {false, 11}, {false, 12}, {false, 13}, {false, 20},
+        {false, 21}, {false, 22}},  // d38: World clock
+       9},
+      {{{false, 10}, {false, 5}, {false, 6}}, 3},  // 9 was the manga reader (removed in v2)
   };
   // The Study drawer wears the recently-read strip once any book has been
   // opened; its tiles are then top-anchored rather than centred.
@@ -315,7 +521,7 @@ static void checkHubRouting(const char* label) {
     const bool ok = toybox.hostInApp() && toybox.hostIsGame() == w.game &&
                     toybox.hostIdx() == w.idx;
     if (!ok) {
-      printf("HUB ROUTING FAIL group %d item %d (%s) at (%d,%d)\n", gi, ii, what, x, y);
+      printf("HUB ROUTING FAIL group %d item %d (%s) at (%d,%d) inApp %d game %d idx %d want %d\n", gi, ii, what, x, y, toybox.hostInApp(), toybox.hostIsGame(), toybox.hostIdx(), w.idx);
       abort();
     }
     toybox.goHub();  // back to the folder page the app was opened from
@@ -350,32 +556,39 @@ static void checkHubRouting(const char* label) {
     const int cells = G[gi].n + (hasAdd ? 1 : 0);
     if (cells == 0) continue;
 
-    // The drawer's grid, mirrored from hub.cpp: two columns, centred block --
-    // except Study with recents, whose block pins to the top for the strip.
-    const bool strip = gi == 2 && recentsN > 0 && cells <= 4;
-    const int rows = (cells + 1) / 2;
-    int y0 = strip ? hubui::FOLDER_TOP
-                   : hubui::FOLDER_TOP +
-                         ((hubui::FOLDER_BOTTOM - hubui::FOLDER_TOP) - rows * hubui::ROW_STEP) / 2;
-    if (y0 < hubui::FOLDER_TOP) y0 = hubui::FOLDER_TOP;
+    // The drawer's grid (v2): three columns hanging from the bar, touch by
+    // column slice and row -- hubui's cell helpers are the authority.
+    // Nine tiles to a page; past that the header's ">" turns to the next
+    // (hub.cpp fpageNextRect), and the drawer keeps its page across an app.
+    constexpr int PER = 9;
+    const int lastPageCells = cells - ((cells - 1) / PER) * PER;
+    const int rows = (lastPageCells + hubui::COLS - 1) / hubui::COLS;
+    const int y0 = hubui::FOLDER_TOP;
     for (int ii = 0; ii < G[gi].n; ii++) {
-      const int col = ii % 2, row = ii / 2;
-      const int cx = EPD_W / 4 + col * (EPD_W / 2);
-      const int rowTop = y0 + row * hubui::ROW_STEP;
+      if (ii > 0 && ii % PER == 0) {
+        toybox.onTap(EPD_W - 24 - 75, hubui::FOLDER_TOP + 3 * hubui::ROW_STEP + 12 + 38);  // ">"
+        if (toybox.hostInApp() || toybox.hostInSettings()) {
+          printf("HUB ROUTING FAIL: the page arrow in drawer %d opened something\n", gi);
+          abort();
+        }
+      }
+      const int slot = ii % PER;
+      const int col = hubui::cellCol(slot);
+      const int cx = hubui::cellCx(slot);
+      const int rowTop = hubui::cellTop(slot);
       const Want& w = G[gi].items[ii];
-      routesTo(cx, rowTop + hubui::TILE / 2, w, "centre", gi, ii);
+      routesTo(cx, rowTop + hubui::ROW_STEP / 2, w, "centre", gi, ii);
       routesTo(cx, rowTop + 1, w, "top edge", gi, ii);
       routesTo(cx, rowTop + hubui::ROW_STEP - 2, w, "bottom edge", gi, ii);
-      routesTo(col == 0 ? 1 : EPD_W / 2 + 1, rowTop + hubui::TILE / 2, w, "left edge", gi, ii);
-      routesTo(col == 0 ? EPD_W / 2 - 2 : EPD_W - 2, rowTop + hubui::TILE / 2, w, "right edge",
-               gi, ii);
+      routesTo(col * hubui::CELL_W + 1, rowTop + hubui::ROW_STEP / 2, w, "left edge", gi, ii);
+      routesTo((col + 1) * hubui::CELL_W - 2, rowTop + hubui::ROW_STEP / 2, w, "right edge", gi,
+               ii);
     }
     if (hasAdd) {
       // The ghost cell itself: it must open settings, and leaving settings
       // must come back to the hub with the drawer still selected.
-      const int col = G[gi].n % 2, row = G[gi].n / 2;
-      toybox.onTap(EPD_W / 4 + col * (EPD_W / 2),
-                   y0 + row * hubui::ROW_STEP + hubui::TILE / 2);
+      if (G[gi].n > 0 && G[gi].n % PER == 0) toybox.onTap(EPD_W - 24 - 75, hubui::FOLDER_TOP + 3 * hubui::ROW_STEP + 12 + 38);
+      toybox.onTap(hubui::cellCx(G[gi].n % PER), hubui::cellTop(G[gi].n % PER) + hubui::ROW_STEP / 2);
       if (!toybox.hostInSettings()) {
         printf("HUB ROUTING FAIL: + add in drawer %d did not open settings\n", gi);
         abort();
@@ -386,11 +599,16 @@ static void checkHubRouting(const char* label) {
         abort();
       }
     }
-    // An odd count leaves the last right-hand cell empty; nothing may open.
-    if (cells % 2 == 1) {
-      toybox.onTap(3 * EPD_W / 4, y0 + (rows - 1) * hubui::ROW_STEP + hubui::TILE / 2);
+    // A short last row leaves empty slices; nothing may open there.
+    if (cells % hubui::COLS != 0) {
+      // d38: on the drawer's last page (UTILITY's nine and "+ add" make two).
+      toybox.goHub();
+      toybox.hostHub().openFolder(gi);
+      toybox.hostHub().folderPageStep((cells - 1) / PER);
+      toybox.onTap(hubui::cellCx(cells % PER), hubui::cellTop(cells % PER) + hubui::ROW_STEP / 2);
       if (toybox.hostInApp() || toybox.hostInSettings()) {
-        printf("HUB ROUTING FAIL: empty cell in folder %d opened something\n", gi);
+        printf("HUB ROUTING FAIL: empty cell in folder %d opened something (shown %d, cells %d, page %d, app %d, settings %d)\n", gi,
+               G[gi].n, cells, toybox.hostHub().folderPage(), toybox.hostIdx(), toybox.hostInSettings());
         abort();
       }
     }
@@ -631,7 +849,7 @@ static void checkCardFace() {
   {
     epd.clear(true);
     gfx::cardFaceClear(false);
-    gfx::drawText(20, 40, "The baked face, DejaVu Sans", 18, 0);
+    gfx::drawText(20, 40, "The baked face, Noto Sans", 18, 0);
     gfx::drawText(20, 70, kLine, 18, 0);
     gfx::drawText(20, 100, kThai, 18, 0);
     uint8_t* again = (uint8_t*)malloc(blob.size());
@@ -675,10 +893,12 @@ namespace prepfix {
 struct Range {
   uint32_t first, last;
 };
-// Latin capitals (kept), Cyrillic (dropped), an em dash from the punctuation
-// block (kept), and a smiling face from the emoji block (dropped).
-static const Range kRanges[4] = {{0x20, 0x7E}, {0x400, 0x44F}, {0x2014, 0x2014},
-                                 {0x1F600, 0x1F600}};
+// Latin capitals (kept), Cyrillic (dropped), Thai (kept), an em dash from the
+// punctuation block (kept), a smiling face from the emoji block (dropped), and
+// the shifted Thai mark forms a Thai face keeps in the Private Use Area (kept;
+// last, so a face can be built without them).
+static const Range kRanges[6] = {{0x20, 0x7E},     {0x400, 0x44F},     {0xE01, 0xE5B},
+                                 {0x2014, 0x2014}, {0x1F600, 0x1F600}, {0xF700, 0xF71A}};
 
 // Four pixels square, so a glyph is exactly four bytes at 2 bits a pixel, and
 // its ink is derived from its codepoint -- which is what makes "the prepared
@@ -691,9 +911,10 @@ static void put32(std::vector<uint8_t>& v, size_t at, uint32_t x) { memcpy(&v[at
 static void put16(std::vector<uint8_t>& v, size_t at, uint16_t x) { memcpy(&v[at], &x, 2); }
 
 // A .cpfont with all four cuts, three of which should survive.
-static std::vector<uint8_t> build(uint8_t advanceY) {
+static std::vector<uint8_t> build(uint8_t advanceY, bool thaiForms = true) {
+  const int nRanges = thaiForms ? 6 : 5;
   uint32_t nGlyphs = 0;
-  for (const Range& r : kRanges) nGlyphs += r.last - r.first + 1;
+  for (int k = 0; k < nRanges; k++) nGlyphs += kRanges[k].last - kRanges[k].first + 1;
   const int kCuts = 4;
   std::vector<uint8_t> v(32 + kCuts * 32, 0);
   memcpy(v.data(), "CPFONT\0\0", 8);
@@ -702,7 +923,7 @@ static std::vector<uint8_t> build(uint8_t advanceY) {
   for (int c = 0; c < kCuts; c++) {
     const size_t at = v.size();
     // intervals
-    for (uint32_t gi = 0, k = 0; k < 4; k++) {
+    for (uint32_t gi = 0, k = 0; k < (uint32_t)nRanges; k++) {
       v.resize(v.size() + 12);
       put32(v, v.size() - 12, kRanges[k].first);
       put32(v, v.size() - 8, kRanges[k].last);
@@ -711,8 +932,8 @@ static std::vector<uint8_t> build(uint8_t advanceY) {
     }
     // glyphs
     uint32_t off = 0;
-    for (const Range& r : kRanges)
-      for (uint32_t cp = r.first; cp <= r.last; cp++) {
+    for (int k = 0; k < nRanges; k++)
+      for (uint32_t cp = kRanges[k].first; cp <= kRanges[k].last; cp++) {
         v.resize(v.size() + 16, 0);
         uint8_t* g = &v[v.size() - 16];
         g[0] = 4;  // w
@@ -725,15 +946,15 @@ static std::vector<uint8_t> build(uint8_t advanceY) {
         off += 4;
       }
     // bitmaps
-    for (const Range& r : kRanges)
-      for (uint32_t cp = r.first; cp <= r.last; cp++) {
+    for (int k = 0; k < nRanges; k++)
+      for (uint32_t cp = kRanges[k].first; cp <= kRanges[k].last; cp++) {
         uint8_t b[4];
         glyphBits(cp + c, b);
         v.insert(v.end(), b, b + 4);
       }
     uint8_t* t = &v[32 + (size_t)c * 32];
     t[0] = (uint8_t)c;  // cut id: 0 regular, 1 bold, 2 italic, 3 bold-italic
-    put32(v, 32 + (size_t)c * 32 + 4, 4);
+    put32(v, 32 + (size_t)c * 32 + 4, (uint32_t)nRanges);
     put32(v, 32 + (size_t)c * 32 + 8, nGlyphs);
     t[12] = advanceY;
     put16(v, 32 + (size_t)c * 32 + 13, 20);  // ascender
@@ -769,16 +990,18 @@ static void checkPreparedFonts() {
     abort();
   }
   // What a book is set in stays; what it is not, goes. A dropped codepoint is
-  // not a hole -- the baked tables answer for it, the way they already do for
-  // Thai under every Latin pack.
+  // not a hole -- the baked tables answer for it, the way they do for Thai
+  // under a Latin-only pack. Thai itself, and its shifted mark forms, stay.
   struct {
     uint32_t cp;
     bool keep;
     const char* what;
-  } want[4] = {{0x41, true, "capital A"},
+  } want[6] = {{0x41, true, "capital A"},
                {0x2014, true, "an em dash"},
                {0x410, false, "Cyrillic A"},
-               {0x1F600, false, "an emoji"}};
+               {0x1F600, false, "an emoji"},
+               {0xE01, true, "Thai ko kai"},
+               {0xF70A, true, "a lowered Thai tone mark"}};
   for (int c = 0; c < g.styles(); c++) {
     const cpfont::Style& gs = g.style(c);
     const cpfont::Style& fs = f.style(f.find(gs.cut));
@@ -960,6 +1183,453 @@ static void checkCardBaseline() {
          mid, inkT - top, inkB - top);
 }
 
+// --- Thai lines in the reader -------------------------------------------------
+// Thai has no spaces between words, so a sentence reaches the reader as one
+// long run. It used to be cut into 96-byte pieces with a space put back
+// between them -- mid-syllable, sometimes leaving a tone mark to start a line
+// -- and a run that did not fit beside a line jumped whole to the next one.
+// Now: pieces join with no space, cuts fall only where a line may break, and a
+// run fills its line. Read through the real reader, from a real book.
+static const char* const kThaiCh2[] = {
+    "เรื่องสั้นสำหรับทดสอบ",
+    "คืนนั้นฝนตกปรอยๆ ตั้งแต่หัวค่ำ น้องเล็กนั่งอยู่ริมหน้าต่าง ถือเครื่องอ่านหนังสือเครื่องเล็กไว้ในมือ หน้าจอสีเทาอ่อนสะท้อนแสงไฟจากโคมข้างเตียง ตัวหนังสือคมชัดเหมือนพิมพ์ลงบนกระดาษจริงๆ",
+    "เธอเลื่อนหน้าไปเรื่อยๆ อ่านเรื่องของนักเดินทางคนหนึ่งที่ข้ามภูเขาฝ้ายขาวไปยังหมู่บ้านริมฝั่งน้ำ ที่นั่นมีชาวบ้านปลูกข้าว ทอผ้า และเลี้ยงปลาในบ่อหลังบ้าน ทุกเช้าจะมีเสียงไก่ขันปลุกให้ตื่นก่อนฟ้าสาง",
+    "“พรุ่งนี้ไปตลาดกันไหม” พี่ชายถามจากอีกห้อง น้องเล็กตอบว่า “ไปสิ แต่ขออ่านให้จบบทนี้ก่อนนะ” แล้วก็ก้มหน้าอ่านต่อจนดึก ลืมไปเลยว่าน้ำชาในแก้วเย็นชืดไปนานแล้ว",
+    "เมื่อถึงหน้าสุดท้ายของบท เธอปิดเครื่องอย่างระมัดระวัง วางไว้ข้างหมอน แล้วหลับไปพร้อมกับภาพของหมู่บ้านริมน้ำที่ยังลอยอยู่ในความคิด",
+    "บรรทัดนี้ยาวเป็นพิเศษเพื่อทดสอบการตัดคำภาษาไทยซึ่งไม่มีช่องว่างระหว่างคำและต้องตัดบรรทัดให้ถูกตำแหน่งโดยไม่แยกสระหรือวรรณยุกต์ออกจากพยัญชนะของมันเลยแม้แต่ตัวเดียว",
+};
+
+static std::string noSpaces(const std::string& s) {
+  std::string o;
+  for (char ch : s)
+    if (ch != ' ') o += ch;
+  return o;
+}
+
+static void checkThaiLines() {
+  std::vector<uint8_t> book;
+  {
+    const char* tries[] = {"fixtures/thai_lines.epub", "test/host/fixtures/thai_lines.epub"};
+    for (const char* t : tries) {
+      FILE* f = fopen(t, "rb");
+      if (!f) continue;
+      fseek(f, 0, SEEK_END);
+      book.resize((size_t)ftell(f));
+      fseek(f, 0, SEEK_SET);
+      if (fread(book.data(), 1, book.size(), f) != book.size()) book.clear();
+      fclose(f);
+      break;
+    }
+  }
+  if (book.empty()) {
+    printf("THAI LINES FAIL: fixtures/thai_lines.epub not found (run from test/host)\n");
+    abort();
+  }
+  const char* path = "/books/thai-lines.epub";
+  sdcard::hostPutCardFile(path, book.data(), (int)book.size());
+  sdcard::hostAddBook(path);
+  toybox.goHub();
+  toybox.hostHub().goHome();
+  toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);  // STUDY
+  {
+    recents::Entry rr[recents::MAX];
+    const bool strip = recents::list(stickyHost.prefs(), rr) > 0;
+    (void)strip;
+    toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);
+  }
+  if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0) {
+    printf("THAI LINES FAIL: the EPUB app did not open\n");
+    abort();
+  }
+  auto* et = static_cast<EpubTool*>(toybox.hostActive());
+  int idx = -1;
+  for (int i = 0; i < et->hostBookCount(); i++) {
+    char f[160];
+    et->hostFile(i, f, sizeof(f));
+    if (strstr(f, "thai-lines.epub")) idx = i;
+  }
+  if (idx < 0) {
+    printf("THAI LINES FAIL: the planted book is not on the shelf\n");
+    abort();
+  }
+  // The word list itself, on the owner's sentence: every word whole.
+  {
+    const char* s = "อ่านเรื่องของนักเดินทางคนหนึ่งที่ข้ามภูเขา";
+    const char* want = "อ่าน|เรื่อง|ของ|นัก|เดิน|ทาง|คน|หนึ่ง|ที่|ข้าม|ภูเขา";
+    uint8_t ok[epubc::WORD_CAP + 1];
+    thaiwords::breaks(s, ok);
+    std::string got;
+    for (int b = 0; s[b]; b++) {
+      if (b && ok[b]) got += '|';
+      got += s[b];
+    }
+    if (got != want) {
+      printf("THAI LINES FAIL: the words came out as %s\n", got.c_str());
+      abort();
+    }
+  }
+  et->hostOpen(idx);
+  int sizes = 0, lines = 0;
+  for (uint8_t size = 0; size < 3; size++, sizes++) {
+    et->hostSetStyle(size);
+    et->hostGoto(1, 0);
+    std::string all;
+    std::vector<size_t> seams;  // where one line ends and the next begins, in `all`
+    int spaces = 0;
+    for (int page = 0; page < 20; page++) {
+      for (int i = 0; i < et->hostLineCount(); i++, lines++) {
+        const char* t = et->hostLine(i);
+        const char* p = t;
+        const uint32_t first = uni::next(p);
+        if (uni::thaiMark(first) || uni::thaiNoLineStart(first)) {
+          printf("THAI LINES FAIL: size %d, a line starts with U+%04X: '%s'\n", size, first, t);
+          abort();
+        }
+        uint32_t last = 0;
+        for (p = t; *p;) last = uni::next(p);
+        if (uni::thaiLeading(last)) {
+          printf("THAI LINES FAIL: size %d, a line ends on leading vowel U+%04X: '%s'\n", size,
+                 last, t);
+          abort();
+        }
+        for (p = t; *p; p++) spaces += *p == ' ';
+        if (!all.empty()) seams.push_back(all.size());
+        all += t;
+      }
+      const int sp = et->hostSpine(), pg = et->hostPage();
+      toybox.onButton(SideBtn::Down);
+      if (et->hostSpine() != sp || et->hostPage() == pg) break;
+    }
+    // Nothing lost, nothing doubled, and no space the book did not have.
+    std::string want;
+    int wantSpaces = 0;
+    for (const char* para : kThaiCh2) {
+      want += para;
+      for (const char* p = para; *p; p++) wantSpaces += *p == ' ';
+    }
+    if (noSpaces(all) != noSpaces(want)) {
+      printf("THAI LINES FAIL: size %d, the chapter read back differently:\n  %s\n", size,
+             all.c_str());
+      abort();
+    }
+    // And no word torn across two lines -- the ones the owner saw split.
+    const char* whole[] = {"คน", "ของ", "บ่อ", "นั่น", "หนึ่ง", "ริม", "ระหว่าง", "หนังสือ",
+                           "เครื่อง", "ระมัดระวัง", "ภูเขา", "หมู่บ้าน", "เล็ก", "โคม", "จริงๆ"};
+    for (const char* wd : whole)
+      for (size_t at = all.find(wd); at != std::string::npos; at = all.find(wd, at + 1))
+        for (size_t seam : seams)
+          if (seam > at && seam < at + strlen(wd)) {
+            printf("THAI LINES FAIL: size %d, '%s' is split across two lines\n", size, wd);
+            abort();
+          }
+    if (spaces > wantSpaces) {
+      printf("THAI LINES FAIL: size %d, %d spaces on the page, the book has %d\n", size, spaces,
+             wantSpaces);
+      abort();
+    }
+  }
+  toybox.goHub();
+  sdcard::hostClearBooks();
+  printf("thai lines ok (%d sizes, %d lines, words whole, no mark starts a line, no space added)\n", sizes,
+         lines);
+}
+
+// --- small decorations are not pages ------------------------------------------
+// Owner, 24 Nov: a 30x34 scene-break ornament filled a page of its own. The
+// fixture has the book's two ornaments (30x34, 58x57), a thin divider rule
+// and one real illustration; only the illustration may become a page, and
+// every word of the chapter still has to be there.
+static void checkDecorations() {
+  std::vector<uint8_t> book;
+  {
+    const char* tries[] = {"fixtures/decor.epub", "test/host/fixtures/decor.epub"};
+    for (const char* t : tries) {
+      FILE* f = fopen(t, "rb");
+      if (!f) continue;
+      fseek(f, 0, SEEK_END);
+      book.resize((size_t)ftell(f));
+      fseek(f, 0, SEEK_SET);
+      if (fread(book.data(), 1, book.size(), f) != book.size()) book.clear();
+      fclose(f);
+      break;
+    }
+  }
+  if (book.empty()) {
+    printf("DECOR FAIL: fixtures/decor.epub not found (run from test/host)\n");
+    abort();
+  }
+  if (!epubart::isDecoration(30, 34) || !epubart::isDecoration(58, 57) || !epubart::isDecoration(600, 20) ||
+      epubart::isDecoration(1800, 651) || epubart::isDecoration(600, 900) || epubart::isDecoration(120, 90)) {
+    printf("DECOR FAIL: the size rule is wrong\n");
+    abort();
+  }
+  const char* path = "/books/decor.epub";
+  sdcard::hostPutCardFile(path, book.data(), (int)book.size());
+  sdcard::hostAddBook(path);
+  toybox.goHub();
+  toybox.hostHub().goHome();
+  toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);  // STUDY
+  toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);
+  if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0) {
+    printf("DECOR FAIL: the EPUB app did not open\n");
+    abort();
+  }
+  auto* et = static_cast<EpubTool*>(toybox.hostActive());
+  int idx = -1;
+  for (int i = 0; i < et->hostBookCount(); i++) {
+    char f[160];
+    et->hostFile(i, f, sizeof(f));
+    if (strstr(f, "decor.epub")) idx = i;
+  }
+  if (idx < 0) {
+    printf("DECOR FAIL: the planted book is not on the shelf\n");
+    abort();
+  }
+  et->hostOpen(idx);
+  if (et->hostArtParts("OEBPS/Images/pic.jpg") != 1) {
+    printf("DECOR FAIL: the illustration was not prepared (%d)\n", et->hostArtParts("OEBPS/Images/pic.jpg"));
+    abort();
+  }
+  et->hostGoto(0, 0);
+  int picPages = 0, decorPages = 0, words = 0;
+  for (int page = 0; page < 40; page++) {
+    const char* im = et->hostPageImage();
+    if (im && im[0]) {
+      if (strstr(im, "pic.jpg")) picPages++;
+      else decorPages++;
+    }
+    for (int i = 0; i < et->hostLineCount(); i++)
+      for (const char* p = et->hostLine(i); *p; p++) words += *p == ' ';
+    if (page == 1) {
+      g_dumpEnabled = true;
+      setScreen("tool_epub_decor_gap");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+    }
+    const int sp = et->hostSpine(), pg = et->hostPage();
+    toybox.onButton(SideBtn::Down);
+    if (et->hostSpine() != sp || et->hostPage() == pg) break;
+  }
+  if (decorPages || picPages != 1) {
+    printf("DECOR FAIL: %d ornament pages, %d illustration pages (want 0 and 1)\n", decorPages, picPages);
+    abort();
+  }
+  // A book opened before this change: its index has the ornaments as 1-part
+  // pictures and no revision. Opening it again must learn they are
+  // decorations from their headers alone, not prepare everything again.
+  {
+    epubart::Prepared recs[16];
+    bool checked = false;
+    const int n = epubart::indexRead(stickyHost, path, recs, 16, &checked);
+    int dec = 0;
+    for (int i = 0; i < n; i++)
+      if (recs[i].parts == epubart::DECOR) {
+        recs[i].parts = 1;
+        dec++;
+      }
+    if (n != 4 || !checked || dec != 3) {
+      printf("DECOR FAIL: index n=%d checked=%d decorations=%d (want 4, 1, 3)\n", n, checked, dec);
+      abort();
+    }
+    epubart::indexWrite(stickyHost, path, recs, n);
+    char ip[bstore::PATH_CAP];
+    bstore::file(path, "art.idx", ip, sizeof(ip));
+    uint8_t raw[8 + 16 * 9];
+    const int got = stickyHost.sdReadFile(ip, raw, sizeof(raw));
+    raw[5] = 0;  // the old revision
+    stickyHost.sdWriteFileAtomic(ip, raw, got);
+    toybox.goHub();
+    toybox.hostHub().goHome();
+    toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);
+    toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);
+    et = static_cast<EpubTool*>(toybox.hostActive());
+    for (int i = 0; i < et->hostBookCount(); i++) {
+      char f[160];
+      et->hostFile(i, f, sizeof(f));
+      if (strstr(f, "decor.epub")) et->hostOpen(i);
+    }
+    const int nn = epubart::indexRead(stickyHost, path, recs, 16, &checked);
+    dec = 0;
+    for (int i = 0; i < nn; i++) dec += recs[i].parts == epubart::DECOR;
+    if (!checked || dec != 3 || et->hostArtParts("OEBPS/Images/pic.jpg") != 1) {
+      printf("DECOR FAIL: an old index was not upgraded (checked=%d decorations=%d)\n", checked, dec);
+      abort();
+    }
+  }
+  toybox.goHub();
+  sdcard::hostClearBooks();
+  // Optional, never committed: a real book named by TOYBOX_DECOR_BOOK, read
+  // through its first chapters, reporting every picture page it made.
+  if (const char* real = getenv("TOYBOX_DECOR_BOOK")) {
+    FILE* f = fopen(real, "rb");
+    std::vector<uint8_t> rb;
+    if (f) {
+      fseek(f, 0, SEEK_END);
+      rb.resize((size_t)ftell(f));
+      fseek(f, 0, SEEK_SET);
+      if (fread(rb.data(), 1, rb.size(), f) != rb.size()) rb.clear();
+      fclose(f);
+    }
+    sdcard::hostPutCardFile("/books/real.epub", rb.data(), (int)rb.size());
+    sdcard::hostAddBook("/books/real.epub");
+    toybox.goHub();
+    toybox.hostHub().goHome();
+    toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);
+    toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);
+    auto* rt = static_cast<EpubTool*>(toybox.hostActive());
+    for (int i = 0; i < rt->hostBookCount(); i++) {
+      char fn[160];
+      rt->hostFile(i, fn, sizeof(fn));
+      if (strstr(fn, "real.epub")) rt->hostOpen(i);
+    }
+    for (int sp = 0; sp < 12; sp++) {
+      rt->hostGoto(sp, 0);
+      for (int page = 0; page < 80; page++) {
+        const char* im = rt->hostPageImage();
+        if (im && im[0]) printf("  real: spine %d page %d picture %s\n", sp, rt->hostPage(), im);
+        const int s0 = rt->hostSpine(), pg = rt->hostPage();
+        toybox.onButton(SideBtn::Down);
+        if (rt->hostSpine() != s0 || rt->hostPage() == pg) break;
+      }
+    }
+    toybox.goHub();
+    {
+      struct RIO : epubc::IO {
+        int read(uint32_t pos, void* dst, uint32_t n) override {
+          return stickyHost.epubRead(pos, dst, n);
+        }
+        uint32_t size() override { return stickyHost.epubSize(); }
+      } rio;
+      const bool fo = stickyHost.epubOpen("/books/real.epub");
+      epubc::Book bk;
+      const bool bo = fo && bk.open(rio);
+      if (!bo) printf("  real: probe open failed (file %d, book %s)\n", fo, bk.error());
+      if (bo) {
+        const char* names[] = {"OEBPS/Images/Art_sborn.jpg", "OEBPS/Images/Art_sborn1.jpg",
+                               "OEBPS/Images/Art_ch1.jpg", "OEBPS/Images/Art_insert1.jpg"};
+        for (const char* nm : names) {
+          int w = 0, h = 0;
+          const bool ok = epubart::probeSize(bk, nm, w, h);
+          printf("  real: probe %s %d %dx%d decor=%d\n", nm, ok, w, h, epubart::isDecoration(w, h));
+        }
+      }
+    }
+    sdcard::hostClearBooks();
+  }
+  printf("decorations ok (ornaments and the rule stepped over, the illustration kept)\n");
+}
+
+// --- Thai marks in a card face ------------------------------------------------
+// A card face with Thai draws its marks in the face's own shifted forms
+// (U+F700-F71A) where it carries them: left of a tall consonant's tail, down
+// where no upper vowel sits, under ฎ and ฏ, with ญ and ฐ losing their tail
+// over a lower vowel. Each fixture glyph has its own ink, so "drew the form"
+// is checked by drawing the form's codepoint directly and comparing pixels.
+static std::vector<uint8_t> inkOf(const char* s) {
+  epd.clear(true);
+  gfx::drawText(20, 100, s, 24, 0);
+  const uint8_t* fb = epd.fb();
+  return std::vector<uint8_t>(fb, fb + (size_t)EPD_WB * 800);
+}
+
+static void checkThaiCardMarks() {
+  // 1. The rule, without a font.
+  struct {
+    const char* text;
+    uint32_t want[4];
+    const char* what;
+  } rule[] = {
+      {"ป่า", {0x0E1B, 0xF705, 0x0E32}, "tone on bare tall consonant: down and left"},
+      {"ก้", {0x0E01, 0xF70B}, "tone on bare consonant: down"},
+      {"ที่", {0x0E17, 0x0E35, 0x0E48}, "tone over an upper vowel: as it is"},
+      {"ฟื้", {0x0E1F, 0xF704, 0xF714}, "vowel and tone on tall consonant: left"},
+      {"น้ำ", {0x0E19, 0x0E49, 0x0E33}, "tone over sara am: high"},
+      {"ญุ", {0xF70F, 0x0E38}, "yo ying over a lower vowel: no tail"},
+      {"ฐู", {0xF700, 0x0E39}, "tho than over a lower vowel: no tail"},
+      {"ฎุ", {0x0E0E, 0xF718}, "lower vowel under do chada: dropped"},
+      {"ป a่", {0x0E1B, 0x20, 0x61, 0x0E48}, "a mark after Latin: not stacked"},
+  };
+  for (auto& r : rule) {
+    thaishape::State st;
+    uint32_t got[8];
+    int n = 0;
+    for (const char* p = r.text; *p;) {
+      const uint32_t cp = uni::next(p);
+      const char* q = p;
+      const uint32_t nx = *q ? uni::next(q) : 0;
+      uint32_t f[2];
+      const int k = thaishape::forms(st, cp, nx, f);
+      for (int i = 0; i < k && n < 8; i++) got[n++] = f[i];
+    }
+    for (int i = 0; i < n; i++)
+      if (got[i] != r.want[i]) {
+        printf("THAI FAIL: %s -- glyph %d is U+%04X, wanted U+%04X\n", r.what, i, got[i],
+               r.want[i]);
+        abort();
+      }
+  }
+  thaishape::State st;
+  uint32_t f[2];
+  thaishape::forms(st, 0x0E1B, 0x0E33, f);
+  if (thaishape::forms(st, 0x0E33, 0, f) != 2 || f[0] != 0xF711 || f[1] != 0x0E32) {
+    printf("THAI FAIL: sara am on a tall consonant did not split with its ring moved left\n");
+    abort();
+  }
+
+  // 2. Through the panel, in a face that has the forms.
+  std::vector<uint8_t> font = prepfix::build(24, true);
+  uint8_t* blob = (uint8_t*)malloc(font.size());
+  memcpy(blob, font.data(), font.size());
+  if (!gfx::cardFaceSet(24, blob, (uint32_t)font.size(), false, true)) {
+    printf("THAI FAIL: the fixture face would not install\n");
+    abort();
+  }
+  struct {
+    const char* text;
+    const char* asDrawn;
+    const char* what;
+  } pairs[] = {
+      {"ป่า", "ปา", "pa with mai ek"},
+      {"ฟื้น", "ฟน", "fuen"},
+      {"ก้", "ก", "ko with mai tho"},
+      {"ญุ", "ุ", "yo ying with sara u"},
+      {"ปำ", "ปา", "pam"},
+  };
+  for (auto& pr : pairs) {
+    const std::vector<uint8_t> a = inkOf(pr.text), b = inkOf(pr.asDrawn);
+    if (a != b) {
+      printf("THAI FAIL: %s did not draw in the face's shifted forms\n", pr.what);
+      abort();
+    }
+    if (gfx::textWidth(pr.text, 24) != gfx::textWidth(pr.asDrawn, 24)) {
+      printf("THAI FAIL: %s measures %d, draws %d wide\n", pr.what, gfx::textWidth(pr.text, 24),
+             gfx::textWidth(pr.asDrawn, 24));
+      abort();
+    }
+  }
+  gfx::cardFaceClear(false);
+
+  // 3. A face without the forms draws the plain marks -- nothing goes missing.
+  font = prepfix::build(24, false);
+  blob = (uint8_t*)malloc(font.size());
+  memcpy(blob, font.data(), font.size());
+  if (!gfx::cardFaceSet(24, blob, (uint32_t)font.size(), false, true)) {
+    printf("THAI FAIL: the plain fixture face would not install\n");
+    abort();
+  }
+  if (inkOf("ป่า") == inkOf("ปา")) {
+    printf("THAI FAIL: a face without the shifted forms dropped the tone mark\n");
+    abort();
+  }
+  if (inkOf("ปำ") == inkOf("ป")) {
+    printf("THAI FAIL: a face without the shifted forms dropped sara am\n");
+    abort();
+  }
+  gfx::cardFaceClear(false);
+  printf("thai card marks ok (%zu rules, %zu words through the panel)\n",
+         sizeof(rule) / sizeof(rule[0]), sizeof(pairs) / sizeof(pairs[0]));
+}
+
 // --- the lock screen that keeps the page you were reading --------------------
 // E-paper holds its last frame with no power, so the page is already on the
 // glass when the device goes to sleep. EMPTY_PAGE keeps it: nothing is
@@ -970,6 +1640,138 @@ static void checkCardBaseline() {
 // The rule is a pure function so it can be asked here without a panel or a
 // power button, and every refusal in it is a case where the frame on the glass
 // is not a page worth keeping.
+// The framebuffer blit (Epd::inkBits) must put every pixel exactly where
+// the pixel-at-a-time canvas draw it replaced did, in every rotation and with
+// either board flip -- covers, picture pages, manga pages and the lock screen
+// all go through it.
+static void checkInkBits() {
+  const int rot0 = epd.rotation();
+  const bool fx0 = epd.panelFlipX(), fy0 = epd.panelFlipY();
+  static uint8_t bits[800 * 480 / 8];
+  uint32_t r = 12345;
+  for (size_t i = 0; i < sizeof(bits); i++) {
+    r = r * 1103515245u + 12345u;
+    // Mostly white bytes with ink scattered through, like a real page, so
+    // the all-white skip is exercised as well as the per-bit path.
+    bits[i] = ((r >> 16) % 3) ? 0xFF : (uint8_t)(r >> 8);
+  }
+  static uint8_t ref[EPD_BUF_SIZE];
+  ToolsCanvas& c = stickyHost.canvas();
+  for (int rot = 0; rot < 4; rot++)
+    for (int f = 0; f < 4; f++) {
+      epd.setRotation(rot);
+      epd.setPanelFlip(f & 1, f & 2);
+      const int w = epd.logicalW(), h = epd.logicalH();
+      epd.clear();
+      c.ToolsCanvas::inkBits(bits, w, h);  // the default: pixel by pixel
+      memcpy(ref, epd.fb(), EPD_BUF_SIZE);
+      epd.clear();
+      c.inkBits(bits, w, h);
+      if (memcmp(ref, epd.fb(), EPD_BUF_SIZE) != 0) {
+        printf("INK BITS FAIL: rotation %d flips %d differs from the pixel draw\n", rot, f);
+        abort();
+      }
+    }
+  epd.setRotation(rot0);
+  epd.setPanelFlip(fx0, fy0);
+  epd.clear();
+}
+
+// C6: every state of the charging dashboard, both ways up, and the popup.
+static void renderChargeDash() {
+  const bool wasDump = g_dumpEnabled;
+  g_dumpEnabled = true;
+  const int rot0 = epd.rotation();
+  ToolsCanvas& c = stickyHost.canvas();
+  chgdash::Info in;
+  in.haveClock = true;
+  in.hh = 21; in.mm = 24; in.year = 2026; in.month = 11; in.day = 25;
+  in.pct = 64;
+  in.haveWx = true;
+  in.now = wx::Now{312, 355, 70, 2, 2110};
+  snprintf(in.place, sizeof(in.place), "Bangkok");
+  in.haveIndoor = true; in.inDeci = 286; in.inRh = 61;
+  struct Case { const char* name; int rot; chgdash::Batt b; int pct; bool noPlace; int code; };
+  const Case cases[] = {
+      {"chg_dash", 0, chgdash::B_CHARGING, 64, false, 2},
+      {"chg_dash_held", 0, chgdash::B_HELD, 80, false, 61},
+      {"chg_dash_noplace", 0, chgdash::B_CHARGING, 92, true, 2},
+      {"chg_dash_land", 1, chgdash::B_CHARGING, 64, false, 2},
+      {"chg_dash_land_held", 1, chgdash::B_HELD, 80, false, 0},
+      {"chg_dash_land_noplace", 1, chgdash::B_FULL, 100, true, 2},
+      {"chg_dash_land_storm", 3, chgdash::B_USB, 97, false, 95},
+  };
+  for (const Case& k : cases) {
+    setScreen(k.name);
+    epd.setRotation(k.rot);
+    in.batt = k.b; in.pct = k.pct; in.noPlace = k.noPlace; in.now.code = (uint8_t)k.code;
+    chgdash::draw(c, in);
+    if (c.width() > c.height() != (k.rot & 1)) {
+      printf("CHGDASH FAIL: %s drew %dx%d\n", k.name, c.width(), c.height());
+      abort();
+    }
+    epd.displayFull();
+  }
+  // With a picture beside the weather: a striped 480x800 stand-in.
+  {
+    static uint8_t img[tbimg::FILE_SIZE];
+    const uint32_t magic = tbimg::MAGIC;
+    memcpy(img, &magic, 4);
+    img[4] = 480 & 0xFF; img[5] = 480 >> 8; img[6] = 800 & 0xFF; img[7] = 800 >> 8;
+    for (int y = 0; y < 800; y++)
+      for (int xb = 0; xb < 60; xb++) {
+        // A dithered photo stand-in: a top-to-bottom gradient with a dark
+        // disc, ordered-dithered at full size the way a sent picture is.
+        uint8_t v = 0;
+        for (int k = 0; k < 8; k++) {
+          const int x = xb * 8 + k, dx = x - 240, dy = y - 420;
+          int g = 255 - y * 255 / 800;
+          if (dx * dx + dy * dy < 150 * 150) g = g / 4;
+          static const uint8_t B4[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+          if (g > B4[y & 3][x & 3] * 16 + 8) v |= (uint8_t)(0x80 >> k);
+        }
+        img[tbimg::HEADER + y * 60 + xb] = v;
+      }
+    tfs::write("/chgtest.tbi", (const char*)img, sizeof(img));
+    in.pic = "/chgtest.tbi";
+    const Case pc[] = {{"chg_photo", 0, chgdash::B_CHARGING, 64, false, 2},
+                       {"chg_photo_land", 1, chgdash::B_HELD, 80, false, 61},
+                       {"chg_photo_noplace", 0, chgdash::B_CHARGING, 64, true, 2},
+                       {"chg_photo_noborder", 0, chgdash::B_FULL, 100, false, 3}};
+    for (const Case& k : pc) {
+      setScreen(k.name);
+      epd.setRotation(k.rot);
+      in.batt = k.b; in.pct = k.pct; in.noPlace = k.noPlace; in.now.code = (uint8_t)k.code;
+      in.picBorder = strcmp(k.name, "chg_photo_noborder") != 0;
+      chgdash::draw(c, in);
+      epd.displayFull();
+    }
+    in.pic = nullptr;
+    in.picBorder = true;
+    tfs::remove("/chgtest.tbi");
+  }
+  // The weather pass in Fahrenheit and below zero must still fit its column.
+  setScreen("chg_dash_land_cold");
+  epd.setRotation(1);
+  in.batt = chgdash::B_CHARGING; in.noPlace = false; in.fahrenheit = true; in.now.t = -183;
+  in.now.code = 73;
+  chgdash::draw(c, in);
+  epd.displayFull();
+  setScreen("chg_popup");
+  epd.setRotation(0);
+  epd.clear();
+  for (int k = 0; k < c.height(); k += 7) c.fillRect(0, k, c.width(), 1, true);  // a page behind
+  const TRect cr = chgdash::drawPopup(c, 3, 64);
+  if (cr.y + cr.h > c.height() || cr.w < 200) {
+    printf("CHGDASH FAIL: Cancel off the popup\n");
+    abort();
+  }
+  epd.displayFull();
+  epd.setRotation(rot0);
+  epd.clear();
+  g_dumpEnabled = wasDump;
+}
+
 static void checkLockOverPage() {
   lock::Config page;
   page.empty = lock::EMPTY_PAGE;
@@ -984,7 +1786,8 @@ static void checkLockOverPage() {
       {true, false, true, 0, false, "a note is pinned -- the note owns the panel"},
       {false, true, true, 0, false, "the battery is flat and has to say so"},
       {false, false, false, 0, false, "not on a page -- a shelf or a menu"},
-      {false, false, true, 1, false, "reading sideways -- the picture is portrait"},
+      {false, false, true, 1, true, "reading sideways -- the page stays, the picture upright over it"},
+      {false, false, true, 3, true, "reading sideways the other way"},
   };
   for (const Case& k : kCases) {
     if (lock::keepsPage(page, k.pinned, k.low, k.showing, k.rot) != k.want) {
@@ -997,7 +1800,9 @@ static void checkLockOverPage() {
   // leave somebody's settings screen on the fridge.
   for (int i = 0; i < lock::EMPTY_COUNT; i++) {
     const uint8_t e = lock::emptyAt(i);
-    if (e == lock::EMPTY_PAGE) continue;
+    // The page and the two covers laid over it keep the page (v2).
+    if (e == lock::EMPTY_PAGE || e == lock::EMPTY_COVER_ON_PAGE || e == lock::EMPTY_COVER_INK)
+      continue;
     lock::Config other;
     other.empty = e;
     if (lock::keepsPage(other, false, false, true, 0)) {
@@ -1381,9 +2186,37 @@ static void quietTap(int x, int y) {
   g_dumpEnabled = true;
 }
 
+static std::string g_syncedBook;  // the book the sync guard synced
+
 int main() {
+  g_clipHook = clipHook;
+  // The common CJK sets left the app for the base_font partition (a TFP2
+  // pack, tools/tfp2.py). The device maps that partition at boot; here it goes
+  // in as a /fonts file before anything draws. Without it every Chinese,
+  // Japanese and Korean check below would be measuring the missing-glyph box.
+  {
+    const char* path = getenv("TOYBOX_BASE_PACK");
+    if (!path) path = "../../docs/firmware/base_font.tfp";
+    FILE* f = fopen(path, "rb");
+    if (!f) {
+      printf("BASE FAIL: no %s (python3 tools/tfp2.py base ...)\n", path);
+      abort();
+    }
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    std::string blob((size_t)n, 0);
+    fread(&blob[0], 1, (size_t)n, f);
+    fclose(f);
+    tfs::hostFs()["/fonts/base_font.tfp"] = blob;
+    const int packFaces = gfx::loadFontPacks();
+    printf("base pack loaded (%ld KB, %d pack faces)\n", n / 1024, packFaces);
+  }
   epd.begin();
   prefs.begin("toybox", false);
+  // The reader's first-open guide eats the first touch; every walk below
+  // opens books as somebody who has seen it. Its own check clears the flag.
+  prefs.putBool("ep_guide", true);
   toybox.begin(stickyHost);
   lock::apply(prefs);
   lock::setInfoHook(hostLockInfo);
@@ -1395,9 +2228,8 @@ int main() {
   prefs.putInt("w_d3", 4);
   prefs.putInt("w_d4", 5);
   prefs.putInt("w_d5", 1);
-  prefs.putInt("n5_solved", 3);
-  prefs.putInt("n10_solved", 2);
-  prefs.putUInt("n10_best", 412);
+  prefs.putInt("ms_w0", 3);
+  prefs.putInt("ms_l0", 2);
   prefs.putInt("t_best", 20116);
   prefs.putInt("t_tile", 1024);
   prefs.putUInt("c_heads", 63);
@@ -1440,7 +2272,10 @@ int main() {
   checkCardFamily();
   checkPreparedFonts();
   checkCardBaseline();
+  checkThaiCardMarks();
   checkLockOverPage();
+  renderChargeDash();
+  checkInkBits();
   checkHubRouting("all shown");
 
   // The three folder pages, drawn as a finger would reach them.
@@ -1452,6 +2287,10 @@ int main() {
       g_dumpEnabled = true;
       setScreen(kFolderShots[f]);
       toybox.onTap(80 + f * 160, hubui::DOCK_Y + hubui::DOCK_H / 2);
+      if (f == 0) {  // C4: PLAY's second page, behind the header's ">"
+        setScreen("hub_play_2");
+        toybox.onTap(EPD_W - 24 - 75, hubui::FOLDER_TOP + 3 * hubui::ROW_STEP + 12 + 38);
+      }
     }
     g_dumpEnabled = false;
     toybox.onTap(50, 26);  // back to the picture
@@ -1463,9 +2302,7 @@ int main() {
   {
     g_dumpEnabled = false;
     toybox.onTap(80, hubui::DOCK_Y + 30);  // PLAY
-    toybox.onTap(EPD_W / 4, hubui::FOLDER_TOP +
-                     ((hubui::FOLDER_BOTTOM - hubui::FOLDER_TOP) - 3 * hubui::ROW_STEP) / 2 +
-                     hubui::TILE / 2);  // the first tile: wordle
+    toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);  // the first tile: wordle
     if (!toybox.hostInApp() || !toybox.hostIsGame() || toybox.hostIdx() != 0) {
       printf("RESUME FAIL: could not open wordle to leave a trail\n");
       abort();
@@ -1549,46 +2386,1199 @@ int main() {
 
   // The checkbox list lives behind APPS ON THE HUB... now.
   setScreen("settings_apps");
-  tapRect(setui::actionRect(setui::ACT_APPS));
+  tapAct(setui::ACT_APPS);
 
   // Hide four apps through the screen itself, so the hub below reflows around
   // exactly what a finger would have hidden. STUDY's heading sits at
-  // 92 + 26 + 6*52 + 14 = 444 with UTILITY's six rows above it.
+  // 92 + 26 + 8*52 + 14 = 548 with UTILITY's eight rows above it (v2 added
+  // CALENDAR and FOCUS).
+  // C5: two pages -- PLAY on the first, UTILITY and STUDY on the second.
   g_dumpEnabled = false;
-  for (auto rc : {setRow(0, 92, 0), setRow(0, 92, 2), setRow(1, 92, 1), setRow(1, 444, 2)})
-    toybox.onTap(rc.first, rc.second);
+  (void)setRow;
+  tapRect(setui::appsItemRect(0, 0));   // Wordle
+  tapRect(setui::appsItemRect(0, 2));   // 2048
+  tapRect(setui::appsItemRect(0, 13));  // Dice, now in PLAY (right column)
+  g_dumpEnabled = true;
+  setScreen("settings_apps_2");
+  tapRect(setui::appsNextRect());
+  g_dumpEnabled = false;
+  tapRect(setui::appsItemRect(2, 2));   // Notes
   toybox.onTap(BACK_W / 2, TOPBAR_H / 2);  // back up to the buttons page
-  // Sound steps down a level on each tap and wraps at the bottom, so tapping it
-  // once from the top has to land on the level below the top, and tapping it
-  // as many times as there are levels has to come back to where it started.
+  // v2: Sound is a switch, Volume is Low / Mid / High. Off, on (at Mid), a
+  // level by its segment, and the screen below drawn muted.
   const int levels = stickyHost.soundLevels();
-  const int soundWas = stickyHost.soundLevel();
-  tapRect(setui::actionRect(setui::ACT_SOUND));
-  if (appvis::shown() != 12 || stickyHost.soundLevel() != soundWas - 1) {
-    printf("SETTINGS FAIL: taps did not land (%d shown, sound %d)\n", appvis::shown(),
-           stickyHost.soundLevel());
+  tapRect(setui::tabRect(setui::TAB_DEVICE));
+  if (appvis::shown() != appvis::COUNT - 1 - 4) {  // no tile for tool 9
+    printf("SETTINGS FAIL: taps did not land (%d shown)\n", appvis::shown());
     abort();
   }
-  for (int i = 1; i < levels; i++) tapRect(setui::actionRect(setui::ACT_SOUND));
-  if (stickyHost.soundLevel() != soundWas) {
-    printf("SETTINGS FAIL: %d taps on sound landed on %d, not %d\n", levels,
-           stickyHost.soundLevel(), soundWas);
+  // d18: one row, Off / Low / Mid / High.
+  tapRect(setui::volSeg(2));
+  if (stickyHost.soundLevel() != (levels > 3 ? 3 : levels - 1)) {
+    printf("SETTINGS FAIL: High landed on %d\n", stickyHost.soundLevel());
     abort();
   }
-  // ...and the screen below is drawn with it muted, which is the state the
-  // walk used to leave it in.
-  for (int i = 0; i < levels - 1; i++) tapRect(setui::actionRect(setui::ACT_SOUND));
+  tapRect(setui::volSeg(0));
+  if (stickyHost.soundLevel() != 1) {
+    printf("SETTINGS FAIL: Low landed on %d\n", stickyHost.soundLevel());
+    abort();
+  }
+  tapRect(setui::soundSeg(0));
   if (stickyHost.soundLevel() != 0) {
-    printf("SETTINGS FAIL: could not reach mute\n");
+    printf("SETTINGS FAIL: Off did not mute\n");
     abort();
+  }
+  // C6: battery care is on out of the box, and its switch flips it both ways.
+  if (!stickyHost.batteryCare()) {
+    printf("SETTINGS FAIL: battery care should default on\n");
+    abort();
+  }
+  tapAct(setui::ACT_CARE);
+  if (stickyHost.batteryCare()) {
+    printf("SETTINGS FAIL: battery care switch did not turn off\n");
+    abort();
+  }
+  {
+    const bool wasDump = g_dumpEnabled;
+    g_dumpEnabled = true;
+    setScreen("settings_device");
+    tapAct(setui::ACT_CARE);
+    stickyHost.refresh(true);
+    g_dumpEnabled = wasDump;
+  }
+  {
+    // d32: Hold DOWN -- the row opens its page, each standing choice and an
+    // app take, and the page is shot with an app chosen.
+    const bool wasDump = g_dumpEnabled;
+    g_dumpEnabled = false;
+    tapAct(setui::ACT_DOWN);
+    tapRect(setui::downOptRect(1));
+    if (qopen::get(prefs) != qopen::LAST) {
+      printf("SETTINGS FAIL: Hold DOWN 'Last app' did not take\n");
+      abort();
+    }
+    tapRect(setui::downNextRect());       // UTILITY is on the second page
+    tapRect(setui::downItemRect(1, 2));  // UTILITY's third: Timer
+    if (!qopen::isApp(qopen::get(prefs)) || qopen::gameOf(qopen::get(prefs)) ||
+        qopen::idxOf(qopen::get(prefs)) != applist::GROUPS[1].items[2].idx) {
+      printf("SETTINGS FAIL: Hold DOWN app pick did not take (%d)\n", qopen::get(prefs));
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("settings_hold_down");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::downOptRect(0));
+    if (qopen::get(prefs) != qopen::BOOK || prefs.isKey(qopen::KEY)) {
+      printf("SETTINGS FAIL: Hold DOWN 'Last book' did not go back to the default\n");
+      abort();
+    }
+    toybox.hostSettings().back();
+    g_dumpEnabled = wasDump;
+  }
+  if (!stickyHost.batteryCare()) {
+    printf("SETTINGS FAIL: battery care switch did not turn back on\n");
+    abort();
+  }
+  // C6: the dashboard row opens its page; the switch there flips both ways,
+  // and a picture row is a choice.
+  if (!stickyHost.chargeDash() || stickyHost.chargePic() != 1) {
+    printf("SETTINGS FAIL: dashboard should default on, with the wallpaper\n");
+    abort();
+  }
+  {
+    const bool wasDump = g_dumpEnabled;
+    g_dumpEnabled = true;
+    setScreen("settings_dashboard");
+    tapAct(setui::ACT_DASH);
+    tapRect(setui::dashSwitchRow());
+    if (stickyHost.chargeDash()) {
+      printf("SETTINGS FAIL: dashboard switch did not turn off\n");
+      abort();
+    }
+    tapRect(setui::dashSwitchRow());
+    tapRect(setui::dashBorderRow());
+    if (stickyHost.chargePicBorder()) {
+      printf("SETTINGS FAIL: picture border switch did not turn off\n");
+      abort();
+    }
+    tapRect(setui::dashBorderRow());
+    tapRect(setui::dashPicRow(3));
+    if (!stickyHost.chargeDash() || stickyHost.chargePic() != 3) {
+      printf("SETTINGS FAIL: dashboard page taps did not land\n");
+      abort();
+    }
+    tapRect(setui::dashPicRow(1));
+    stickyHost.refresh(true);
+    g_dumpEnabled = wasDump;
+    toybox.onTap(16, 16);  // the corner: back to the DEVICE tab
+  }
+
+  // D: Reading sync page. Every switch flips its pref; with Auto sync off the
+  // two "when" rows are dimmed and a tap on them does nothing.
+  {
+    const bool wasDump = g_dumpEnabled;
+    auto& pr = stickyHost.prefs();
+    g_dumpEnabled = true;
+    setScreen("settings_sync");
+    tapAct(setui::ACT_SYNC);
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::syncRow(1));
+    if (pr.getBool(rhl::K_HL, true)) {
+      printf("SETTINGS FAIL: highlights switch did not turn off\n");
+      abort();
+    }
+    tapRect(setui::syncRow(1));
+    tapRect(setui::syncRow(2));
+    if (pr.getBool(rhl::K_AUTO, true) || rhl::onOpen(pr) || rhl::onClose(pr)) {
+      printf("SETTINGS FAIL: auto sync off should switch off both 'when' rows\n");
+      abort();
+    }
+    tapRect(setui::syncRow(3));
+    if (!pr.getBool(rhl::K_OPEN, true)) {
+      printf("SETTINGS FAIL: a dimmed row still flipped\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("settings_sync_auto_off");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::syncRow(2));
+    tapRect(setui::syncRow(4));
+    if (!rhl::onOpen(pr) || rhl::onClose(pr)) {
+      printf("SETTINGS FAIL: 'when it closes' did not turn off on its own\n");
+      abort();
+    }
+    tapRect(setui::syncRow(4));
+    if (!rhl::hl(pr) || !rhl::autoOn(pr) || !rhl::onOpen(pr) || !rhl::onClose(pr)) {
+      printf("SETTINGS FAIL: sync switches not back to on\n");
+      abort();
+    }
+    g_dumpEnabled = wasDump;
+    toybox.onTap(16, 16);
+  }
+
+  // --- v2 setup steps ---------------------------------------------------------
+  // From Settings > DEVICE > Setup: seven steps, each drawn; the How step's
+  // three ways, the home tiles, sleep and beep write what they say; back on
+  // step 1 returns to the settings root.
+  {
+    const bool wasDump = g_dumpEnabled;
+    g_dumpEnabled = true;
+    auto back = [] { toybox.onTap(BACK_W / 2, TOPBAR_H / 2); };
+    tapAct(setui::ACT_SETUP);  // d30: no language step -- How is first
+    setScreen("setup_how");
+    stickyHost.refresh(true);
+    // d34: the How step's Device tour plays the four cards and comes back.
+    g_dumpEnabled = false;
+    tapRect(setui::setupRow(setui::HOW_TOUR));
+    if (!toybox.hostSettings().inTour()) {
+      printf("SETUP FAIL: Device tour did not open the tour\n");
+      abort();
+    }
+    for (int k = 0; k < tour::CARDS; k++) toybox.onTap(240, 740);
+    if (toybox.hostSettings().inTour() || !toybox.hostSettings().inSetup()) {
+      printf("SETUP FAIL: the tour's Start did not come back to the How step\n");
+      abort();
+    }
+    tapRect(setui::setupRow(setui::HOW_TOUR));
+    back();
+    if (!toybox.hostSettings().inSetup()) {
+      printf("SETUP FAIL: back from the tour did not come back to the How step\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    tapRect(setui::setupRow(setui::HOW_DEVICE));  // On this device
+    setScreen("setup_font");
+    stickyHost.refresh(true);
+    tapRect(setui::setupNext());
+    setScreen("setup_home");
+    tapRect(setui::setupHomeTile(homestyle::TODAY));
+    if (homestyle::get(stickyHost.prefs()) != homestyle::TODAY) {
+      printf("SETUP FAIL: the Today tile did not set the home style\n");
+      abort();
+    }
+    stickyHost.refresh(true);
+    tapRect(setui::setupHomeTile(homestyle::WALL));
+    tapRect(setui::setupNext());
+    setScreen("setup_sleep");
+    tapRect(setui::setupRow(2));  // 15 min
+    if (lock::config().sleepIdx != 3) {
+      printf("SETUP FAIL: 15 min wrote sleepIdx %d\n", lock::config().sleepIdx);
+      abort();
+    }
+    tapRect(setui::setupRow(1));  // back to 5 min, the default
+    stickyHost.refresh(true);
+    tapRect(setui::setupNext());
+    setScreen("setup_beep");
+    tapRect(setui::setupRow(2));  // Mid
+    if (stickyHost.soundLevel() != 2) {
+      printf("SETUP FAIL: Mid landed on %d\n", stickyHost.soundLevel());
+      abort();
+    }
+    stickyHost.refresh(true);
+    tapRect(setui::setupNext());
+    // d73 (owner): the clock lives on the Home Wi-Fi step; an empty
+    // connection step says Skip and warns first.
+    Preferences& spr = stickyHost.prefs();
+    const bool wifiBefore = homenet::haveWifi(spr), tzBefore = homenet::haveTz(spr);
+    if (wifiBefore) {
+      printf("SETUP FAIL: the walk expects no home Wi-Fi saved yet\n");
+      abort();
+    }
+    setScreen("setup_wifi");
+    stickyHost.refresh(true);
+    tapRect(setui::setupNext());  // Skip, with nothing saved
+    if (!toybox.hostSettings().hostSkipAsk()) {
+      printf("SETUP FAIL: Skip on an empty Home Wi-Fi step did not warn first\n");
+      abort();
+    }
+    setScreen("setup_wifi_skip");
+    stickyHost.refresh(true);
+    tapRect(setui::g_skipBack);
+    if (toybox.hostSettings().hostSkipAsk() || toybox.hostSettings().hostPage() != 10 + setui::SU_WIFI) {
+      printf("SETUP FAIL: Back on the skip warning did not stay on the step\n");
+      abort();
+    }
+    tapRect(setui::setupRow(1));  // Add it with my phone
+    if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_WIFI) {
+      printf("SETUP FAIL: Add it with my phone did not open the Wi-Fi phone page\n");
+      abort();
+    }
+    toybox.hostSettings().hostClock().hostSendWifi("HomeNet", "password1");
+    homenet::saveTz(spr, "STD-7");
+    back();
+    if (toybox.hostSettings().hostPage() != 10 + setui::SU_WIFI || toybox.hostSettings().hostClockStep() != 1) {
+      printf("SETUP FAIL: a Wi-Fi saved from the phone did not ask the internet for the time\n");
+      abort();
+    }
+    setScreen("setup_wifi_asking");
+    stickyHost.refresh(true);
+    toybox.tick();
+    setScreen("setup_wifi_time");
+    stickyHost.refresh(true);
+    tapRect(setui::setupClockChange());  // Change: the phone sends the time
+    if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_CLOCK) {
+      printf("SETUP FAIL: Change did not open the clock phone page\n");
+      abort();
+    }
+    back();
+    tapRect(setui::setupNext());  // Next: the Wi-Fi is there
+    if (toybox.hostSettings().hostSkipAsk() || toybox.hostSettings().hostPage() != 10 + setui::SU_PLACE) {
+      printf("SETUP FAIL: Next with a saved Wi-Fi did not go on to Weather location\n");
+      abort();
+    }
+    setScreen("setup_place");
+    stickyHost.refresh(true);
+    tapRect(setui::setupNext());  // Skip
+    setScreen("setup_place_skip");
+    stickyHost.refresh(true);
+    tapRect(setui::g_skipGo);
+    if (toybox.hostSettings().hostPage() != 10 + setui::SU_SYNC) {
+      printf("SETUP FAIL: Skip on the warning did not go on to Reading sync\n");
+      abort();
+    }
+    {
+      Preferences& pr = stickyHost.prefs();
+      kosync::forgetAccount(pr);
+      setScreen("setup_sync");
+      stickyHost.refresh(true);
+      const bool hadWifi = homenet::haveWifi(pr);
+      if (!hadWifi) homenet::saveWifi(pr, "HomeNet", "password1", 0);
+      kosync::g_server.polls = 0;
+      kosync::g_server.expire = false;
+      tapRect(setui::setupRow(0));  // Readest, not signed in: its code
+      if (!toybox.hostSettings().hostSignIn().active()) {
+        printf("SETUP FAIL: Readest did not start a sign-in\n");
+        abort();
+      }
+      setScreen("setup_sync_asking");
+      stickyHost.refresh(true);
+      toybox.tick();
+      setScreen("setup_sync_code");
+      stickyHost.refresh(true);
+      for (int k = 0; k < 5 && toybox.hostSettings().hostSignIn().stage == syncpg::ReadestSignIn::SHOWN; k++)
+        toybox.tick();
+      setScreen("setup_sync_done");
+      stickyHost.refresh(true);
+      tapRect(syncpg::ReadestSignIn::wideBtn());
+      if (toybox.hostSettings().hostSignIn().active() || kosync::use(pr) != kosync::Use::Readest) {
+        printf("SETUP FAIL: the Readest sign-in did not end with Readest in use\n");
+        abort();
+      }
+      setScreen("setup_sync_readest");
+      stickyHost.refresh(true);
+      tapRect(setui::setupRow(2));  // Off: Readest stays saved
+      if (kosync::use(pr) != kosync::Use::Off || !kosync::haveSaved(pr, kosync::Use::Readest)) {
+        printf("SETUP FAIL: Off did not turn sync off and keep Readest\n");
+        abort();
+      }
+      tapRect(setui::setupRow(1));  // KOReader, not signed in: the phone page
+      if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_SYNC) {
+        printf("SETUP FAIL: KOReader did not open the phone page for sync\n");
+        abort();
+      }
+      setScreen("setup_sync_phone");
+      stickyHost.refresh(true);
+      // d62 (owner): a wrong name is checked with the server and refused.
+      kosync::g_hostBadUser = "wrong-name";
+      toybox.hostSettings().hostClock().hostSendAccount("", "wrong-name", "secret");
+      toybox.tick();  // the account arrives: "checking"
+      setScreen("setup_sync_phone_checking");
+      stickyHost.refresh(true);
+      toybox.tick();  // the server answers
+      setScreen("setup_sync_phone_refused");
+      stickyHost.refresh(true);
+      if (toybox.hostSettings().hostKoRes() != kosync::Result::AuthFailed ||
+          kosync::haveSaved(pr, kosync::Use::KOReader) || kosync::use(pr) != kosync::Use::Off) {
+        printf("SETUP FAIL: a refused KOReader name still counted\n");
+        abort();
+      }
+      kosync::g_hostBadUser.clear();
+      tapRect(setui::clockDoneRect());
+      tapRect(setui::setupRow(1));  // again, with a good name
+      toybox.hostSettings().hostClock().hostSendAccount("", "ko-reader", "secret");
+      toybox.tick();
+      toybox.tick();
+      setScreen("setup_sync_phone_saved");
+      stickyHost.refresh(true);
+      if (toybox.hostSettings().hostKoRes() != kosync::Result::Ok) {
+        printf("SETUP FAIL: a good KOReader account was not accepted\n");
+        abort();
+      }
+      back();
+      if (toybox.hostSettings().hostPage() != 10 + setui::SU_SYNC || kosync::use(pr) != kosync::Use::KOReader) {
+        printf("SETUP FAIL: back from the KOReader page did not return to the step with KOReader in use\n");
+        abort();
+      }
+      setScreen("setup_sync_both");
+      stickyHost.refresh(true);
+      kosync::forgetAccount(pr);
+      if (!hadWifi) homenet::forgetWifi(pr);  // the tests below expect none
+      // d76 (owner): Off was chosen above, so the step is answered: Done, no warning.
+      setScreen("setup_sync_off_done");
+      stickyHost.refresh(true);
+    }
+    if (!wifiBefore) homenet::forgetWifi(spr);
+    if (!tzBefore) spr.remove(homenet::K_TZ);
+    g_dumpEnabled = false;
+    for (int i = 0; i < setui::SETUP_STEPS - 1 - setui::SETUP_FIRST; i++) back();  // to step 1
+    back();                                                    // to the settings root
+    if (!toybox.hostInSettings() || toybox.hostSettings().inSetup()) {
+      printf("SETUP FAIL: back from step 1 did not land on the settings root\n");
+      abort();
+    }
+    // A new device: Done on the last step goes to the hub.
+    auto walk = [] {
+      tapRect(setui::setupNext());  // language
+      tapRect(setui::setupRow(setui::HOW_DEVICE));  // how: on this device
+      for (int i = setui::SU_FONT; i < setui::SU_SYNC; i++) {
+        tapRect(setui::setupNext());
+        toybox.tick();  // the Wi-Fi step may ask the internet by itself
+        if (toybox.hostSettings().hostSkipAsk()) tapRect(setui::g_skipGo);
+      }
+    };
+    auto atHub = [] { return !toybox.hostInSettings() && !toybox.hostInApp(); };
+    toybox.openSetup(true);
+    walk();
+    tapRect(setui::setupNext());  // Skip on Reading sync (nothing chosen)...
+    if (!toybox.hostSettings().hostSkipAsk()) {
+      printf("SETUP FAIL: Skip on an untouched Reading sync step did not warn\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("setup_sync_skip");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::g_skipGo);     // ...and Skip on its warning ends it
+    if (!atHub()) {
+      printf("SETUP FAIL: a new device's setup did not end at the hub\n");
+      abort();
+    }
+    // Skip ends it at once.
+    toybox.openSetup(true);
+    tapRect(setui::setupNext());
+    tapRect(setui::setupRow(setui::HOW_SKIP));
+    if (!atHub()) {
+      printf("SETUP FAIL: Skip did not end the setup at the hub\n");
+      abort();
+    }
+    toybox.openSettings();
+    tapRect(setui::tabRect(setui::TAB_DEVICE));
+    tapRect(setui::soundSeg(0));  // back to muted, the state the walk expects
+    printf("setup steps ok (%d steps, how/home/sleep/beep write, clock on Wi-Fi, skip warns)\n",
+           setui::SETUP_STEPS);
+    g_dumpEnabled = wasDump;
+  }
+
+  // --- d59: CONNECT's Home Wi-Fi row, its phone page, and the sync chooser -------
+  {
+    const bool wasDump = g_dumpEnabled;
+    g_dumpEnabled = true;
+    Preferences& pr = stickyHost.prefs();
+    const bool hadWifi = homenet::haveWifi(pr);
+    toybox.openSettings();
+    tapRect(setui::tabRect(setui::TAB_CONNECT));
+    setScreen("settings_connect");
+    stickyHost.refresh(true);
+    tapAct(setui::ACT_AIR);  // d67: Airplane mode on, then off
+    if (!homenet::airplane(pr)) {
+      printf("CONNECT FAIL: the Airplane mode row did not turn it on\n");
+      abort();
+    }
+    setScreen("settings_connect_airplane");
+    stickyHost.refresh(true);
+    tapAct(setui::ACT_AIR);
+    if (homenet::airplane(pr)) {
+      printf("CONNECT FAIL: the Airplane mode row did not turn it off\n");
+      abort();
+    }
+    tapAct(setui::ACT_WIFI);
+    if (toybox.hostSettings().hostPage() != 6 || toybox.hostSettings().hostPhoneMode() != cweb::M_WIFI) {
+      printf("CONNECT FAIL: Home Wi-Fi did not open the phone page for Wi-Fi\n");
+      abort();
+    }
+    toybox.hostSettings().hostWifiPromptClear();
+    setScreen("settings_wifi_phone");
+    stickyHost.refresh(true);
+    toybox.hostSettings().hostClock().hostSendWifi("Somchai Home", "correct horse");
+    toybox.tick();
+    setScreen("settings_wifi_saved");
+    stickyHost.refresh(true);
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    if (toybox.hostSettings().hostPage() != 0) {
+      printf("CONNECT FAIL: back from the Wi-Fi page did not return to the settings\n");
+      abort();
+    }
+    kosync::forgetAccount(pr);
+    tapAct(setui::ACT_SYNC);
+    setScreen("settings_sync_off");
+    stickyHost.refresh(true);
+    kosync::g_server.polls = 0;
+    tapRect(syncpg::segRect(0));  // Readest: its code, on this page
+    toybox.tick();
+    setScreen("settings_sync_code");
+    stickyHost.refresh(true);
+    for (int k = 0; k < 5 && toybox.hostSettings().hostSignIn().stage == syncpg::ReadestSignIn::SHOWN; k++)
+      toybox.tick();
+    tapRect(syncpg::ReadestSignIn::wideBtn());
+    setScreen("settings_sync_readest");
+    stickyHost.refresh(true);
+    kosync::saveAccount(pr, "https://sync.example.org", "ko-reader", "secret");  // as the phone page does
+    tapRect(syncpg::segRect(0));  // back to Readest: no new sign-in, a popup asks first (d60)
+    if (!syncpg::g_switchAsk || kosync::use(pr) != kosync::Use::KOReader) {
+      printf("CONNECT FAIL: switching did not ask first\n");
+      abort();
+    }
+    setScreen("settings_sync_switch_ask");
+    stickyHost.refresh(true);
+    tapRect(syncpg::g_popGo);
+    if (kosync::use(pr) != kosync::Use::Readest || toybox.hostSettings().hostSignIn().active()) {
+      printf("CONNECT FAIL: switching back to a saved Readest asked again\n");
+      abort();
+    }
+    tapRect(syncpg::segRect(1));
+    setScreen("settings_sync_switch_koreader");
+    stickyHost.refresh(true);
+    tapRect(syncpg::g_popGo);
+    setScreen("settings_sync_koreader");
+    stickyHost.refresh(true);
+    tapRect(syncpg::segRect(2));  // Off, then Cancel: nothing changes
+    setScreen("settings_sync_switch_off");
+    stickyHost.refresh(true);
+    tapRect(syncpg::g_popNo);
+    if (syncpg::g_switchAsk || kosync::use(pr) != kosync::Use::KOReader) {
+      printf("CONNECT FAIL: Cancel on the switch popup changed something\n");
+      abort();
+    }
+    if (kosync::use(pr) != kosync::Use::KOReader) {
+      printf("CONNECT FAIL: KOReader segment did not switch\n");
+      abort();
+    }
+    kosync::forgetAccount(pr);
+    if (!hadWifi) homenet::forgetWifi(pr);
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    tapRect(setui::tabRect(setui::TAB_LOOK));
+    toybox.onTap(16, 16);
+    g_dumpEnabled = wasDump;
+    printf("connect ok (Home Wi-Fi row and page, sync chooser, Readest code, switch without asking)\n");
+  }
+
+  // --- v2 home styles: Books, Calendar and Today; Settings > Home screen; the
+  // upgrade popup over home. ------------------------------------------------------
+  {
+    const bool wasDump = g_dumpEnabled;
+    Preferences& pr = stickyHost.prefs();
+    // A streak: today and the two days before, so the week row has three ink.
+    int y = 0, mo = 0, d = 0;
+    stickyHost.clockDate(y, mo, d);
+    for (int ago = 2; ago >= 0; ago--) {
+      int yy, mm, dd;
+      cal::fromDayNum(cal::dayNum(y, mo, d) - ago, yy, mm, dd);
+      homestyle::noteRead(pr, yy, mm, dd);
+    }
+    if (homestyle::streak(pr, y, mo, d) != 3 || !homestyle::readOn(pr, y, mo, d, 2) ||
+        homestyle::readOn(pr, y, mo, d, 3)) {
+      printf("HOME FAIL: streak %d after three days\n", homestyle::streak(pr, y, mo, d));
+      abort();
+    }
+    g_dumpEnabled = true;
+    toybox.openSettings();
+    tapRect(setui::tabRect(setui::TAB_LOOK));
+    setScreen("settings_look_home_row");
+    stickyHost.refresh(true);
+    tapAct(setui::ACT_HOME);
+    setScreen("settings_home_screen");
+    stickyHost.refresh(true);
+    tapRect(setui::homeStyleTile(homestyle::BOOKS));
+    if (homestyle::get(pr) != homestyle::BOOKS) {
+      printf("HOME FAIL: the Books tile did not set the style\n");
+      abort();
+    }
+    g_dumpEnabled = false;
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);  // out of settings, to home
+    g_dumpEnabled = true;
+    setScreen("home_books");
+    stickyHost.refresh(true);
+    homestyle::set(pr, homestyle::CALENDAR);
+    setScreen("home_calendar");
+    stickyHost.refresh(true);
+    toybox.onTap(hubui::calNext().x + 20, hubui::calNext().y + 20);
+    setScreen("home_calendar_next_month");
+    stickyHost.refresh(true);
+    toybox.onTap(hubui::calPrev().x + 20, hubui::calPrev().y + 20);
+    homestyle::set(pr, homestyle::TODAY);
+    {  // d63 (owner): BOOKS -- a book counts once a year, however often its end is reached
+      int ty = 0, tm = 0, td = 0;
+      stickyHost.clockDate(ty, tm, td);
+      const bool a = homestyle::noteFinished(pr, ty, "/books/one.epub");
+      const bool b = homestyle::noteFinished(pr, ty, "/books/one.epub");
+      const bool c3 = homestyle::noteFinished(pr, ty, "/books/two.epub");
+      const bool c4 = homestyle::noteFinished(pr, ty, "/books/three.epub");
+      if (!a || b || !c3 || !c4 || homestyle::finished(pr, ty) != 3 || homestyle::finished(pr, ty + 1) != 0) {
+        printf("TODAY FAIL: books finished counted %d (%d %d %d %d)\n", homestyle::finished(pr, ty), a, b, c3, c4);
+        abort();
+      }
+      if (!homestyle::noteFinished(pr, ty + 1, "/books/one.epub") || homestyle::finished(pr, ty + 1) != 1) {
+        printf("TODAY FAIL: a new year did not start the count again\n");
+        abort();
+      }
+      for (const char* k : {"bf_year", "bf_n", "bf_list"}) pr.remove(k);
+      homestyle::noteFinished(pr, ty, "/books/one.epub");
+      homestyle::noteFinished(pr, ty, "/books/two.epub");
+      homestyle::noteFinished(pr, ty, "/books/three.epub");
+      printf("today books ok (once per book, per year)\n");
+    }
+    {
+      int ty = 0, tm = 0, td = 0;
+      stickyHost.clockDate(ty, tm, td);
+      homestyle::addPages(pr, ty, tm, td, 12);
+      homestyle::addPages(pr, ty, tm, td, 30);
+      if (homestyle::pagesToday(pr, ty, tm, td) != 42 || homestyle::pagesToday(pr, ty, tm, td + 1 > 28 ? 1 : td + 1) != 0) {
+        printf("TODAY FAIL: pages today %d\n", homestyle::pagesToday(pr, ty, tm, td));
+        abort();
+      }
+    }
+    setScreen("home_today");
+    stickyHost.refresh(true);
+    {  // d63 (owner): the reading tile swaps pages today <-> books this year
+      const TRect rt = hubui::todayTile(1);
+      toybox.onTap(rt.x + rt.w / 2, rt.y + rt.h / 2);
+      if (!homestyle::readTilePages(pr)) {  // the stored side flips; the minute flips it too (d64)
+        printf("TODAY FAIL: the reading tile did not swap to pages\n");
+        abort();
+      }
+      setScreen("home_today_pages");
+      stickyHost.refresh(true);
+      toybox.onTap(rt.x + rt.w / 2, rt.y + rt.h / 2);
+      if (homestyle::readTilePages(pr)) {
+        printf("TODAY FAIL: the reading tile did not swap back\n");
+        abort();
+      }
+      const TRect st = hubui::todayTile(2);
+      toybox.onTap(st.x + st.w / 2, st.y + st.h / 2);
+      if (!homestyle::streakTileBest(pr)) {
+        printf("TODAY FAIL: the streak tile did not swap to best\n");
+        abort();
+      }
+      setScreen("home_today_best");
+      stickyHost.refresh(true);
+      toybox.onTap(st.x + st.w / 2, st.y + st.h / 2);
+      if (homestyle::streakTileBest(pr)) {
+        printf("TODAY FAIL: the streak tile did not swap back\n");
+        abort();
+      }
+      // d64 (owner): the next minute swaps both by itself; the room shows its
+      // temperature under its humidity.
+      sensors::hostSetClimate(true, 263, 58);
+      sensors::hostSetMinute(42);
+      setScreen("home_today_minute_even");
+      stickyHost.refresh(true);
+      sensors::hostSetMinute(41);
+      setScreen("home_today_minute_odd");
+      stickyHost.refresh(true);
+      sensors::hostSetClimate(false);
+      printf("today reading tile ok (books / pages, streak now / best, a tap swaps, the minute swaps)\n");
+    }
+    // The upgrade popup: Later hides it; Open setup opens setup and marks it.
+    pr.remove("su_seen");
+    toybox.offerSetup();
+    setScreen("home_upgrade_popup");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(hubui::upLater());
+    if (toybox.hostInSettings() || pr.getBool("su_seen", false)) {
+      printf("HOME FAIL: Later did not just close the popup\n");
+      abort();
+    }
+    toybox.offerSetup();
+    tapRect(hubui::upOpen());
+    if (!toybox.hostInSettings() || !toybox.hostSettings().inSetup() || !pr.getBool("su_seen", false)) {
+      printf("HOME FAIL: Open setup did not open setup and mark it seen\n");
+      abort();
+    }
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    toybox.offerSetup();  // seen: no popup any more
+    homestyle::set(pr, homestyle::WALL);
+    if (!toybox.hostInSettings()) toybox.openSettings();
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    printf("home styles ok (books, calendar, today; settings page; upgrade popup)\n");
+    {  // the phone page's "Your Sticky" card
+      char j[256];
+      cweb::infoJson(j, sizeof(j), "d-test9", 82, "Noto \"Sans\"", "\xE0\xB8\x9A\xE0\xB9\x89\xE0\xB8\xB2\xE0\xB8\x99 5G");
+      if (!strstr(j, "\"bat\":82") || !strstr(j, "Noto \\\"Sans\\\"") || !strstr(j, "\"fw\":\"d-test9\"")) {
+        printf("PHONE FAIL: info json %s\n", j);
+        abort();
+      }
+      printf("phone page info ok %s\n", j);
+    }
+    g_dumpEnabled = wasDump;
+  }
+
+  // --- v2 calendar: two items typed on the keyboard, the due popup over home
+  // (now, and three days ahead), Done and Remind later. -------------------------
+  {
+    const bool wasDump = g_dumpEnabled;
+    tfs::remove(cal::PATH);
+    auto typeText = [](CalendarTool* ct, const char* text, osk::State& st) {
+      (void)ct;
+      for (const char* p = text; *p; p++) {
+        bool hit = false;
+        for (int attempt = 0; attempt < 2 && !hit; attempt++) {
+          for (int row = 0; row < osk::ROWS && !hit; row++)
+            for (int col = 0;; col++) {
+              TRect r;
+              int code;
+              if (!osk::keyAt(st, row, col, r, code)) break;
+              if (code == (unsigned char)*p || (*p == ' ' && code == osk::K_SPACE)) {
+                toybox.onTap(r.x + r.w / 2, r.y + r.h / 2);
+                osk::tap(st, nullptr, 0, -1, -1);  // no-op, keeps st in step below
+                if (*p != ' ' && code >= 'A' && code <= 'Z') st.shift = false;
+                else if (*p != ' ') st.shift = false;
+                hit = true;
+                break;
+              }
+            }
+          if (!hit) {  // the letter is on the other case: shift and retry
+            TRect r;
+            int code;
+            osk::keyAt(st, 2, 0, r, code);
+            toybox.onTap(r.x + r.w / 2, r.y + r.h / 2);
+            st.shift = !st.shift;
+          }
+        }
+        if (!hit) {
+          printf("CALENDAR FAIL: no key for '%c'\n", *p);
+          abort();
+        }
+      }
+      TRect r;
+      int code;
+      osk::keyAt(st, 3, 2, r, code);  // Done
+      toybox.onTap(r.x + r.w / 2, r.y + r.h / 2);
+    };
+    g_dumpEnabled = true;
+    setScreen("tool_calendar");
+    toybox.open(false, 12);
+    CalendarTool* ct = static_cast<CalendarTool*>(toybox.hostActive());
+    // One today at 09:00 (the clock says 09:41): due now.
+    tapRect(calui::ADD);
+    setScreen("tool_calendar_type");
+    osk::State st;
+    typeText(ct, "Dentist", st);
+    setScreen("tool_calendar_add");
+    stickyHost.refresh(true);
+    tapRect(calui::timeBox());  // type 09:00
+    for (const int k : {numpad::ZERO, 8, numpad::DONE}) tapRect(calui::padKey(k));
+    if (ct->hostDraftHour() != 9 || ct->hostDraftMinute() != 0) {
+      printf("CALENDAR FAIL: keypad gave %02d:%02d, not 09:00\n", ct->hostDraftHour(),
+             ct->hostDraftMinute());
+      abort();
+    }
+    tapRect(calui::SAVE);
+    // Cancel keeps nothing.
+    {
+      const int before = ct->hostCount();
+      tapRect(calui::ADD);
+      osk::State stc;
+      typeText(ct, "Nope", stc);
+      tapRect(calui::CANCEL_BTN);
+      if (ct->hostCount() != before || ct->hostPage() != 0) {
+        printf("CALENDAR FAIL: Cancel kept an item (%d -> %d) or stayed (page %d)\n", before,
+               ct->hostCount(), ct->hostPage());
+        abort();
+      }
+    }
+    // One three days on, popping up three days ahead.
+    tapRect(calui::ADD);
+    osk::State st2;
+    typeText(ct, "Mum visits", st2);
+    for (int k = 0; k < 3; k++) tapRect(calui::aPlus(0, 1));
+    for (int k = 0; k < 3; k++) tapRect(calui::aPlus(4, 1));
+    tapRect(calui::SAVE);
+    // Edit: open Mum, type 18:30 on the keypad, save; it keeps its place.
+    {
+      tapRect(calui::itemRow(0));  // the selected day (13th) lists Mum
+      tapRect(calui::EDIT_BTN);
+      tapRect(calui::timeBox());  // the time: type it
+      g_dumpEnabled = true;
+      setScreen("tool_calendar_time");
+      for (const int k : {0, 7, 2, 10}) tapRect(calui::padKey(k));  // 1 8 3 0
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(calui::padKey(11));
+      tapRect(calui::SAVE);
+      g_dumpEnabled = true;
+    }
+    // An all-day item that repeats every week until a date, set on the
+    // repeat page; and a yearly one. Checked against the store's own rules.
+    {
+      tapRect(calui::ADD);
+      osk::State st3;
+      typeText(ct, "Gym", st3);
+      tapRect(calui::allDayChip());
+      tapRect(calui::repeatRow());
+      g_dumpEnabled = true;
+      setScreen("tool_calendar_repeat");
+      tapRect(calui::repOpt(2));  // every week
+      tapRect(calui::endSeg(1));  // ends on a date: typed, 2026 / 9 / 13
+      setScreen("tool_calendar_until");
+      for (const int k : {1, numpad::ZERO, 1, 5, numpad::DONE, 8, numpad::DONE, 0}) tapRect(calui::padKey(k));
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      for (const int k : {2, numpad::DONE}) tapRect(calui::padKey(k));
+      if (ct->hostDraftUntil() != 20260913u) {
+        printf("CALENDAR FAIL: end date typed as %u\n", (unsigned)ct->hostDraftUntil());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_calendar_repeat2");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(calui::REP_DONE);
+      g_dumpEnabled = true;
+      setScreen("tool_calendar_allday");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(calui::SAVE);
+      cal::Item gym{};
+      for (int i = 0; i < ct->hostCount(); i++)
+        if (!strcmp(ct->hostTitle(i), "Gym")) gym = ct->hostItem(i);
+      if (!gym.allDay || gym.repeat != cal::REPEAT_WEEKLY || !gym.until ||
+          !cal::on(gym, 2026, 8, 20) || !cal::on(gym, 2026, 9, 10) || cal::on(gym, 2026, 9, 17)) {
+        printf("CALENDAR FAIL: Gym allDay %d repeat %d until %u\n", gym.allDay, gym.repeat,
+               (unsigned)gym.until);
+        abort();
+      }
+      cal::Item bday{};
+      bday.year = 2026;
+      bday.month = 8;
+      bday.day = 20;
+      bday.repeat = cal::REPEAT_YEARLY;
+      if (!cal::on(bday, 2031, 8, 20) || cal::on(bday, 2031, 8, 21) || cal::on(bday, 2025, 8, 20)) {
+        printf("CALENDAR FAIL: a yearly item lands on the wrong days\n");
+        abort();
+      }
+      // Remove Gym again so the counts below hold.
+      for (int i = 0; i < ct->hostCount(); i++)
+        if (!strcmp(ct->hostTitle(i), "Gym")) ct->hostRemove(i);
+      g_dumpEnabled = true;
+    }
+    // The month's name opens the picker: 2027, March; Today comes back.
+    {
+      tapRect(calui::TITLE_TAP);
+      g_dumpEnabled = true;
+      setScreen("tool_calendar_pick");
+      tapRect(calui::YEAR_TAP);  // the year: a page of twelve, 2024 - 2035
+      setScreen("tool_calendar_years");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(calui::monthTile(3));  // 2027
+      tapRect(calui::monthTile(2));
+      if (ct->hostViewYear() != 2027 || ct->hostViewMonth() != 3) {
+        printf("CALENDAR FAIL: the picker went to %d-%d\n", ct->hostViewYear(), ct->hostViewMonth());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_calendar_away");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onButton(SideBtn::Up);    // April
+      toybox.onButton(SideBtn::Down);
+      toybox.onButton(SideBtn::Down);  // February
+      if (ct->hostViewMonth() != 2) {
+        printf("CALENDAR FAIL: the side buttons landed on month %d\n", ct->hostViewMonth());
+        abort();
+      }
+      tapRect(calui::TODAY);
+      if (ct->hostViewYear() != 2026 || ct->hostViewMonth() != 8) {
+        printf("CALENDAR FAIL: Today went to %d-%d\n", ct->hostViewYear(), ct->hostViewMonth());
+        abort();
+      }
+      g_dumpEnabled = true;
+    }
+    if (ct->hostCount() != 2 || strcmp(ct->hostTitle(1), "Mum visits") != 0 ||
+        ct->hostHour(1) != 18 || ct->hostMinute(1) != 30) {
+      printf("CALENDAR FAIL: the edit gave %s at %02d:%02d\n", ct->hostTitle(1), ct->hostHour(1),
+             ct->hostMinute(1));
+      abort();
+    }
+    if (ct->hostCount() != 2 || strcmp(ct->hostTitle(0), "Dentist") != 0 ||
+        strcmp(ct->hostTitle(1), "Mum visits") != 0) {
+      printf("CALENDAR FAIL: %d items ('%s', '%s')\n", ct->hostCount(),
+             ct->hostCount() > 0 ? ct->hostTitle(0) : "", ct->hostCount() > 1 ? ct->hostTitle(1) : "");
+      abort();
+    }
+    setScreen("tool_calendar_month");
+    stickyHost.refresh(true);
+    // Home: Dentist is due; Done puts it away and Mum (in 3 days) comes up.
+    setScreen("hub_due");
+    toybox.goHub();
+    toybox.hostHub().goHome();
+    stickyHost.refresh(true);
+    if (toybox.hostHub().dueItem() != 0) {
+      printf("CALENDAR FAIL: home shows due item %d, wanted 0\n", toybox.hostHub().dueItem());
+      abort();
+    }
+    toybox.onTap(240, 120);  // anywhere else on home: swallowed
+    if (toybox.hostInApp() || toybox.hostInSettings()) {
+      printf("CALENDAR FAIL: a tap beside the popup went through it\n");
+      abort();
+    }
+    setScreen("hub_due_ahead");
+    tapRect(hubui::dueDone(toybox.hostHub().hostDueBottom()));
+    if (toybox.hostHub().dueItem() != 1) {
+      printf("CALENDAR FAIL: after Done, home shows %d, wanted 1\n", toybox.hostHub().dueItem());
+      abort();
+    }
+    g_dumpEnabled = false;
+    tapRect(hubui::dueLater(toybox.hostHub().hostDueBottom()));
+    if (toybox.hostHub().dueItem() != -1) {
+      printf("CALENDAR FAIL: Remind later left %d up\n", toybox.hostHub().dueItem());
+      abort();
+    }
+    cal::snoozed() = 0;
+    tfs::remove(cal::PATH);
+    printf("calendar ok (typed titles, keypad time, edit, due now + 3 days ahead, done, later)\n");
+
+    // --- v2 focus: no countdown, a tap on Stop does nothing, a hold does.
+    g_dumpEnabled = true;
+    setScreen("help_focus");  // d18: the set-up page's hints are this card now
+    toybox.open(false, 13);
+    tapRect(help::NEVER_BTN);
+    setScreen("tool_focus");
+    tapRect(help::OK_BTN);
+    FocusTool* ft = static_cast<FocusTool*>(toybox.hostActive());
+    // Type 40 on the keypad, save it as a preset: it goes first.
+    tapRect(focusui::VALUE);
+    setScreen("tool_focus_type");
+    for (const int k : {3, numpad::ZERO}) tapRect(calui::padKey(k));  // 4 0
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(calui::padKey(numpad::DONE));
+    tapRect(focusui::SAVE_PRESET);
+    tapRect(focusui::toneSeg(1));  // Slow
+    if (ft->hostTone() != 1) {
+      printf("FOCUS FAIL: end tone did not switch to Slow\n");
+      abort();
+    }
+    if (ft->hostMin() != 40 || ft->hostPreset(0) != 40 || ft->hostPreset(1) != 15) {
+      printf("FOCUS FAIL: typed %d, presets %d %d\n", ft->hostMin(), ft->hostPreset(0), ft->hostPreset(1));
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_focus_set");
+    stickyHost.refresh(true);
+    setScreen("tool_focus_run");
+    tapRect(focusui::START);
+    g_dumpEnabled = false;
+    tapRect(focusui::STOP);
+    if (ft->hostStage() != 1) {
+      printf("FOCUS FAIL: a tap on Stop ended it (stage %d)\n", ft->hostStage());
+      abort();
+    }
+    toybox.onHold(focusui::STOP.x + 20, focusui::STOP.y + 20);
+    if (ft->hostStage() != 0) {
+      printf("FOCUS FAIL: holding Stop did not end it (stage %d)\n", ft->hostStage());
+      abort();
+    }
+    tapRect(focusui::START);
+    ft->hostSkipToSecondThird();
+    toybox.tick();  // the dots move on: a quiet repaint
+    g_dumpEnabled = true;
+    setScreen("tool_focus_run_mid");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    toybox.onBothHeld();  // both side buttons, held: stops it
+    if (ft->hostStage() != 0) {
+      printf("FOCUS FAIL: holding both side buttons did not stop it\n");
+      abort();
+    }
+    tapRect(focusui::START);
+    ft->hostSkipToEnd();
+    g_dumpEnabled = true;
+    setScreen("tool_focus_done");
+    toybox.tick();
+    g_dumpEnabled = false;
+    if (ft->hostStage() != 2) {
+      printf("FOCUS FAIL: the end did not come (stage %d)\n", ft->hostStage());
+      abort();
+    }
+    toybox.goHub();
+    printf("focus ok (tap ignored, hold stops, end beeps)\n");
+    g_dumpEnabled = wasDump;
+    toybox.openSettings();
   }
   setScreen("settings_edited");
   g_dumpEnabled = true;
-  tapRect(setui::actionRect(setui::ACT_RESET));  // first tap: arms and asks
+  stickyHost.refresh(true);
+
+  // --- Settings > Update & about ---------------------------------------------
+  // Every screen of the update page against the fake device: the page, a
+  // rollback notice, a check that finds nothing and one that finds a release,
+  // the install with its bar, a failed install, low battery, the computer
+  // page and its lock-out, and the reset that moved here. Each must route
+  // the right taps and fit the panel (the overflow detector watches them all).
+  {
+    ota::hostDevice() = &g_fakeOta;
+    auto& st = toybox.hostSettings();
+    auto shot = [](const char* name) {
+      g_dumpEnabled = true;
+      setScreen(name);
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+    };
+    auto fail = [](const char* why) {
+      printf("UPDATE FAIL: %s\n", why);
+      abort();
+    };
+    g_dumpEnabled = false;
+    snprintf(g_fakeOta.rolled, sizeof(g_fakeOta.rolled), "v2.0.1");
+    tapAct(setui::ACT_UPDATE);
+    if (st.hostPage() != 9) fail("the row did not open the update page");
+    shot("update_rolled_back");  // no home wifi saved yet, and the rollback notice once
+    // No home wifi: CHECK says what to do instead of trying.
+    tapRect(setui::updCheckRect());
+    if (st.hostUpStage() != 0 || g_fakeOta.checks) fail("checked with no wifi saved");
+    shot("update_no_wifi");
+
+    homenet::saveWifi(stickyHost.prefs(), "\xe0\xb8\x9a\xe0\xb9\x89\xe0\xb8\xb2\xe0\xb8\x99 5G", "password1");
+    shot("update_page");
+
+
+    // Up to date.
+    g_fakeOta.result = ota::Check{};
+    snprintf(g_fakeOta.result.remote.version, ota::VER_MAX, "v2.0.0-beta.1");
+    tapRect(setui::updCheckRect());
+    if (st.hostUpStage() != 1) fail("CHECK did not start");
+    shot("update_checking");
+    toybox.tick();
+    if (st.hostUpStage() != 2 || g_fakeOta.checks != 1) fail("the check did not run");
+    shot("update_up_to_date");
+    tapRect(setui::updInstallRect());
+    if (g_fakeOta.installs) fail("INSTALL pressed on an up-to-date page");
+    tapRect(setui::updDoneRect());
+    if (st.hostUpStage() != 0) fail("DONE did not go back");
+
+    // A check that fails says why.
+    g_fakeOta.checkErr = ota::Err::NoAnswer;
+    tapRect(setui::updCheckRect());
+    toybox.tick();
+    shot("update_check_failed");
+    tapRect(setui::updDoneRect());
+    g_fakeOta.checkErr = ota::Err::Ok;
+
+    // A release, with the fonts.
+    ota::Check& r = g_fakeOta.result;
+    snprintf(r.remote.version, ota::VER_MAX, "v2.0.0-beta.12");
+    snprintf(r.remote.date, sizeof(r.remote.date), "20 Nov 2026");
+    r.remote.app.bytes = 2412544;
+    r.remote.base.bytes = 1103072;
+    r.needApp = r.needBase = true;
+    tapRect(setui::updCheckRect());
+    toybox.tick();
+    shot("update_available");
+
+    // Low battery: no INSTALL to press.
+    const int batWas = sensors::batteryPercent();
+    const bool chgWas = sensors::charging();
+    sensors::hostSetBattery(12, false);
+    shot("update_low_battery");
+    tapRect(setui::updInstallRect());
+    if (g_fakeOta.installs) fail("installed on 12% battery");
+    sensors::hostSetBattery(80, false);
+
+    // Install, failing.
+    g_fakeOta.installErr = ota::Err::Download;
+    tapRect(setui::updInstallRect());
+    if (st.hostUpStage() != 3) fail("INSTALL did not start");
+    g_dumpEnabled = true;
+    setScreen("update_installing");  // painted by the progress callback itself
+    toybox.tick();
+    g_dumpEnabled = false;
+    if (g_fakeOta.installs != 1 || st.hostUpStage() != 4) fail("the install did not run");
+    shot("update_failed");
+    if (g_fakeOta.restarts) fail("restarted after a failed install");
+    tapRect(setui::updDoneRect());
+
+    // Install, working: RESTARTING, then the restart.
+    g_fakeOta.installErr = ota::Err::Ok;
+    tapRect(setui::updCheckRect());
+    toybox.tick();
+    tapRect(setui::updInstallRect());
+    toybox.tick();
+    shot("update_restarting");
+    toybox.tick();
+    if (g_fakeOta.restarts != 1) fail("no restart after a good install");
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);  // the real device is gone by now
+    tapAct(setui::ACT_UPDATE);
+
+    // From a computer.
+    g_fakeOta.lanScript = ota::Lan{};
+    g_fakeOta.lanScript.phase = ota::Lan::Waiting;
+    snprintf(g_fakeOta.lanScript.url, sizeof(g_fakeOta.lanScript.url), "http://toybox.local");
+    snprintf(g_fakeOta.lanScript.ip, sizeof(g_fakeOta.lanScript.ip), "192.168.1.123");
+    snprintf(g_fakeOta.lanScript.code, sizeof(g_fakeOta.lanScript.code), "480126");
+    tapRect(setui::updLanRect());
+    shot("update_lan_joining");
+    toybox.tick();
+    if (!g_fakeOta.lanUp || st.hostUpStage() != 5) fail("the computer page did not open");
+    shot("update_lan_code");
+    g_fakeOta.lanNow.phase = ota::Lan::Receiving;
+    g_fakeOta.lanNow.done = 1300000;
+    g_fakeOta.lanNow.total = 2412800;
+    snprintf(g_fakeOta.lanNow.incoming, ota::VER_MAX, "v2.0.0-beta.12");
+    toybox.tick();
+    shot("update_lan_receiving");
+    tapRect(setui::updDoneRect());
+    if (!g_fakeOta.lanUp) fail("DONE closed the page mid-upload");
+    g_fakeOta.lanNow.phase = ota::Lan::Waiting;
+    g_fakeOta.lanNow.err = ota::Err::NotToybox;
+    toybox.tick();
+    shot("update_lan_refused");
+    g_fakeOta.lanNow.phase = ota::Lan::Failed;
+    g_fakeOta.lanNow.err = ota::Err::WrongCode;
+    toybox.tick();
+    shot("update_lan_locked");
+    tapRect(setui::updDoneRect());
+    if (g_fakeOta.lanUp) fail("DONE left the server running");
+    // Back out from the computer page: the server goes with the screen.
+    tapRect(setui::updLanRect());
+    toybox.tick();
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    if (g_fakeOta.lanUp || st.hostPage() != 0) fail("back left the server running");
+    // Never got onto the network.
+    tapAct(setui::ACT_UPDATE);
+    g_fakeOta.lanScript.phase = ota::Lan::Failed;
+    g_fakeOta.lanScript.code[0] = 0;
+    g_fakeOta.lanScript.err = ota::Err::WifiNotFound;
+    tapRect(setui::updLanRect());
+    toybox.tick();
+    shot("update_lan_no_wifi");
+    tapRect(setui::updDoneRect());
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+
+    // From the SD card: no card, nothing there, a file that is not ours, then
+    // a release with a pack -- low battery, a failed install, a good one.
+    tapAct(setui::ACT_UPDATE);
+    g_fakeOta.cardScript = ota::Card{};  // NoCard
+    tapRect(setui::updCardRect());
+    if (st.hostUpStage() != 7) fail("FROM SD CARD did not start");
+    shot("update_card_reading");
+    toybox.tick();
+    if (st.hostUpStage() != 8 || g_fakeOta.cardScans != 1) fail("the card was not read");
+    shot("update_card_none");
+    tapRect(TRect{16, 712, SCREEN_W - 32, 56});
+    if (st.hostUpStage() != 0) fail("DONE did not leave the card screen");
+    g_fakeOta.cardScript.state = ota::Card::Nothing;
+    tapRect(setui::updCardRect());
+    toybox.tick();
+    shot("update_card_empty");
+    tapRect(TRect{16, 712, SCREEN_W - 32, 56});
+    g_fakeOta.cardScript.state = ota::Card::NotToybox;
+    snprintf(g_fakeOta.cardScript.bad, sizeof(g_fakeOta.cardScript.bad), "toybox-app.bin");
+    tapRect(setui::updCardRect());
+    toybox.tick();
+    shot("update_card_not_ours");
+    tapRect(setui::updCardGoRect());
+    if (g_fakeOta.cardInstalls) fail("installed a refused card");
+    tapRect(TRect{16, 712, SCREEN_W - 32, 56});
+    {
+      ota::Card& k = g_fakeOta.cardScript;
+      k = ota::Card{};
+      k.state = ota::Card::Found;
+      snprintf(k.version, sizeof(k.version), "v2.1.0");
+      k.files[0].found = true;
+      k.files[0].bytes = 1468006;
+      k.files[2].found = true;
+      k.files[2].bytes = 1153433;
+      k.files[3].found = true;
+      k.files[3].bytes = 943718;
+    }
+    tapRect(setui::updCardRect());
+    toybox.tick();
+    shot("update_card_found");
+    sensors::hostSetBattery(15, false);
+    shot("update_card_low_battery");
+    tapRect(setui::updCardGoRect());
+    if (g_fakeOta.cardInstalls) fail("installed from the card on 15% battery");
+    sensors::hostSetBattery(80, false);
+    g_fakeOta.cardErr = ota::Err::Download;
+    tapRect(setui::updCardGoRect());
+    if (st.hostUpStage() != 9) fail("INSTALL from the card did not start");
+    g_dumpEnabled = true;
+    setScreen("update_card_installing");
+    toybox.tick();
+    g_dumpEnabled = false;
+    if (g_fakeOta.cardInstalls != 1 || st.hostUpStage() != 10) fail("the card install did not run");
+    shot("update_card_failed");
+    const int restartsWas = g_fakeOta.restarts;
+    toybox.tick();
+    if (g_fakeOta.restarts != restartsWas) fail("restarted after a failed card install");
+    tapRect(setui::updDoneRect());
+    if (st.hostUpStage() != 0) fail("DONE did not leave a failed card install");
+    g_fakeOta.cardErr = ota::Err::Ok;
+    tapRect(setui::updCardRect());
+    toybox.tick();
+    tapRect(setui::updCardGoRect());
+    toybox.tick();
+    shot("update_card_done");
+    toybox.tick();
+    if (g_fakeOta.restarts != restartsWas + 1) fail("no restart after the card install");
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+
+    homenet::forgetWifi(stickyHost.prefs());
+    sensors::hostSetBattery(batWas, chgWas);
+    printf("update page ok (%d checks, %d installs, %d restart)\n", g_fakeOta.checks,
+           g_fakeOta.installs, g_fakeOta.restarts);
+    g_dumpEnabled = true;
+  }
 
   // The lock screen page, reached by the button on the settings screen.
   setScreen("settings_lock");
-  tapRect(setui::actionRect(setui::ACT_LOCK));
+  tapAct(setui::ACT_LOCK);
   if (!toybox.hostInSettings()) {
     printf("LOCK FAIL: the lock screen page did not open\n");
     abort();
@@ -1596,6 +3586,13 @@ int main() {
   {
     // The four on/off rows have to toggle and land back where they started,
     // or a setting can be moved into a state it cannot be moved out of.
+    g_dumpEnabled = false;
+    // d18: Sleep & wake is its own page now (Settings > DEVICE).
+    toybox.hostSettings().back();
+    tapAct(setui::ACT_SLEEP);
+    g_dumpEnabled = true;
+    setScreen("settings_sleep");
+    stickyHost.refresh(true);
     g_dumpEnabled = false;
     for (int r = setui::LR_ROTATE; r <= setui::LR_BATT; r++) {
       const lock::Config before = lock::config();
@@ -1618,18 +3615,21 @@ int main() {
       }
       tapRect(setui::sleepChipRect(wasIdx));
       const uint8_t wasWake = lock::config().wake;
+      // d38: two chips -- Last app, Home; a pinned note always comes first.
       tapRect(setui::wakeChipRect(1));
       if (lock::config().wake != lock::WAKE_HUB) {
         printf("LOCK FAIL: the hub wake chip did not take\n");
         abort();
       }
       tapRect(setui::wakeChipRect(0));
-      if (lock::config().wake != lock::WAKE_NOTE) {
-        printf("LOCK FAIL: the note wake chip did not take\n");
+      if (lock::config().wake != lock::WAKE_APP) {
+        printf("LOCK FAIL: the last-app wake chip did not take\n");
         abort();
       }
-      tapRect(setui::wakeChipRect(wasWake == lock::WAKE_HUB ? 1 : 0));
+      tapRect(setui::wakeChipRect(wasWake == lock::WAKE_APP ? 0 : 1));  // as it was
     }
+    toybox.hostSettings().back();
+    tapAct(setui::ACT_LOCK);
 
     // Every chip has to be reachable and has to be the one that ends up filled.
     // A chip row where two tap targets overlap looks right and picks the wrong
@@ -1669,7 +3669,7 @@ int main() {
     toybox.render(stickyHost.sharedCanvas());
     epd.displayFull();
     g_dumpEnabled = false;
-    tapRect(setui::wallRect(0));  // "mountains.tbi"
+    tapRect(setui::wallThumbRect(0));  // "mountains.tbi"
     if (!lockimg::have()) {
       printf("LOCK FAIL: choosing a file did not store a lock picture\n");
       abort();
@@ -1701,14 +3701,17 @@ int main() {
       printf("LOCK FAIL: REMOVE left the lock picture behind\n");
       abort();
     }
+    tapRect(setui::wallThumbRect(0));  // choose mountains.tbi again...
     tapRect(setui::lockPhoneRect());
-    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "NOTES") != 0) {
-      printf("LOCK FAIL: the phone line did not open the notes pairing\n");
+    // d52 (owner): pictures come in through Add over Wi-Fi (Settings page 4).
+    if (!toybox.hostInSettings() || toybox.hostSettings().hostPage() != 4) {
+      printf("LOCK FAIL: the phone line did not open Add over Wi-Fi (page %d)\n",
+             toybox.hostSettings().hostPage());
       abort();
     }
     toybox.goHub();
     toybox.openSettings();  // back into settings...
-    tapRect(setui::actionRect(setui::ACT_LOCK));  // ...and back to the lock page
+    tapAct(setui::ACT_LOCK);  // ...and back to the lock page
 
     // Back from the picture list goes up to the lock page, not out of it: it
     // was opened from a row there, and landing on the settings root would lose
@@ -1741,15 +3744,33 @@ int main() {
     toybox.openSettings();
     g_dumpEnabled = true;
     setScreen("settings_wallpaper");
-    tapRect(setui::actionRect(setui::ACT_WALL));
+    tapAct(setui::ACT_WALL);
     g_dumpEnabled = false;
     if (wallimg::have()) {
       printf("WALLPAPER FAIL: a wallpaper existed before one was chosen\n");
       abort();
     }
-    tapRect(setui::wallRect(0));  // "mountains.tbi"
+    tapRect(setui::wallThumbRect(0));  // "mountains.tbi"
     if (!wallimg::have()) {
       printf("WALLPAPER FAIL: choosing a file did not store a wallpaper\n");
+      abort();
+    }
+    // d47 (owner): Greys on Home, beside the preview.
+    tapRect(setui::homeGreyChip(1));
+    if (!wallimg::greyHome(stickyHost.prefs())) {
+      printf("WALLPAPER FAIL: Greys on Home did not turn on\n");
+      abort();
+    }
+    {
+      const bool wasDump = g_dumpEnabled;
+      g_dumpEnabled = true;
+      setScreen("settings_wallpaper_set");
+      stickyHost.refresh(true);
+      g_dumpEnabled = wasDump;
+    }
+    tapRect(setui::homeGreyChip(0));
+    if (wallimg::greyHome(stickyHost.prefs())) {
+      printf("WALLPAPER FAIL: Greys on Home did not turn off\n");
       abort();
     }
     // The chosen picture must actually reach the home screen.
@@ -1760,7 +3781,7 @@ int main() {
       abort();
     }
     toybox.openSettings();
-    tapRect(setui::actionRect(setui::ACT_WALL));
+    tapAct(setui::ACT_WALL);
     tapRect(setui::wallRemoveRect());
     if (wallimg::have()) {
       printf("WALLPAPER FAIL: REMOVE left the wallpaper behind\n");
@@ -1783,7 +3804,7 @@ int main() {
     toybox.goHub();
     toybox.hostHub().goHome();
     toybox.openSettings();
-    tapRect(setui::actionRect(setui::ACT_FILES));
+    tapAct(setui::ACT_FILES);
     if (toybox.hostSettings().hostPage() != 4) {
       printf("FILES FAIL: the row did not open the files page\n");
       abort();
@@ -1822,7 +3843,7 @@ int main() {
       printf("FILES FAIL: upload refused\n");
       abort();
     }
-    if (!fs.hostRename("/books/one-piece-v1.tbk", "one-piece-01.tbk")) {
+    if (!fs.hostRename("/books/one-piece-v1.epub", "one-piece-01.epub")) {
       printf("FILES FAIL: rename refused\n");
       abort();
     }
@@ -1852,7 +3873,7 @@ int main() {
     for (int i = 0; i < nAfter; i++) {
       if (strcmp(after[i].path, "/books/walden.epub") == 0 && after[i].size == 812000)
         sawNew = true;
-      if (strcmp(after[i].path, "/books/one-piece-01.tbk") == 0) sawRenamed = true;
+      if (strcmp(after[i].path, "/books/one-piece-01.epub") == 0) sawRenamed = true;
       if (strcmp(after[i].path, "/wallpapers/mountains.tbi") == 0) sawDeleted = false;
     }
     if (nAfter != nBefore || !sawNew || !sawRenamed || !sawDeleted) {
@@ -1876,6 +3897,45 @@ int main() {
       printf("FILES FAIL: the card was never handed back\n");
       abort();
     }
+    // d77 (owner): the phone page's New note and New event.
+    {
+      if (!fs.hostQuickNote("Call Sam\nabout the boiler") ) {
+        printf("QUICK FAIL: the quick note did not save\n");
+        abort();
+      }
+      String qb;
+      if (!note::load("Call Sam", qb) || !strstr(qb.c_str(), "boiler")) {
+        printf("QUICK FAIL: the quick note is not named by its first line\n");
+        abort();
+      }
+      static cal::Store before;
+      cal::load(before);
+      if (fs.hostQuickEvent("Dentist", "2026-08-13", "18:30") != 0 ||
+          fs.hostQuickEvent("Bins out", "2026-08-14", "") != 0 ||
+          fs.hostQuickEvent("", "2026-08-14", "") != 1 || fs.hostQuickEvent("X", "2026-02-30", "") != 1 ||
+          fs.hostQuickEvent("X", "2026-08-14", "25:00") != 1) {
+        printf("QUICK FAIL: events took or refused the wrong things\n");
+        abort();
+      }
+      static cal::Store after;
+      cal::load(after);
+      bool timed = false, allDay = false;
+      for (int i = 0; i < after.n; i++) {
+        const cal::Item& it = after.items[i];
+        if (!strcmp(it.title, "Dentist") && it.day == 13 && it.hour == 18 && it.minute == 30 && !it.allDay && it.popup)
+          timed = true;
+        if (!strcmp(it.title, "Bins out") && it.allDay && it.popup) allDay = true;
+      }
+      if (after.n != before.n + 2 || !timed || !allDay) {
+        printf("QUICK FAIL: the calendar has %d (was %d), timed %d all-day %d\n", after.n, before.n,
+               timed, allDay);
+        abort();
+      }
+      // Leave the calendar and notes as they were for the screens after.
+      cal::save(before);
+      note::remove("Call Sam");
+      printf("quick add ok (note named by its first line, events timed and all day, bad ones refused)\n");
+    }
     g_dumpEnabled = true;
     setScreen("settings_files_done");
     stickyHost.refresh(true);
@@ -1888,11 +3948,57 @@ int main() {
       abort();
     }
     // ...and so must leaving settings by any other door.
-    tapRect(setui::actionRect(setui::ACT_FILES));
+    tapAct(setui::ACT_FILES);
     toybox.goHub();
     if (toybox.hostSettings().hostFiles().hasClient()) {
       printf("FILES FAIL: the access point outlived settings\n");
       abort();
+    }
+    // d37: home Wi-Fi first. Saved and answering: the page's own address, no
+    // popup; "Use the Sticky's Wi-Fi" goes back to the access point. None
+    // saved: the popup says so, and a tap takes it down.
+    {
+      const bool hadWifi = homenet::haveWifi(prefs);
+      homenet::saveWifi(prefs, "Home-2.4", "secret123");
+      toybox.openSettings();
+      g_keepWifiPrompt = true;
+      tapAct(setui::ACT_FILES);
+      auto& hf = toybox.hostSettings().hostFiles();
+      if (!hf.home() || toybox.hostSettings().hostWifiPrompt()) {
+        printf("FILES FAIL: a saved home Wi-Fi was not used first (home %d popup %d)\n", hf.home(),
+               toybox.hostSettings().hostWifiPrompt());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("settings_files_home");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(setui::filesOwnRect());
+      if (hf.home()) {
+        printf("FILES FAIL: Use the Sticky's Wi-Fi stayed on the home network\n");
+        abort();
+      }
+      tapRect(setui::filesDoneRect());
+      homenet::forgetWifi(prefs);
+      toybox.openSettings();
+      tapAct(setui::ACT_FILES);
+      if (!toybox.hostSettings().hostWifiPrompt()) {
+        printf("FILES FAIL: no popup with no home Wi-Fi saved\n");
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("settings_files_nowifi");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, 400);
+      if (toybox.hostSettings().hostWifiPrompt() || toybox.hostSettings().hostPage() != 4) {
+        printf("FILES FAIL: a tap did not take the popup down\n");
+        abort();
+      }
+      tapRect(setui::filesDoneRect());
+      g_keepWifiPrompt = false;
+      if (hadWifi) homenet::saveWifi(prefs, "\xe0\xb8\x9a\xe0\xb9\x89\xe0\xb8\xb2\xe0\xb8\x99 5G", "password1");
+      toybox.goHub();
     }
     toybox.hostHub().goHome();
     g_dumpEnabled = true;
@@ -1920,7 +4026,7 @@ int main() {
     stickyHost.refresh(true);
     g_dumpEnabled = false;
 
-    tapRect(setui::actionRect(setui::ACT_CLOCK));
+    tapAct(setui::ACT_CLOCK);
     if (toybox.hostSettings().hostPage() != 6) {
       printf("CLOCK FAIL: the row did not open the clock page\n");
       abort();
@@ -1983,7 +4089,7 @@ int main() {
     g_clockRefuses = true;
     sensors::hostSetClock(false);
     g_clockSetMs = 0;
-    tapRect(setui::actionRect(setui::ACT_CLOCK));
+    tapAct(setui::ACT_CLOCK);
     for (int i = 0; i < 5 && !toybox.hostSettings().hostClock().wasRefused(); i++) toybox.tick();
     auto& cs2 = toybox.hostSettings().hostClock();
     if (!cs2.wasRefused() || cs2.wasSet() || g_clockSetMs == 0) {
@@ -1997,7 +4103,7 @@ int main() {
     g_dumpEnabled = false;
     tapRect(setui::clockDoneRect());
     g_clockRefuses = false;
-    tapRect(setui::actionRect(setui::ACT_CLOCK));
+    tapAct(setui::ACT_CLOCK);
     toybox.goHub();
     if (toybox.hostSettings().hostClock().hasClient()) {
       printf("CLOCK FAIL: the access point outlived settings\n");
@@ -2009,364 +4115,188 @@ int main() {
     printf("clock from phone ok (row reads it, page sets it, ap closes)\n");
   }
 
-  // --- the book reader ------------------------------------------------------
-  // The .tbk reader against the host's two invented volumes: the list, a page,
-  // the turn zones (including the right-to-left swap), the side buttons, the
-  // ends of the book, and the position surviving a trip out and back in.
+  // --- the clock from the internet, through the home Wi-Fi ------------------
+  // The phone's page now sends a POSIX time-zone rule with the time, and can
+  // save a home network. With both, the clock page offers FROM THE INTERNET.
+  // Guarded: the zone is stored, a short password is refused before it can
+  // fail at a router, the button exists only when it can work, the number
+  // that reaches the chip is UTC moved into the saved zone, and the radio is
+  // switched off on every path -- success and each failure.
   {
     g_dumpEnabled = false;
+    char tzBuf[homenet::TZ_MAX];
+    homenet::tz(prefs, tzBuf, sizeof(tzBuf));
+    if (strcmp(tzBuf, "STD-7") != 0) {
+      printf("NET FAIL: the phone's zone was stored as '%s'\n", tzBuf);
+      abort();
+    }
+    // UTC -> wall clock, under rules the phone page produces. Expected
+    // values from the IANA database (Python zoneinfo) for the real zones.
+    struct { const char* tz; time_t utc; int hh, mm; } cases[] = {
+        {"STD-7", 1787300000, 15, 13},                                  // Bangkok
+        {"STD-1DST,M3.5.0,M10.5.0/3", 1787300000, 10, 13},               // Berlin, summer
+        {"STD-1DST,M3.5.0,M10.5.0/3", 1798761600, 1, 0},                // Berlin, winter
+        {"STD5DST,M3.2.0,M11.1.0", 1798761600, 19, 0},                  // New York, the day before
+        {"STD-5:30", 1787300000, 13, 43},                                 // Kolkata
+        {"STD-10:30DST-11,M10.1.0,M4.1.0", 1798761600, 11, 0},          // Lord Howe, summer
+    };
+    for (const auto& k : cases) {
+      const int64_t ms = homenet::localEpochMs(k.utc, k.tz);
+      const int m = (int)((ms / 60000) % (24 * 60));
+      if (m != k.hh * 60 + k.mm) {
+        printf("NET FAIL: %s at %ld gave %02d:%02d, want %02d:%02d\n", k.tz, (long)k.utc, m / 60,
+               m % 60, k.hh, k.mm);
+        abort();
+      }
+    }
+    if (homenet::tzLooksValid("STD-7;rm") || homenet::saveTz(prefs, "")) {
+      printf("NET FAIL: a junk zone was accepted\n");
+      abort();
+    }
+
     toybox.goHub();
     toybox.hostHub().goHome();
-    toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);  // STUDY
-    {
-      // BOOKS is the drawer's first cell.
-      const int rows = (4 + 1) / 2;
-      int y0 = hubui::FOLDER_TOP +
-               ((hubui::FOLDER_BOTTOM - hubui::FOLDER_TOP) - rows * hubui::ROW_STEP) / 2;
+    homenet::forgetWifi(prefs);
+    toybox.openSettings();
+    tapAct(setui::ACT_CLOCK);
+    // No home Wi-Fi: the button is not there; its spot is Done's (d59: Done
+    // takes the whole width then, and all of it works).
+    tapRect(setui::clockNetRect());
+    if (toybox.hostSettings().hostNetStage() != 0 || toybox.hostSettings().hostPage() == 6) {
+      printf("NET FAIL: the internet button answered with no home wifi saved\n");
+      abort();
+    }
+    tapAct(setui::ACT_CLOCK);
+    auto& cs = toybox.hostSettings().hostClock();
+    if (cs.hostSendWifi("Home", "short") || homenet::haveWifi(prefs)) {
+      printf("NET FAIL: a 5-character WPA password was stored\n");
+      abort();
+    }
+    if (!cs.hostSendWifi("Somchai 5G", "correct horse") || !homenet::haveWifi(prefs)) {
+      printf("NET FAIL: a good home wifi was not stored\n");
+      abort();
+    }
+    for (int i = 0; i < 5 && !cs.wasSet(); i++) toybox.tick();
+    g_dumpEnabled = true;
+    setScreen("settings_clock_set_wifi");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::clockDoneRect());
+
+    // With both saved, the first screen offers the internet.
+    tapAct(setui::ACT_CLOCK);
+    g_dumpEnabled = true;
+    setScreen("settings_clock_net_offer");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+
+    struct { homenet::Result net; const char* shot; } runs[] = {
+        {homenet::Result::Ok, "settings_clock_net_ok"},
+        {homenet::Result::NotFound, "settings_clock_net_notfound"},
+        {homenet::Result::Refused, "settings_clock_net_refused"},
+        {homenet::Result::NoInternet, "settings_clock_net_nointernet"},
+    };
+    bool first = true;
+    for (const auto& r : runs) {
+      if (!first) tapAct(setui::ACT_CLOCK);
+      first = false;
+      homenet::g_hostNet = r.net;
+      homenet::g_hostJoins = homenet::g_hostOffs = 0;
+      g_clockSetMs = 0;
+      if (r.net == homenet::Result::Ok) g_dumpEnabled = true;
+      if (r.net == homenet::Result::Ok) setScreen("settings_clock_net_busy");
+      // d37: the page may be on the home Wi-Fi; leaving it is one more radio off.
+      const int offsBefore = cs.home() ? 1 : 0;
+      tapRect(setui::clockNetRect());
+      g_dumpEnabled = false;
+      if (toybox.hostSettings().hostNetStage() != 1 || cs.hasClient()) {
+        printf("NET FAIL: the button did not start (stage %d) or the AP stayed up\n",
+               toybox.hostSettings().hostNetStage());
+        abort();
+      }
+      toybox.tick();
+      if (toybox.hostSettings().hostNetStage() != 2 || homenet::g_hostJoins != 1 ||
+          homenet::g_hostOffs != 1 + offsBefore) {
+        printf("NET FAIL (%s): stage %d, joins %d, radio offs %d\n", r.shot,
+               toybox.hostSettings().hostNetStage(), homenet::g_hostJoins, homenet::g_hostOffs);
+        abort();
+      }
+      const bool wantSet = r.net == homenet::Result::Ok;
+      const int64_t want = homenet::localEpochMs(homenet::g_hostUtc, "STD-7");
+      if (wantSet ? g_clockSetMs != want : g_clockSetMs != 0) {
+        printf("NET FAIL (%s): the chip got %lld, want %lld\n", r.shot, (long long)g_clockSetMs,
+               (long long)(wantSet ? want : 0));
+        abort();
+      }
       g_dumpEnabled = true;
-      setScreen("tool_books_list");
-      toybox.onTap(EPD_W / 4, y0 + hubui::TILE / 2);
+      setScreen(r.shot);
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(setui::clockDoneRect());
+      if (toybox.hostSettings().hostPage() != 0 || toybox.hostSettings().hostNetStage() != 0) {
+        printf("NET FAIL (%s): DONE did not return to settings\n", r.shot);
+        abort();
+      }
     }
-    BookTool* bt = static_cast<BookTool*>(toybox.hostActive());
-    if (!toybox.hostInApp() || toybox.hostIdx() != 9 || bt->hostScreen() != 0) {
-      printf("BOOK FAIL: the STUDY drawer's first cell did not open the list\n");
-      abort();
-    }
-
-    // First open shows the HOW TO READ card -- the page view has no chrome,
-    // so nothing else ever says what the power button does. GOT IT dismisses
-    // it for this run without suppressing it for the next.
-    setScreen("tool_books_help");
-    epd.clear();
-    toybox.render(stickyHost.sharedCanvas());
-    epd.displayFull();
-    toybox.onTap(help::OK_BTN.x + 10, help::OK_BTN.y + 10);
-    if (help::suppressed(stickyHost.prefs(), "bk")) {
-      printf("BOOK FAIL: GOT IT suppressed the card for ever\n");
-      abort();
-    }
-
-    // The top shelf is a series folder and the two loose books; the folder
-    // opens onto its own list, which needs two pages.
-    if (bt->hostFolders() != 1 || bt->hostItems() != 3) {
-      printf("BOOK FAIL: the top shelf is %d folders and %d rows\n", bt->hostFolders(),
-             bt->hostItems());
-      abort();
-    }
-    setScreen("tool_books_series");
-    toybox.onTap(240, shelf::Y0 + 10);  // the series row
-    if (strcmp(bt->hostDir(), "/books/One Piece") != 0 || bt->hostFolders() != 0 ||
-        bt->hostItems() != 9) {
-      printf("BOOK FAIL: the series opened as '%s' with %d rows\n", bt->hostDir(),
-             bt->hostItems());
-      abort();
-    }
-    // MORE goes to the second page, BACK returns; nine books over seven rows.
-    setScreen("tool_books_series_p2");
-    toybox.onTap(EPD_W - 16 - shelf::PAGER_W / 2, shelf::PAGER_Y + shelf::PAGER_H / 2);
-    if (bt->hostListPage() != 1) {
-      printf("BOOK FAIL: MORE did not turn the list page\n");
-      abort();
-    }
-    g_dumpEnabled = false;
-    toybox.onTap(16 + shelf::PAGER_W / 2, shelf::PAGER_Y + shelf::PAGER_H / 2);
-    if (bt->hostListPage() != 0) {
-      printf("BOOK FAIL: BACK did not return to the first list page\n");
-      abort();
-    }
-
-    // Open the manga (right-to-left, 12 pages) and read a few pages.
-    g_dumpEnabled = true;
-    setScreen("tool_books_page");
-    toybox.onTap(240, bookui::LIST_Y0 + 10);
-    if (bt->hostScreen() != 1 || bt->hostPage() != 0) {
-      printf("BOOK FAIL: opening a book did not land on its first page\n");
-      abort();
-    }
-    // A first open builds the cover mid-open but no longer repaints for it:
-    // the loading face stays as painted and the page is the next thing the
-    // panel shows. The cover must still exist afterwards.
-    if (!bthumb::have("/books/One Piece/one-piece-v1.tbk")) {
-      printf("BOOK FAIL: the first open did not build the cover\n");
-      abort();
-    }
-    // A 1-bit page still arrives whole -- 48 KB is a block this device can
-    // find, and the blit wants it contiguous.
-    if (bt->hostPageBufBytes() != 48000) {
-      printf("BOOK FAIL: a 1-bit book holds %u bytes, not one page\n",
-             (unsigned)bt->hostPageBufBytes());
-      abort();
-    }
-    g_dumpEnabled = false;
-
-    // This volume carries a cover made on a PC, and that is what the card's
-    // full-size cover must be -- byte for byte, because a 480x800 one-bit
-    // source neither scales nor dithers on the way through. Page 0 would
-    // differ in every band, which is exactly the bug this guards.
+    // The backup network: tried only when the first is not there or refuses;
+    // its name is the one reported; when both fail the radio is still off.
     {
-      uint8_t* want = (uint8_t*)malloc(48000);
-      uint8_t* got = (uint8_t*)malloc(48000);
-      char bp[48];
-      bthumb::bigPath("/books/One Piece/one-piece-v1.tbk", bp, sizeof(bp));
-      if (!want || !got || !stickyHost.bookCover(want)) {
-        printf("TBKCOVER FAIL: the book did not hand back its embedded cover\n");
+      if (!cs.hostSendWifi("Phone hotspot", "hotspot123", 1) ||
+          !homenet::haveWifiSlot(prefs, 1)) {
+        printf("NET FAIL: the backup wifi was not stored\n");
         abort();
       }
-      if (stickyHost.sdReadWhole(bp, got, 48000) != 48000 || memcmp(want, got, 48000) != 0) {
-        printf("TBKCOVER FAIL: the stored cover is not the embedded one\n");
+      homenet::g_hostNet = homenet::Result::NotFound;
+      homenet::g_hostNet2 = homenet::Result::Ok;
+      homenet::g_hostOffs = 0;
+      g_clockSetMs = 0;
+      if (homenet::syncClock(prefs) != homenet::Result::Ok || g_clockSetMs == 0 ||
+          strcmp(homenet::g_joined, "Phone hotspot") != 0 || homenet::g_hostOffs != 2) {
+        printf("NET FAIL: backup: joined '%s', clock %lld, offs %d\n", homenet::g_joined,
+               (long long)g_clockSetMs, homenet::g_hostOffs);
         abort();
       }
-      // ...and a book with no embedded cover still gets one from page 0.
-      uint8_t* p0 = (uint8_t*)malloc(48000);
-      char wp[48];
-      bthumb::bigPath("/books/walden.tbk", wp, sizeof(wp));
-      if (p0 && stickyHost.sdReadWhole(wp, p0, 48000) == 48000 &&
-          memcmp(want, p0, 48000) == 0) {
-        printf("TBKCOVER FAIL: a book with no cover borrowed another book's\n");
+      homenet::g_hostNet = homenet::Result::Ok;  // the first answers: the backup is not tried
+      if (homenet::syncClock(prefs) != homenet::Result::Ok ||
+          strcmp(homenet::g_joined, "Somchai 5G") != 0) {
+        printf("NET FAIL: with the first network up, '%s' was joined\n", homenet::g_joined);
         abort();
       }
-      free(p0);
-      free(want);
-      free(got);
-    }
-
-    // A build that fails must leave nothing behind: no thumbnail standing in
-    // front of a cover that was never written, and no permanent marker either.
-    // Nothing in this reader decodes, so a failure is the card or the heap
-    // having a bad moment, and the right answer is to try again next time.
-    {
-      const char* victim = "/books/walden.tbk";
-      char sp[24];
-      bthumb::path(victim, sp, sizeof(sp));
-      tfs::remove(sp);
-      uint8_t* page = (uint8_t*)malloc(48000);
-      memset(page, 0xFF, 48000);
-      sdcard::hostFailNextStreamClose();
-      if (bthumb::makeAndSave(stickyHost, victim, page, 1)) {
-        printf("TBKCOVER FAIL: a failed stream close was reported as success\n");
+      homenet::g_hostNet = homenet::Result::Refused;
+      homenet::g_hostNet2 = homenet::Result::NotFound;
+      homenet::g_hostOffs = 0;
+      if (homenet::syncClock(prefs) != homenet::Result::NotFound || homenet::g_hostOffs != 2) {
+        printf("NET FAIL: both down should report the backup's answer, radio off\n");
         abort();
       }
-      if (bthumb::have(victim)) {
-        printf("TBKCOVER FAIL: a thumbnail survived a cover that was never written\n");
-        abort();
-      }
-      if (bthumb::failed(victim)) {
-        printf("TBKCOVER FAIL: a passing failure was marked permanent\n");
-        abort();
-      }
-      // And the retry works, which is the whole point of not marking it.
-      if (!bthumb::makeAndSave(stickyHost, victim, page, 1) || !bthumb::have(victim)) {
-        printf("TBKCOVER FAIL: the retry did not make the cover\n");
-        abort();
-      }
-      free(page);
-    }
-    // RTL: forward is the LEFT third; the right third must go nowhere at the
-    // cover.
-    toybox.onTap(EPD_W - 20, 400);
-    if (bt->hostPage() != 0) {
-      printf("BOOK FAIL: an rtl book paged forward off the right edge\n");
-      abort();
-    }
-    toybox.onTap(20, 400);   // forward
-    toybox.onTap(20, 400);   // forward
-    if (bt->hostPage() != 2) {
-      printf("BOOK FAIL: two left taps should stand on page 3 of a manga\n");
-      abort();
-    }
-    toybox.onButton(SideBtn::Down);  // DOWN is always forward
-    if (bt->hostPage() != 3) {
-      printf("BOOK FAIL: DOWN did not page forward\n");
-      abort();
-    }
-    toybox.onButton(SideBtn::Up);
-    if (bt->hostPage() != 2) {
-      printf("BOOK FAIL: UP did not page back\n");
-      abort();
-    }
-    // The middle toggles the footer chrome; capture it once.
-    g_dumpEnabled = true;
-    setScreen("tool_books_footer");
-    toybox.onTap(240, 400);
-    g_dumpEnabled = false;
-    toybox.onTap(240, 400);  // and away again
-
-    // Leave through the corner, reopen: the book must remember page 3.
-    toybox.onTap(20, 20);
-    if (bt->hostScreen() != 0) {
-      printf("BOOK FAIL: the corner did not leave the page view\n");
-      abort();
-    }
-    toybox.onTap(240, bookui::LIST_Y0 + 10);
-    if (bt->hostPage() != 2) {
-      printf("BOOK FAIL: the book forgot its page across a close\n");
-      abort();
-    }
-    toybox.onTap(20, 20);
-    // The back arrow on a series list climbs out of the folder rather than
-    // out of the app.
-    toybox.onTap(20, 20);
-    if (!toybox.hostInApp() || strcmp(bt->hostDir(), "/books") != 0) {
-      printf("BOOK FAIL: back did not climb out of the series\n");
-      abort();
-    }
-
-    // The grey volume: the host build has no grey waveform, so opening it must
-    // land on the 1-bit fallback dither -- which is also the render captured.
-    g_dumpEnabled = true;
-    setScreen("tool_books_grey");
-    toybox.onTap(240, bookui::LIST_Y0 + 2 * bookui::LIST_ROW_H + 10);
-    if (bt->hostScreen() != 1) {
-      printf("BOOK FAIL: the grey book did not open\n");
-      abort();
-    }
-    // And it holds NOTHING. A grey page is 96,000 bytes; asking for that in
-    // one run is what stopped every grey book on the owner's card from
-    // opening at all, so the page goes to the panel -- and to the canvas --
-    // a band at a time and is never assembled. If this ever goes non-zero
-    // again, grey books are one fragmented heap away from being unopenable.
-    if (bt->hostPageBufBytes() != 0) {
-      printf("BOOK FAIL: a grey book allocated %u bytes of page buffer\n",
-             (unsigned)bt->hostPageBufBytes());
-      abort();
-    }
-    g_dumpEnabled = false;
-    toybox.onButton(SideBtn::Down);
-    if (bt->hostPage() != 1) {
-      printf("BOOK FAIL: the grey book did not turn\n");
-      abort();
-    }
-    // --- the panel behind the power button ----------------------------------
-    // The same panel the EPUB reader carries, minus the two things a .tbk has
-    // no opinion about: no chapters to list, no type to set.
-    g_dumpEnabled = true;
-    if (!toybox.onButton(SideBtn::Ok) || bt->hostMenu() == 0) {
-      printf("BOOK FAIL: OK did not open the panel\n");
-      abort();
-    }
-    setScreen("tool_books_options");
-    stickyHost.refresh(true);
-    checkCornerClock("tbk");
-
-    // Keep this page, from the + on the bookmarks row, and prove it reached
-    // the card rather than a variable.
-    g_dumpEnabled = false;
-    toybox.onTap(rmenu::plusRect(1, 480).x + 40, rmenu::plusRect(1, 480).y + 40);
-    if (bt->hostMarkCount() != 1) {
-      printf("BOOK FAIL: keeping a page gave %d marks\n", bt->hostMarkCount());
-      abort();
-    }
-    {
-      char mp[48];
-      marks::path("/books/grey-test.tbk", mp, sizeof(mp));
-      uint8_t raw[marks::FILE_BYTES];
-      if (stickyHost.sdReadFile(mp, raw, sizeof(raw)) != marks::FILE_BYTES ||
-          memcmp(raw, "TBM3", 4) != 0 || raw[4] != 1) {
-        printf("BOOK FAIL: no bookmark file on the card at %s\n", mp);
+      // Only a backup saved: it is used, and named.
+      homenet::forgetWifiSlot(prefs, 0);
+      homenet::g_hostNet = homenet::Result::Ok;
+      homenet::g_hostNet2 = homenet::Result::NoWifiSaved;
+      char nm[homenet::SSID_MAX];
+      homenet::wifiName(prefs, nm, sizeof(nm));
+      if (!homenet::haveWifi(prefs) || strcmp(nm, "Phone hotspot") != 0 ||
+          homenet::syncClock(prefs) != homenet::Result::Ok) {
+        printf("NET FAIL: a backup alone did not work (name '%s')\n", nm);
         abort();
       }
     }
-
-    // The jump dial: fifties, tens and ones, and the side buttons do ones.
-    toybox.onTap(240, rmenu::rootRect(0, 480).y + 40);
-    if (bt->hostMenu() != (int)rmenu::Page::Contents) {
-      printf("BOOK FAIL: the jump screen did not open\n");
-      abort();
-    }
-    g_dumpEnabled = true;
-    setScreen("tool_books_jump");
-    stickyHost.refresh(true);
-    g_dumpEnabled = false;
-    {
-      // The keypad. The grey book is three pages, so a 9 is a typo and must be
-      // refused rather than clamped -- clamping a mis-key lands you somewhere
-      // you did not ask for and looks like the device deciding for itself.
-      auto key = [&](int i) {
-        const TRect r = BookTool::hostKeyRect(i, 480);
-        toybox.onTap(r.x + r.w / 2, r.y + r.h / 2);
-      };
-      const uint32_t before = bt->hostDialled();
-      key(8);  // "9", a typo in a three-page book
-      if (bt->hostDialled() != before) {
-        printf("BOOK FAIL: 9 was accepted in a 3-page book (%lu -> %lu)\n",
-               (unsigned long)before, (unsigned long)bt->hostDialled());
-        abort();
-      }
-      key(2);  // "3", the last page
-      if (bt->hostDialled() != 2) {
-        printf("BOOK FAIL: keying 3 dialled %lu\n", (unsigned long)bt->hostDialled());
-        abort();
-      }
-      key(11);  // BACK, clearing it
-      key(1);   // "2"
-      if (bt->hostDialled() != 1) {
-        printf("BOOK FAIL: BACK then 2 dialled %lu\n", (unsigned long)bt->hostDialled());
-        abort();
-      }
-      toybox.onTap(240, 680);  // GO
-      if (bt->hostMenu() != 0 || bt->hostPage() != 1) {
-        printf("BOOK FAIL: GO landed on page %lu (menu %d)\n", (unsigned long)bt->hostPage(),
-               bt->hostMenu());
-        abort();
-      }
-    }
-
-    // Page turns is a row that cycles in place: three taps must come back to
-    // where it started, and none of them may leave the panel.
-    toybox.onButton(SideBtn::Ok);
-    {
-      const rmenu::Refresh was = rmenu::refreshMode(stickyHost.prefs(), false);
-      for (int i = 0; i < 3; i++) {
-        toybox.onTap(240, rmenu::rootRect(2, 480).y + 40);
-        if (bt->hostMenu() == 0) {
-          printf("BOOK FAIL: the page turns row left the panel\n");
-          abort();
-        }
-      }
-      if (rmenu::refreshMode(stickyHost.prefs(), false) != was) {
-        printf("BOOK FAIL: three taps on page turns did not come back to %s\n",
-               rmenu::refreshLabel(was));
-        abort();
-      }
-    }
-
-    // And the way out is the row under it -- row 4 now, with "Start again"
-    // between the settings and the exit.
-    toybox.onTap(240, rmenu::rootRect(4, 480).y + 40);
-    if (bt->hostScreen() != 0) {
-      printf("BOOK FAIL: CLOSE THE BOOK did not close it\n");
-      abort();
-    }
-
-    // Now REOPEN it. A mark that is only in RAM looks identical to a mark on
-    // the card until the book is closed, which is how a bookmark that was
-    // never written once got all the way to hardware: the panel said "1 kept",
-    // the beep sounded, and the card had nothing on it.
-    toybox.onTap(240, bookui::LIST_Y0 + 2 * bookui::LIST_ROW_H + 10);
-    if (bt->hostScreen() != 1) {
-      printf("BOOK FAIL: the book did not reopen\n");
-      abort();
-    }
-    toybox.onButton(SideBtn::Ok);
-    if (bt->hostMarkCount() != 1) {
-      printf("BOOK FAIL: the kept page did not survive closing the book (%d marks)\n",
-             bt->hostMarkCount());
-      abort();
-    }
-    toybox.onTap(240, rmenu::rootRect(4, 480).y + 40);  // close it again
-    printf("tbk panel ok (keypad refuses a typo, marks survive the book closing)\n");
-    // ...and means nothing on the list, so main.cpp falls through to its own
-    // uses of the button.
-    if (toybox.onButton(SideBtn::Ok)) {
-      printf("BOOK FAIL: OK was swallowed on the book list\n");
+    homenet::g_hostNet = homenet::Result::Ok;
+    homenet::g_hostNet2 = homenet::Result::NoWifiSaved;
+    homenet::forgetWifi(prefs);
+    if (homenet::haveWifi(prefs)) {
+      printf("NET FAIL: forgetWifi left a network behind\n");
       abort();
     }
     toybox.goHub();
     toybox.hostHub().goHome();
+    sensors::hostSetClock(true);
     g_dumpEnabled = true;
-    printf("book reader ok (list, rtl turns, buttons, ends, position, grey fallback)\n");
-    printf("tbk covers ok (embedded beats page 0, a failed build retries cleanly)\n");
+    printf("clock from the internet ok (zone stored, 6 zones converted, 4 network outcomes, backup network, radio off each time)\n");
+  }
 
+  {
+    g_dumpEnabled = false;
     // --- a cover the owner put beside the book ------------------------------
     // This path shipped in beta.26 with no guard at all and crashed the device
     // on the first book that used it: it ran the finished picture through the
@@ -2376,7 +4306,7 @@ int main() {
     // builder cannot produce that: it re-dithers, and a re-dither of a dithered
     // picture is never bit-identical.
     {
-      const char* kBook = "/books/walden.tbk";
+      const char* kBook = "/books/walden.epub";
       uint8_t side[tbimg::FILE_SIZE];
       auto paint = [&](int seed) {
         side[0] = 'T'; side[1] = 'B'; side[2] = 'I'; side[3] = '1';
@@ -2396,7 +4326,7 @@ int main() {
         printf("SIDECAR FAIL: a sidecar beside the book was not picked up\n");
         abort();
       }
-      char big[48];
+      char big[bstore::PATH_CAP];
       bthumb::bigPath(kBook, big, sizeof(big));
       if (sdcard::hostCardFileSize(big) != bthumb::BIG_BYTES) {
         printf("SIDECAR FAIL: the cover on the card is %d bytes\n",
@@ -2432,80 +4362,7 @@ int main() {
       }
       printf("sidecar covers ok (copied byte for byte, replaced when it changes)\n");
     }
-  }
-
-  // --- the .tbk header ---------------------------------------------------------
-  // The rules a PC-side converter has to match, tested on bytes rather than
-  // through a card. dataOffset was in the format from the start but assumed
-  // rather than read until covers arrived, so its edge cases are the ones a
-  // file in the wild is most likely to land on.
-  {
-    g_dumpEnabled = false;
-    auto header = [](uint8_t bpp, uint8_t flags, uint32_t pages, uint32_t dataOff,
-                     uint8_t* h) {
-      memset(h, 0, 64);
-      memcpy(h, "TBK1", 4);
-      h[4] = 480 & 255; h[5] = 480 >> 8;
-      h[6] = 800 & 255; h[7] = 800 >> 8;
-      h[8] = bpp;
-      h[9] = flags;
-      h[12] = (uint8_t)(pages & 255); h[13] = (uint8_t)(pages >> 8);
-      const uint32_t pb = 48000u * bpp;
-      h[16] = (uint8_t)(pb & 255); h[17] = (uint8_t)((pb >> 8) & 255);
-      h[18] = (uint8_t)((pb >> 16) & 255); h[19] = (uint8_t)((pb >> 24) & 255);
-      h[20] = (uint8_t)(dataOff & 255); h[21] = (uint8_t)((dataOff >> 8) & 255);
-      h[22] = (uint8_t)((dataOff >> 16) & 255); h[23] = (uint8_t)((dataOff >> 24) & 255);
-      strcpy((char*)h + 24, "A Title");
-    };
-    uint8_t h[64];
-    sdcard::BookMeta m;
-
-    // The ordinary file every converter has written until now.
-    header(1, 0, 12, 64, h);
-    if (!sdcard::parseTbkBytes(h, m) || m.cover || m.dataOffset != 64 || m.rtl) {
-      printf("TBKHDR FAIL: a plain header parsed as cover=%d off=%u\n", (int)m.cover,
-             (unsigned)m.dataOffset);
-      abort();
-    }
-    // One with a cover: flag set, pages pushed past it.
-    header(1, 2, 12, 64 + 48000, h);
-    if (!sdcard::parseTbkBytes(h, m) || !m.cover || m.dataOffset != 64 + 48000) {
-      printf("TBKHDR FAIL: a cover header parsed as cover=%d off=%u\n", (int)m.cover,
-             (unsigned)m.dataOffset);
-      abort();
-    }
-    // Both flags together: rtl and a cover are independent bits.
-    header(1, 1 | 2, 12, 64 + 48000, h);
-    if (!sdcard::parseTbkBytes(h, m) || !m.cover || !m.rtl) {
-      printf("TBKHDR FAIL: rtl and cover did not survive together\n");
-      abort();
-    }
-    // Claims a cover but leaves no room for one: the flag is dropped rather
-    // than believed, because believing it reads page 0 out of the middle of
-    // the cover.
-    header(1, 2, 12, 64, h);
-    if (!sdcard::parseTbkBytes(h, m) || m.cover || m.dataOffset != 64) {
-      printf("TBKHDR FAIL: an impossible cover claim was believed\n");
-      abort();
-    }
-    // A converter that never filled the field in. Treated as 64, not refused.
-    header(1, 0, 12, 0, h);
-    if (!sdcard::parseTbkBytes(h, m) || m.dataOffset != 64) {
-      printf("TBKHDR FAIL: a zero dataOffset was not read as 64\n");
-      abort();
-    }
-    // Still refused: wrong magic, a page size that contradicts the depth, and
-    // a book with no pages.
-    header(1, 0, 12, 64, h);
-    h[0] = 'X';
-    if (sdcard::parseTbkBytes(h, m)) { printf("TBKHDR FAIL: bad magic accepted\n"); abort(); }
-    header(2, 0, 12, 64, h);
-    h[16] = 0x80; h[17] = 0xBB;  // 48,000 on a 2-bpp file, which needs 96,000
-    if (sdcard::parseTbkBytes(h, m)) { printf("TBKHDR FAIL: a lying page size was accepted\n"); abort(); }
-    header(1, 0, 0, 64, h);
-    if (sdcard::parseTbkBytes(h, m)) { printf("TBKHDR FAIL: an empty book was accepted\n"); abort(); }
     g_dumpEnabled = true;
-    printf("tbk header ok (dataOffset honoured, cover flag checked against it)\n");
   }
 
   // --- the EPUB core: CrossPoint parity --------------------------------------
@@ -2530,54 +4387,10 @@ int main() {
         abort();
       }
     }
-    // The KOReader sidecar's path derivation, which is a different rule from
-    // CrossPoint's hash: strip the last suffix, add .sdr, and keep the suffix
-    // in the file name exactly as the card spells it.
-    {
-      struct MP { const char* book; const char* want; };
-      static const MP CASES[] = {
-          {"/books/wind.epub", "/books/wind.sdr/metadata.epub.lua"},
-          {"/books/Uketsu/strange-houses.epub",
-           "/books/Uketsu/strange-houses.sdr/metadata.epub.lua"},
-          // Case is carried through: KOReader derives its name from the same
-          // string, so lower-casing here is the one way to disagree.
-          {"/books/Loud.EPUB", "/books/Loud.sdr/metadata.EPUB.lua"},
-          // Dots in the title must not be mistaken for the suffix.
-          {"/books/Vol.1 - Title.epub", "/books/Vol.1 - Title.sdr/metadata.epub.lua"},
-      };
-      char got[160];
-      for (const MP& c : CASES) {
-        if (!ksdr::metaPath(c.book, got, sizeof(got)) || strcmp(got, c.want) != 0) {
-          printf("KSDR FAIL: %s -> %s, wanted %s\n", c.book, got, c.want);
-          abort();
-        }
-      }
-      // No suffix means no name KOReader would ever look for.
-      if (ksdr::metaPath("/books/noext", got, sizeof(got))) {
-        printf("KSDR FAIL: a suffixless book got a sidecar path\n");
-        abort();
-      }
-      // The percentage is clamped, and a clamped value still has to be Lua a
-      // dofile() will accept -- no "nan", no exponent.
-      ksdr::State st;
-      st.percent = 1.7;
-      char lua[256];
-      if (ksdr::render(st, lua, sizeof(lua)) <= 0 || !strstr(lua, "= 1.000000,") ||
-          strstr(lua, "e-") || strstr(lua, "nan")) {
-        printf("KSDR FAIL: an out-of-range percentage rendered as:\n%s\n", lua);
-        abort();
-      }
-      st.percent = 0.0 / 0.0;  // NaN: would render as "nan" and break dofile
-      if (ksdr::render(st, lua, sizeof(lua)) <= 0 || strstr(lua, "nan")) {
-        printf("KSDR FAIL: NaN reached the sidecar\n");
-        abort();
-      }
-    }
-
-    // Both hash generations, pinned against independent references. The FNV
-    // vector is CrossInk's current directory name (fnvHash64, decimal); the
-    // Murmur one is the 32-bit libstdc++ std::hash older CrossPoint used, kept
-    // for reading old cards.
+    // Both hash generations of the OLD position folders, pinned against
+    // independent references -- still needed to find a pre-v2 position and
+    // move it into the book's folder. FNV is the one older Toybox wrote;
+    // Murmur the 32-bit one CrossPoint used.
     char dir[96];
     epubc::cacheDir("/books/wind.epub", dir, sizeof(dir));
     if (strcmp(dir, "/.crosspoint/epub_1175141337288249041") != 0) {
@@ -2836,7 +4649,7 @@ int main() {
     {
       // The enlarged one must actually reach the panel's edges: a frame two
       // pixels thick, spread 2.7x, has to leave ink on the outer columns.
-      char p[48];
+      char p[bstore::PATH_CAP];
       bthumb::bigPath("/books/up.tbk", p, sizeof(p));
       uint8_t* buf = (uint8_t*)malloc(bthumb::BIG_BYTES);
       const int len = stickyHost.sdReadWhole(p, buf, bthumb::BIG_BYTES);
@@ -2903,12 +4716,17 @@ int main() {
     toybox.goHub();
     toybox.hostHub().goHome();
     toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);  // the STUDY drawer
-    // EPUB is the drawer's second cell (row 0, right column). The book test
-    // already put entries in recents, so Study is wearing the strip and its
-    // tiles are top-anchored.
-    toybox.onTap(3 * EPD_W / 4, hubui::FOLDER_TOP + hubui::TILE / 2);
-    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "EPUB") != 0) {
-      printf("EPUB APP FAIL: the STUDY drawer's second cell did not open EPUB\n");
+    // EPUB is the drawer's first cell (row 0, left column) since the manga
+    // reader left. Two rows of tiles, centred -- or top-anchored when the
+    // drawer is wearing the recently-read strip.
+    {
+      recents::Entry rr[recents::MAX];
+      const bool strip = recents::list(stickyHost.prefs(), rr) > 0;
+      (void)strip;
+    toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);
+    }
+    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0) {
+      printf("EPUB APP FAIL: the STUDY drawer's first cell did not open EPUB\n");
       abort();
     }
     auto* et = static_cast<EpubTool*>(toybox.hostActive());
@@ -2920,7 +4738,8 @@ int main() {
     epd.clear();
     toybox.render(stickyHost.sharedCanvas());
     epd.displayFull();
-    toybox.onTap(help::NEVER_BTN.x + 10, help::NEVER_BTN.y + 10);
+    toybox.onTap(help::NEVER_BTN.x + 10, help::NEVER_BTN.y + 10);  // the switch on
+    toybox.onTap(help::OK_BTN.x + 10, help::OK_BTN.y + 10);        // then Got it
     if (!help::suppressed(stickyHost.prefs(), "ep")) {
       printf("EPUB APP FAIL: DON'T SHOW AGAIN did not stick\n");
       abort();
@@ -2951,8 +4770,28 @@ int main() {
       abort();
     }
 
-    // Open the one invented book; it starts at the top of chapter one.
+    // Open the one invented book; it starts at the top of chapter one. The
+    // very first open ever shows the guide to the tap zones, and the first
+    // touch puts it away for good without doing anything else.
+    stickyHost.prefs().remove("ep_guide");
     toybox.onTap(240, epubui::LIST_Y0 + epubui::LIST_ROW_H + 10);
+    if (!et->hostGuide()) {
+      printf("GUIDE FAIL: the first book did not show the guide\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_epub_guide");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    {
+      const int pageWas = et->hostPage();
+      toybox.onTap(470, 400);  // would be "next page" -- the guide takes it
+      if (et->hostGuide() || et->hostPage() != pageWas ||
+          !stickyHost.prefs().getBool("ep_guide", false)) {
+        printf("GUIDE FAIL: the first touch did not just put the guide away\n");
+        abort();
+      }
+    }
     if (et->hostScreen() != 1 || et->hostSpine() != 0 || et->hostPage() != 0) {
       printf("EPUB APP FAIL: the book did not open at the start (s%d p%d)\n", et->hostSpine(),
              et->hostPage());
@@ -2977,16 +4816,14 @@ int main() {
     setScreen("tool_epub_art");
     stickyHost.refresh(true);
     {
-      // The picture is drawn, not merely announced: the fixture's .tbi is a
-      // frame, both diagonals and a blob, so a page that fell back to the
-      // "no picture prepared" plate carries a small fraction of this ink --
-      // and a picture read a band short carries most of it, which is why the
-      // guard also asks that the bottom rows are inked.
+      // The picture is drawn, not merely announced: plate.png is a real JPEG
+      // (the fixture's portrait cover), prepared on the device when the book
+      // opened. A page that fell back to the plate carries a small fraction
+      // of this ink, and a picture read short leaves its bottom rows bare.
       int ink = 0;
       for (uint32_t i = 0; i < EPD_BUF_SIZE; i++) ink += __builtin_popcount((uint8_t)~epd.fb()[i]);
       // The panel's own buffer is 800 across by 480 down, whichever way the
-      // canvas is turned; the picture fills all but the 20-pixel margin its
-      // frame leaves, so it inks about 440 of those 480 lines.
+      // canvas is turned; a 240x400 picture fills the whole 480x800 page.
       int inkRows = 0;
       for (int y = 0; y < 480; y++)
         for (int xb = 0; xb < 100; xb++)
@@ -2994,90 +4831,141 @@ int main() {
             inkRows++;
             break;
           }
-      if (ink < 9000 || inkRows < 400) {
+      if (ink < 40000 || inkRows < 440) {
         printf("EPUB APP FAIL: the illustration drew %d px over %d rows\n", ink, inkRows);
+        abort();
+      }
+      if (!et->hostArtPrepared("OEBPS/images/plate.png") ||
+          et->hostArtParts("OEBPS/images/plate.png") != 1) {
+        printf("EPUB APP FAIL: the portrait picture is not one prepared page\n");
+        abort();
+      }
+
+      // What went onto the card, checked against the source itself, not
+      // against what the code under test believes: a real share of the page is
+      // ink and a real share paper, the 4-grey and 1-bit versions agree cell by
+      // cell on where, and the tones are the right way up -- the source's top
+      // quarter averages 80 of 255 and its bottom quarter 136, so the top must
+      // come out clearly darker. A negative swaps them; a total could not tell
+      // (the picture averages almost exactly mid-grey).
+      char g2[bstore::PATH_CAP], b1[bstore::PATH_CAP];
+      static uint8_t g2b[96000], b1b[48000];
+      if (!et->hostArtPaths("OEBPS/images/plate.png", 0, g2, b1, sizeof(g2)) ||
+          sdcard::readWhole(g2, g2b, sizeof(g2b)) != 96000 ||
+          sdcard::readWhole(b1, b1b, sizeof(b1b)) != 48000) {
+        printf("EPUB APP FAIL: prepared art missing or the wrong size (%s, %s)\n", g2, b1);
+        abort();
+      }
+      auto lvl = [&](int x, int y) { return (g2b[y * 120 + x / 4] >> (6 - 2 * (x & 3))) & 3; };
+      auto bit = [&](int x, int y) { return (b1b[y * 60 + x / 8] & (0x80 >> (x & 7))) ? 0 : 1; };
+      long greySum = 0, top = 0, bot = 0;
+      int b1Ink = 0, agree = 0, cells = 0;
+      for (int y = 0; y < 800; y += 8)
+        for (int x = 0; x < 480; x += 8) {
+          int g = 0, k = 0;
+          for (int dy = 0; dy < 8; dy++)
+            for (int dx = 0; dx < 8; dx++) {
+              g += lvl(x + dx, y + dy);
+              k += bit(x + dx, y + dy);
+            }
+          greySum += g;
+          b1Ink += k;
+          agree += (g < 64 * 3 / 2) == (k > 32);
+          cells++;
+          if (y < 200) top += g;
+          if (y >= 600) bot += g;
+        }
+      const int meanLevel100 = (int)(greySum * 100 / (480L * 800));  // 0..300
+      if (meanLevel100 < 120 || meanLevel100 > 295 || b1Ink < 4000 || b1Ink > 300000 ||
+          agree * 100 < cells * 85 || top * 10 > bot * 8) {
+        printf("EPUB APP FAIL: device art looks wrong: mean level %d.%02d, %d px ink, "
+               "%d/%d cells agree, top %ld bottom %ld\n",
+               meanLevel100 / 100, meanLevel100 % 100, b1Ink, agree, cells, top, bot);
+        abort();
+      }
+      printf("device art ok (mean level %d.%02d, %d px ink, %d/%d cells agree)\n",
+             meanLevel100 / 100, meanLevel100 % 100, b1Ink, agree, cells);
+
+      // The cover goes through the same pipeline as the pictures. The
+      // fixture's cover.jpg and plate.png are the same JPEG, and a portrait
+      // picture is one upright part, so the loading-screen cover on the card
+      // must be byte for byte the picture page's one-bit version. Anything
+      // else means the cover took some other, older road.
+      {
+        char big[bstore::PATH_CAP];
+        static uint8_t cov[48000];
+        bthumb::bigPath(et->hostBookFile(), big, sizeof(big));
+        if (sdcard::readWhole(big, cov, sizeof(cov)) != 48000 || memcmp(cov, b1b, 48000) != 0) {
+          printf("EPUB APP FAIL: the cover (%s) is not the art pipeline's picture\n", big);
+          abort();
+        }
+        printf("epub cover ok (same pipeline as the pictures, byte for byte)\n");
+      }
+
+      // The landscape picture (art2.png, 400x240): part 0 turned a quarter
+      // clockwise to fill the panel, then upright slices -- 240 tall at the
+      // panel's shape is 144 wide, so 400 needs three. The fixture has a dark
+      // band along its TOP and a black square near its LEFT end, so turned
+      // clockwise the band lands along the panel's RIGHT edge and the square
+      // near its TOP; the first slice holds the square, the last does not.
+      if (et->hostArtParts("OEBPS/images/art2.png") != 4) {
+        printf("EPUB APP FAIL: the landscape picture is %d parts, not 4\n",
+               et->hostArtParts("OEBPS/images/art2.png"));
+        abort();
+      }
+      auto loadPart = [&](int part) {
+        if (!et->hostArtPaths("OEBPS/images/art2.png", part, g2, b1, sizeof(g2)) ||
+            sdcard::readWhole(g2, g2b, sizeof(g2b)) != 96000) {
+          printf("EPUB APP FAIL: landscape part %d missing\n", part);
+          abort();
+        }
+      };
+      auto darkIn = [&](int x0, int y0, int x1, int y1) {  // mean darkness, 0..3
+        long d = 0, n = 0;
+        for (int y = y0; y < y1; y++)
+          for (int x = x0; x < x1; x++, n++) d += 3 - lvl(x, y);
+        return (int)(d * 100 / n);  // x100
+      };
+      loadPart(0);
+      const int bandRight = darkIn(400, 100, 470, 700), bandLeft = darkIn(10, 100, 80, 700);
+      const int sqTop = darkIn(150, 0, 330, 200), sqBot = darkIn(150, 600, 330, 800);
+      if (bandRight < 200 || bandLeft > 100 || sqTop <= sqBot) {
+        printf("EPUB APP FAIL: landscape part 0 is not turned clockwise (band R %d L %d, square "
+               "top %d bottom %d)\n", bandRight, bandLeft, sqTop, sqBot);
+        abort();
+      }
+      loadPart(1);
+      const int s1top = darkIn(0, 0, 480, 120), s1sq = darkIn(0, 250, 480, 550);
+      loadPart(3);
+      const int s3sq = darkIn(0, 250, 480, 550);
+      if (s1top < 200 || s1sq <= s3sq) {
+        printf("EPUB APP FAIL: landscape slices wrong (slice 1 top %d square %d, slice 3 %d)\n",
+               s1top, s1sq, s3sq);
+        abort();
+      }
+      printf("landscape art ok (4 parts; turned: band R %d L %d; slices %d > %d)\n", bandRight,
+             bandLeft, s1sq, s3sq);
+
+      // A picture that cannot be decoded is not prepared, and is one page.
+      if (et->hostArtPrepared("OEBPS/images/missing.png") ||
+          et->hostArtParts("OEBPS/images/missing.png") != 1) {
+        printf("EPUB APP FAIL: the broken picture was prepared, or is not one page\n");
         abort();
       }
     }
 
-    // The next picture is one the book carries no .tbi and no .bmp for -- so
-    // before CrossInk, the reader said so by name rather than showing a blank
-    // page.
+    // The next picture cannot be decoded (only a PNG signature): the reader
+    // says so by name rather than showing a blank page.
     g_dumpEnabled = false;
     toybox.onButton(SideBtn::Down);
     if (et->hostPage() != 2 || strcmp(et->hostPageImage(), "OEBPS/images/missing.png") != 0) {
-      printf("EPUB APP FAIL: the unprepared picture is p%d img '%s'\n", et->hostPage(),
+      printf("EPUB APP FAIL: the broken picture is p%d img '%s'\n", et->hostPage(),
              et->hostPageImage());
       abort();
     }
     g_dumpEnabled = true;
-    setScreen("tool_epub_art_crossink");
+    setScreen("tool_epub_art_plate");
     stickyHost.refresh(true);
-    {
-      // ...except that this book has been through CrossInk's optimizer, which
-      // left the picture in it already rendered for this panel. So the page
-      // that used to be the "no picture prepared for it" plate is the picture.
-      //
-      // The fixture is 240x400 and the panel is 480x800, so it is scaled x2 --
-      // a scaler out by a factor shows up here as half a page or a picture
-      // running off it. Two of its four levels are greys, which an ordered
-      // dither turns into patterns: a renderer that thresholded instead would
-      // draw one of them white and the other black, and the ink would come out
-      // well outside this range.
-      int ink = 0;
-      for (uint32_t i = 0; i < EPD_BUF_SIZE; i++) ink += __builtin_popcount((uint8_t)~epd.fb()[i]);
-      int inkRows = 0;
-      for (int y = 0; y < 480; y++)
-        for (int xb = 0; xb < 100; xb++)
-          if ((uint8_t)~epd.fb()[(size_t)y * 100 + xb]) {
-            inkRows++;
-            break;
-          }
-      // A plate is text on an empty page and carries a small fraction of this.
-      // The ceiling is what catches the picture coming out as its own negative:
-      // the fixture is mostly white, so inverted it fills the panel.
-      if (ink < 20000 || ink > 120000 || inkRows < 400) {
-        printf("EPUB APP FAIL: the CrossInk picture drew %d px over %d rows\n", ink, inkRows);
-        abort();
-      }
-      // And said plainly: the margin between the edge of the picture and its
-      // frame is paper. Level 3 is WHITE -- reading the levels the other way
-      // round is the mistake that shipped every picture as a negative, and a
-      // total alone can be argued with.
-      {
-        int marginInk = 0;
-        for (int y = 4; y < 16; y++)
-          for (int x = 100; x < 200; x++) {
-            int pxx, pyy;
-            epdMapPixel(epd.rotation(), epd.panelFlipX(), epd.panelFlipY(), x, y, pxx, pyy);
-            if ((epd.fb()[(uint32_t)pyy * EPD_WB + (pxx >> 3)] & (0x80 >> (pxx & 7))) == 0)
-              marginInk++;
-          }
-        if (marginInk > 20) {
-          printf("EPUB APP FAIL: %d px of ink in the picture's white margin -- inverted\n",
-                 marginInk);
-          abort();
-        }
-      }
-      // And the lookup that found it is the one the manifest states -- for the
-      // picture asked about, not the next one in the list, and not at all for
-      // a picture the optimizer left alone.
-      char pxc[224];
-      if (!et->hostPxcEntry("OEBPS/images/missing.png", pxc, sizeof(pxc)) ||
-          strcmp(pxc, "META-INF/crossink/pxc/0123456789abcdef0123.pxc") != 0) {
-        printf("EPUB APP FAIL: the manifest gave '%s' for the picture\n", pxc);
-        abort();
-      }
-      if (et->hostPxcEntry("OEBPS/images/nowhere.png", pxc, sizeof(pxc))) {
-        printf("EPUB APP FAIL: a picture with no pxc borrowed '%s'\n", pxc);
-        abort();
-      }
-      if (et->hostPxcEntry("OEBPS/images/not-in-the-book.png", pxc, sizeof(pxc))) {
-        printf("EPUB APP FAIL: a picture not in the manifest got '%s'\n", pxc);
-        abort();
-      }
-      printf("crossink art ok (%d px over %d rows, scaled x2, manifest read)\n", ink, inkRows);
-    }
 
     // Back one: the two pictures share an offset with each other and with the
     // word after them, so only the count of pictures already passed says which
@@ -3131,56 +5019,42 @@ int main() {
     }
     const uint32_t page1Off = et->hostPageOffset();
 
-    // What did that write to the card? Exactly what CrossPoint reads.
+    // A turn holds its save back until the reader pauses (EpubTool::saveSoon):
+    // the reader must be asking for ticks now, and stop once the pause has
+    // passed and the place is on the card.
+    if (!toybox.wantsTick()) {
+      printf("EPUB APP FAIL: a page turn left no save pending\n");
+      abort();
+    }
+    delay(3001);
+    toybox.tick();
+    if (toybox.wantsTick()) {
+      printf("EPUB APP FAIL: the held-back save did not happen after the pause\n");
+      abort();
+    }
+
+    // What did that write to the card? The position, in the book's own
+    // folder -- and nothing in CrossPoint's folders or beside the book.
     {
       uint8_t buf[16];
-      const int n = stickyHost.sdReadFile("/.crosspoint/epub_1175141337288249041/progress.bin", buf, 16);
+      char pos[bstore::PATH_CAP];
+      bstore::file("/books/wind.epub", "position.bin", pos, sizeof(pos));
+      const int n = stickyHost.sdReadFile(pos, buf, 16);
       epubc::Progress p;
       if (n != 10 || !epubc::decodeProgress(buf, n, p) || p.spine != 1 || !p.hasOffset ||
           p.offset != page1Off) {
-        printf("EPUB APP FAIL: progress.bin says n=%d spine=%d off=%u, reader is at %u\n", n,
+        printf("EPUB APP FAIL: %s says n=%d spine=%d off=%u, reader is at %u\n", pos, n,
                n == 10 ? p.spine : -1, n == 10 ? p.offset : 0, page1Off);
         abort();
       }
-    }
-
-    // And beside the book, KOReader's own sidecar: a card carried to a
-    // KOReader device should open near here without a sync server.
-    {
-      char mp[160];
-      if (!ksdr::metaPath("/books/wind.epub", mp, sizeof(mp)) ||
-          strcmp(mp, "/books/wind.sdr/metadata.epub.lua") != 0) {
-        printf("KSDR FAIL: metaPath gave '%s'\n", mp);
-        abort();
-      }
-      char lua[512];
-      const int n = stickyHost.sdReadFile(mp, lua, sizeof(lua) - 1);
-      if (n <= 0) {
-        printf("KSDR FAIL: no sidecar written beside the book\n");
-        abort();
-      }
-      lua[n] = 0;
-      // Reading chapter two of two: past the start of the book, short of its
-      // end. The exact number is the first chapter's share of the bytes, and
-      // pinning it would pin the fixture's whitespace, so the guard is the
-      // shape -- which is what a wrong percentage gets wrong.
-      const char* key = strstr(lua, "[\"last_percent\"] = ");
-      if (!key) {
-        printf("KSDR FAIL: no last_percent in:\n%s\n", lua);
-        abort();
-      }
-      const double pct = atof(key + strlen("[\"last_percent\"] = "));
-      if (!(pct > 0.0 && pct < 1.0)) {
-        printf("KSDR FAIL: mid-book percentage came out %f\n", pct);
-        abort();
-      }
-      // percent_finished drives KOReader's footer and must agree with the
-      // position it actually restores from.
-      const char* disp = strstr(lua, "[\"percent_finished\"] = ");
-      if (!disp || atof(disp + strlen("[\"percent_finished\"] = ")) != pct) {
-        printf("KSDR FAIL: the two percentages disagree\n");
-        abort();
-      }
+      const char* gone[] = {"/.crosspoint/epub_1175141337288249041/progress.bin",
+                            "/.crosspoint/epub_836526750/progress.bin",
+                            "/books/wind.sdr/metadata.epub.lua"};
+      for (const char* g : gone)
+        if (stickyHost.sdReadFile(g, buf, 16) > 0) {
+          printf("EPUB APP FAIL: %s was written; v2 keeps nothing there\n", g);
+          abort();
+        }
     }
 
     // UP goes back to page 1 of the chapter, and the replayed page starts
@@ -3258,6 +5132,34 @@ int main() {
       printf("page turns ok (three cadences count out, and the readers keep their own)\n");
     }
 
+    // The More card's tiles (v2): Contents, Highlight, Sync, Rotation,
+    // Settings, Exit. From the page, or from the panel (OK closes it first).
+    auto epubMore = [&](int tile) {
+      if (et->hostMenu() != 0) toybox.onButton(SideBtn::Ok);
+      const TRect mc = rmenu::moreCorner(stickyHost.canvas().width());
+      toybox.onTap(mc.x + mc.w / 2, mc.y + mc.h / 2);
+      const TRect t = rmenu::moreTile(tile, stickyHost.canvas().width(), stickyHost.canvas().height());
+      toybox.onTap(t.x + t.w / 2, t.y + t.h / 2);
+    };
+    // More > Settings (owner, 26 Nov): Text, Highlights, Reading sync, Start
+    // again; Text opens the bar at the foot of the page, at a tab.
+    auto epubSettings = [&](int tile) {
+      if (et->hostMenu() != 0) toybox.onButton(SideBtn::Ok);
+      const int W = stickyHost.canvas().width(), H = stickyHost.canvas().height();
+      const TRect mc = rmenu::moreCorner(W);
+      toybox.onTap(mc.x + mc.w / 2, mc.y + mc.h / 2);
+      tapRect(rmenu::moreTile(4, W, H));
+      tapRect(rmenu::moreSetTile(tile, W, H));
+    };
+    auto epubTextTab = [&](int tab) {
+      epubSettings(0);
+      tapRect(rmenu::textTab(tab, stickyHost.canvas().width(), stickyHost.canvas().height()));
+    };
+    auto tbSeg = [&](int tab, int k) {
+      const int W = stickyHost.canvas().width(), H = stickyHost.canvas().height();
+      tapRect(rmenu::textTab(tab, W, H));
+      tapRect(rmenu::textSeg(k, W, H));
+    };
     // --- the panel behind the power button ----------------------------------
     // OK used to close the book. It now opens the options panel, and closing
     // the book is a row in it.
@@ -3266,15 +5168,13 @@ int main() {
       printf("EPUB APP FAIL: OK did not open the panel\n");
       abort();
     }
-    setScreen("tool_epub_options");
+    setScreen("tool_epub_options");  // now the More card (owner, 26 Nov): no panel, no clock on it
     stickyHost.refresh(true);
-
-    checkCornerClock("epub");
 
     // Contents: the book's own nav document, and a jump that lands where the
     // row says -- including the chapter that is nothing but a picture.
     g_dumpEnabled = false;
-    toybox.onTap(240, rmenu::rootRect(0, 480).y + 40);
+    epubMore(0);
     if (et->hostMenu() != (int)rmenu::Page::Contents || et->hostTocCount() != 3) {
       printf("EPUB APP FAIL: contents shows menu %d with %d entries\n", et->hostMenu(),
              et->hostTocCount());
@@ -3294,16 +5194,14 @@ int main() {
 
     // A phrase kept, on the card, where a reflash cannot reach it. The pick
     // needs words on the screen, so go to the chapter of them first.
-    toybox.onButton(SideBtn::Ok);
-    toybox.onTap(240, rmenu::rootRect(0, 480).y + 40);  // CONTENTS
+    epubMore(0);  // CONTENTS
     toybox.onTap(240, shelf::Y0 + shelf::ROW_H + 20);   // the long chapter
     if (et->hostSpine() != 1 || et->hostLineCount() < 3) {
       printf("EPUB APP FAIL: no page of words to pick from (s%d, %d lines)\n", et->hostSpine(),
              et->hostLineCount());
       abort();
     }
-    toybox.onButton(SideBtn::Ok);
-    toybox.onTap(rmenu::plusRect(1, 480).x + 40, rmenu::plusRect(1, 480).y + 40);
+    epubMore(1);  // Highlight
     if (!et->hostPicking()) {
       printf("EPUB APP FAIL: + did not start a phrase pick\n");
       abort();
@@ -3356,19 +5254,44 @@ int main() {
              et->hostMarkLabel(0));
       abort();
     }
+    // v2: Cancel on the Highlight bar leaves highlight mode altogether --
+    // no bar left behind on the page.
     {
-      char mp[48];
+      epubMore(1);  // Highlight
+      toybox.onTap(40, et->hostLineY(0) + 10);
+      toybox.onTap(200, et->hostLineY(1) + 10);
+      if (et->hostMenu() != (int)rmenu::Page::Keep) {
+        printf("HIGHLIGHT FAIL: no Highlight bar to cancel (menu %d)\n", et->hostMenu());
+        abort();
+      }
+      toybox.onTap(360, 600);  // Cancel
+      if (et->hostMenu() != 0 || et->hostPicking() || et->hostMarkCount() != 1) {
+        printf("HIGHLIGHT FAIL: Cancel left menu %d picking %d marks %d\n", et->hostMenu(),
+               (int)et->hostPicking(), et->hostMarkCount());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_highlight_cancelled");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+    }
+    // v2: the kept words are underlined on the page they were picked from.
+    g_dumpEnabled = true;
+    setScreen("tool_epub_highlighted");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    {
+      char mp[bstore::PATH_CAP];
       marks::path("/books/wind.epub", mp, sizeof(mp));
-      uint8_t raw[marks::FILE_BYTES];
+      static uint8_t raw[marks::FILE_BYTES];
       if (stickyHost.sdReadFile(mp, raw, sizeof(raw)) != marks::FILE_BYTES ||
-          memcmp(raw, "TBM3", 4) != 0 || raw[4] != 1 || raw[14] == 0) {
+          memcmp(raw, "TBM4", 4) != 0 || raw[4] != 1 || raw[marks::HEAD + 14 + marks::ID] == 0) {
         printf("EPUB APP FAIL: no bookmark with a phrase on the card at %s\n", mp);
         abort();
       }
     }
     // CANCEL on the confirmation keeps nothing.
-    toybox.onButton(SideBtn::Ok);
-    toybox.onTap(rmenu::plusRect(1, 480).x + 40, rmenu::plusRect(1, 480).y + 40);
+    epubMore(1);  // Highlight
     toybox.onTap(40, et->hostLineY(0) + 10);
     toybox.onTap(200, et->hostLineY(1) + 10);
     toybox.onTap(360, 600);  // CANCEL
@@ -3376,8 +5299,7 @@ int main() {
       printf("EPUB APP FAIL: CANCEL kept one anyway (%d marks)\n", et->hostMarkCount());
       abort();
     }
-    toybox.onButton(SideBtn::Ok);
-    toybox.onTap(240, rmenu::rootRect(1, 480).y + 40);  // BOOKMARKS
+    epubSettings(1);  // HIGHLIGHTS
     if (et->hostMenu() != (int)rmenu::Page::Marks) {
       printf("EPUB APP FAIL: the bookmark list did not open\n");
       abort();
@@ -3386,8 +5308,8 @@ int main() {
     setScreen("tool_epub_marks");
     stickyHost.refresh(true);
     g_dumpEnabled = false;
-    // Standing on it already, so this tap removes it.
-    toybox.onTap(240, shelf::Y0 + 20);
+    // Its x removes it: kept here and never sent, so one tap does.
+    tapRect(TRect{480 - 16 - 48, shelf::Y0 + (shelf::ROW_H - 6 - 48) / 2, 48, 48});
     if (et->hostMarkCount() != 0) {
       printf("EPUB APP FAIL: the second tap did not remove the bookmark\n");
       abort();
@@ -3408,7 +5330,7 @@ int main() {
       e[2] = 5;                   // page 5
       e[4] = 0x39; e[5] = 0x30;   // off 12345
       snprintf((char*)e + 8, marks::LABEL_V2, "kept before the labels grew");
-      char mp[48];
+      char mp[bstore::PATH_CAP];
       marks::path("/books/old-marks.epub", mp, sizeof(mp));
       sdcard::hostPlantSide(mp, old, (int)sizeof(old));
       static marks::Mark mm[marks::MAX];
@@ -3424,8 +5346,8 @@ int main() {
         abort();
       }
       uint8_t raw[8];
-      if (sdcard::hostReadSide(mp, raw, 8) < 8 || memcmp(raw, "TBM3", 4) != 0) {
-        printf("MARKS FAIL: the save did not migrate the file to TBM3\n");
+      if (sdcard::hostReadSide(mp, raw, 8) < 8 || memcmp(raw, "TBM4", 4) != 0) {
+        printf("MARKS FAIL: the save did not migrate the file to TBM4\n");
         abort();
       }
       snprintf(mm[0].label, sizeof(mm[0].label),
@@ -3437,17 +5359,16 @@ int main() {
         printf("MARKS FAIL: a long label did not survive the round trip\n");
         abort();
       }
-      printf("marks migration ok (TBM2 read, TBM3 written, long labels whole)\n");
+      printf("marks migration ok (TBM2 read, TBM4 written, long labels whole)\n");
     }
 
     // Type: bigger text re-derives the page from the offset, so the reader
     // stays where it was reading rather than where the page number was. Done
     // on a page of WORDS -- the jump above left us on a picture, which has no
     // lines to count.
-    toybox.onButton(SideBtn::Ok);  // the panel again
-    toybox.onTap(240, rmenu::rootRect(2, 480).y + 40);
-    if (et->hostMenu() != (int)rmenu::Page::Text) {
-      printf("EPUB APP FAIL: the text page did not open\n");
+    epubTextTab(1);  // More > Settings > Text, at Size
+    if (et->hostMenu() != (int)rmenu::Page::TextBar) {
+      printf("EPUB APP FAIL: the text bar did not open\n");
       abort();
     }
     g_dumpEnabled = true;
@@ -3457,7 +5378,7 @@ int main() {
     {
       const uint32_t before = et->hostPageOffset();
       const int lines = et->hostLineCount();
-      toybox.onTap(440, 110 + 34 + 20);  // SIZE +
+      tapRect(rmenu::textPlus(480, 800));  // SIZE +
       if (et->hostTextSize() != 1) {
         printf("EPUB APP FAIL: the size did not change (%d)\n", et->hostTextSize());
         abort();
@@ -3471,19 +5392,34 @@ int main() {
         printf("EPUB APP FAIL: bigger type gave %d lines, was %d\n", et->hostLineCount(), lines);
         abort();
       }
-      toybox.onTap(40, 110 + 34 + 20);  // SIZE -, back to normal
+      tapRect(rmenu::textMinus(480, 800));  // SIZE -, back to normal
+      // v2: margins and paragraph gap step, and a wider margin fits fewer
+      // words on a line, so the page holds no more text than before.
+      const uint32_t offBefore = et->hostPageOffset();
+      tbSeg(3, 2);  // margins: wide
+      tbSeg(4, 2);  // paragraphs: large
+      g_dumpEnabled = true;
+      setScreen("tool_epub_text_fine");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      if (et->hostPageOffset() > offBefore) {
+        printf("EPUB APP FAIL: wider margins moved the reader forward\n");
+        abort();
+      }
+      tbSeg(3, 1);  // back to normal
+      tbSeg(4, 1);
     }
 
     // The contents fallback: a book with no navigation document names its
     // chapters by their own first words.
     et->hostDropToc();
-    toybox.onButton(SideBtn::Ok);
-    toybox.onTap(240, rmenu::rootRect(0, 480).y + 40);
+    epubMore(0);
     g_dumpEnabled = true;
     setScreen("tool_epub_contents_plain");
     stickyHost.refresh(true);
     g_dumpEnabled = false;
-    toybox.onButton(SideBtn::Ok);  // back to the root
+    toybox.onButton(SideBtn::Ok);  // back to the page (it came from More)
+    epubTextTab(0);                // the Text bar, at Font
 
     // The Font row opens a list of every face this device can set a book in --
     // the built-ins and whatever the card offered -- rather than cycling the
@@ -3497,7 +5433,7 @@ int main() {
     // reader's eyes and the offset is what has to stay put.
     {
       const uint32_t offBefore = et->hostPageOffset();
-      toybox.onTap(240, rmenu::rootRect(3, 480).y + 40);
+      tapRect(rmenu::textFontMore(480, 800));  // > : the whole list
       if (et->hostMenu() != (int)rmenu::Page::Font) {
         printf("EPUB APP FAIL: the Font row did not open the list (menu %d)\n", et->hostMenu());
         abort();
@@ -3521,13 +5457,17 @@ int main() {
       }
       // ...and it is the same answer settings gives, because it is one
       // setting now rather than two.
-      if (strcmp(stickyHost.fontFor(ToolsHost::FONT_READER), "Literata") != 0) {
+      g_dumpEnabled = true;
+      setScreen("tool_epub_prompt");  // the page in the second built-in face
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      if (strcmp(stickyHost.fontFor(ToolsHost::FONT_READER), "Prompt") != 0) {
         printf("EPUB APP FAIL: settings and the reader disagree about the face\n");
         abort();
       }
       // Back to the first, which stores nothing: "" is the face this firmware
       // has always drawn in.
-      toybox.onTap(240, rmenu::rootRect(3, 480).y + 40);
+      tapRect(rmenu::textFontMore(480, 800));
       toybox.onTap(240, shelf::Y0 + 20);
       if (stickyHost.fontFor(ToolsHost::FONT_READER)[0] ||
           et->hostPageOffset() != offBefore) {
@@ -3578,17 +5518,17 @@ int main() {
       et->hostSetStyle(0);
       const int linesSmall = et->hostLineCount();
 
-      toybox.onTap(240, rmenu::rootRect(2, 480).y + 40);
-      if (et->hostMenu() != (int)rmenu::Page::Text) {
-        printf("READER SIZE FAIL: the text page did not open\n");
+      if (et->hostMenu() != (int)rmenu::Page::TextBar) {
+        printf("READER SIZE FAIL: the text bar is not up (menu %d)\n", et->hostMenu());
         abort();
       }
+      tapRect(rmenu::textTab(1, 480, 800));  // Size
       g_dumpEnabled = true;
       setScreen("tool_epub_text_card");
       stickyHost.refresh(true);
       g_dumpEnabled = false;
 
-      toybox.onTap(440, 110 + 34 + 20);  // SIZE +, to the family's 18 pt
+      tapRect(rmenu::textPlus(480, 800));  // SIZE +, to the family's 18 pt
       if (stickyHost.faceSize() != 1 || gfx::cardFaceLine(24, true) != 44) {
         printf("READER SIZE FAIL: stepping up left the size at %d and the body box at %d px\n",
                stickyHost.faceSize(), gfx::cardFaceLine(24, true));
@@ -3616,7 +5556,7 @@ int main() {
         }
       }
       // The top of the family is the top: there is no next size to step to.
-      toybox.onTap(440, 110 + 34 + 20);
+      tapRect(rmenu::textPlus(480, 800));
       if (stickyHost.faceSize() != 1) {
         printf("READER SIZE FAIL: stepping past the family's largest gave %d\n",
                stickyHost.faceSize());
@@ -3627,7 +5567,7 @@ int main() {
       // the very box a chosen size sits in -- so leaving the book's face on
       // would set the chapter name in 44 px inside a 56 px band and run it off
       // the bottom of the panel.
-      toybox.onButton(SideBtn::Ok);  // back to the panel root
+      // (already on the panel: Book settings)
       // What the lock screen asks before it decides to keep the panel as it
       // is. A panel over the page does not count -- leaving a half-open
       // options panel on the fridge for eight hours is not the feature.
@@ -3667,10 +5607,8 @@ int main() {
       toybox.onTap(240, 400);  // the footer back down
 
       // Put the book back the way the next check expects to find it.
-      toybox.onButton(SideBtn::Ok);
-      toybox.onTap(240, rmenu::rootRect(2, 480).y + 40);
-      toybox.onTap(40, 110 + 34 + 20);  // SIZE -, back to the family's 12 pt
-      toybox.onButton(SideBtn::Ok);
+      epubTextTab(1);
+      tapRect(rmenu::textMinus(480, 800));  // SIZE -, back to the family's 12 pt
       toybox.onButton(SideBtn::Ok);
       stickyHost.fontSet(ToolsHost::FONT_READER, "");
       stickyHost.fontEnter(ToolsHost::FONT_READER);
@@ -3735,10 +5673,9 @@ int main() {
     // (3), one tap each -- and the turn still lands when the panel closes.
     // The senses were confirmed on glass and swapped once.
     {
-      const int rotY = rmenu::rootRect(4, 480).y + 79;  // through the buttons
       const uint32_t offR = et->hostPageOffset();
       const int linesPortrait = et->hostLineCount();
-      toybox.onTap(380, rotY);  // RIGHT: landscape
+      et->hostSetRot(3);  // RIGHT: landscape (now via More > Rotation and its lock)
       if (stickyHost.canvasRotation() != 0) {
         printf("EPUB APP FAIL: the panel turned before it closed\n");
         abort();
@@ -3764,21 +5701,22 @@ int main() {
       toybox.render(stickyHost.sharedCanvas());
       epd.displayFull();
       g_dumpEnabled = false;
-      toybox.onButton(SideBtn::Ok);  // the panel stands the canvas up again
-      if (stickyHost.canvasRotation() != 0) {
-        printf("EPUB APP FAIL: the panel opened sideways\n");
+      toybox.onButton(SideBtn::Ok);  // More: the card sits at the page's own angle
+      if (stickyHost.canvasRotation() != 3 || et->hostMenu() != (int)rmenu::Page::More) {
+        printf("EPUB APP FAIL: More did not open over the landscape page (rot %d, menu %d)\n",
+               stickyHost.canvasRotation(), et->hostMenu());
         abort();
       }
       // The other landscape, one tap, no cycling through portrait to get
       // there; then straight home the same way.
-      toybox.onTap(98, rotY);  // LEFT: the other landscape
+      et->hostSetRot(1);  // LEFT: the other landscape
       toybox.onButton(SideBtn::Ok);
       if (stickyHost.canvasRotation() != 1) {
         printf("EPUB APP FAIL: LEFT did not land the flipped landscape\n");
         abort();
       }
       toybox.onButton(SideBtn::Ok);
-      toybox.onTap(239, rotY);  // PORTRAIT
+      et->hostSetRot(0);  // PORTRAIT
       toybox.onButton(SideBtn::Ok);
       if (stickyHost.canvasRotation() != 0 ||
           stickyHost.prefs().getUInt("rd_rot", 99) != 0) {
@@ -3788,9 +5726,958 @@ int main() {
       printf("rotation ok (three buttons, turns on close, offset pinned)\n");
       toybox.onButton(SideBtn::Ok);  // panel up for the close row below
     }
+    // --- KOReader progress sync, from the panel ---------------------------
+    // With a home Wi-Fi and a sync account saved, the panel grows an eighth
+    // row. Guarded through a stand-in server: an upload carries an xpointer
+    // that reads back to this very page; another reader further on is ASKED
+    // about, never jumped to; JUMP lands on its place and STAY does not move
+    // or upload; a place this file does not have falls back to the
+    // percentage; failures say why; and the radio is off after every run.
+    {
+      g_dumpEnabled = false;
+      toybox.onButton(SideBtn::Ok);  // panel down...
+      homenet::saveWifi(stickyHost.prefs(), "Somchai 5G", "correct horse");
+      kosync::forgetAccount(stickyHost.prefs());
+      kosync::g_server = kosync::HostServer();
+      homenet::g_hostNet = homenet::Result::Ok;
+      toybox.onButton(SideBtn::Ok);  // ...and up again, now with Sync
+      g_dumpEnabled = true;
+      setScreen("tool_epub_options_sync");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      const int rowSync = 6;
+      const int signY = 560 + 120 + 40;
+
+      // 0. No account: the row signs in with Readest. A code, shown as a QR
+      // code, polled while pending; CANCEL and an expired code both leave
+      // the radio off and nothing saved; an approval saves the device key as
+      // the account (md5 of it, the x-auth-key Readest checks) and goes
+      // straight on to the sync.
+      {
+        homenet::g_hostJoins = homenet::g_hostOffs = 0;
+        et->hostSyncFromPanel();
+        if (et->hostSyncStage() != 3) {
+          printf("SYNC FAIL: with no account the row did not start sign-in (stage %d)\n",
+                 et->hostSyncStage());
+          abort();
+        }
+        toybox.tick();  // asks for the code
+        if (et->hostSyncStage() != 4 || kosync::g_server.codes != 1 || homenet::g_hostOffs != 0) {
+          printf("SYNC FAIL: no code on screen (stage %d, %d codes)\n", et->hostSyncStage(),
+                 kosync::g_server.codes);
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_signin");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        // CANCEL while pending: radio off, nothing saved, back to the options.
+        toybox.onTap(240, signY);
+        if (et->hostSyncStage() != 0 || homenet::g_hostOffs != 1 ||
+            kosync::haveAccount(stickyHost.prefs()) || et->hostMenu() != 0) {
+          printf("SYNC FAIL: CANCEL left stage %d, offs %d, menu %d\n", et->hostSyncStage(),
+                 homenet::g_hostOffs, et->hostMenu());
+          abort();
+        }
+        // d54 (owner): Readest not answering the code request says which
+        // server and why, not one fixed line.
+        kosync::g_server.codeFail = true;
+        et->hostSyncFromPanel();
+        toybox.tick();
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_signin_failed");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        kosync::g_server.codeFail = false;
+        toybox.onTap(240, 560 + 40);  // back to the book
+        toybox.onButton(SideBtn::Ok);
+        // An expired code.
+        kosync::g_server.polls = 0;
+        kosync::g_server.expire = true;
+        et->hostSyncFromPanel();
+        for (int i = 0; i < 6 && et->hostSyncStage() != 2; i++) toybox.tick();
+        if (et->hostSyncOut() != 3 || kosync::haveAccount(stickyHost.prefs())) {
+          printf("SYNC FAIL: an expired code gave out %d\n", et->hostSyncOut());
+          abort();
+        }
+        toybox.onTap(240, 560 + 40);  // back to the book
+        toybox.onButton(SideBtn::Ok);
+        // Approved after two pending polls.
+        kosync::g_server.polls = 0;
+        kosync::g_server.expire = false;
+        homenet::g_hostOffs = 0;
+        et->hostSyncFromPanel();
+        for (int i = 0; i < 8 && et->hostSyncStage() != 2; i++) toybox.tick();
+        char key[40], want[33];
+        stickyHost.prefs().getString(kosync::K_KEY, key, sizeof(key));
+        md5t::hex("devkey-123", want);
+        if (!kosync::isReadest(stickyHost.prefs()) || strcmp(key, want) ||
+            kosync::g_server.polls != 3 || et->hostSyncOut() != 0 || kosync::g_server.puts != 1) {
+          printf("SYNC FAIL: approval: readest %d key ok %d polls %d out %d puts %d\n",
+                 kosync::isReadest(stickyHost.prefs()), !strcmp(key, want), kosync::g_server.polls,
+                 et->hostSyncOut(), kosync::g_server.puts);
+          abort();
+        }
+        if (homenet::g_hostOffs != 2) {  // once after sign-in, once after the sync
+          printf("SYNC FAIL: radio offs %d after sign-in + sync\n", homenet::g_hostOffs);
+          abort();
+        }
+        toybox.onTap(240, 560 + 40);  // back to the book
+        toybox.onButton(SideBtn::Ok);
+        kosync::g_server = kosync::HostServer();
+      }
+      auto tapSync = [&](const char* busyShot) {
+        homenet::g_hostJoins = homenet::g_hostOffs = 0;
+        if (busyShot) {
+          g_dumpEnabled = true;
+          setScreen(busyShot);
+        }
+        et->hostSyncFromPanel();
+        g_dumpEnabled = false;
+        if (et->hostMenu() != (int)rmenu::Page::Sync || et->hostSyncStage() != 1) {
+          printf("SYNC FAIL: the Sync row did not start (menu %d stage %d)\n", et->hostMenu(),
+                 et->hostSyncStage());
+          abort();
+        }
+        toybox.tick();
+        if (et->hostSyncStage() != 2 || homenet::g_hostOffs != 1) {
+          printf("SYNC FAIL: stage %d after the tick, radio offs %d\n", et->hostSyncStage(),
+                 homenet::g_hostOffs);
+          abort();
+        }
+      };
+      const int btnY = 560 + 40;
+
+      // 1. Nothing on the server: upload, and the xpointer is this page.
+      const int spineHere = et->hostSpine();
+      const uint32_t offHere = et->hostPageOffset();
+      tapSync("tool_epub_sync_busy");
+      if (et->hostSyncOut() != 0 || kosync::g_server.puts != 1) {
+        printf("SYNC FAIL: an empty server got out %d, %d puts\n", et->hostSyncOut(),
+               kosync::g_server.puts);
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_sync_sent");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      {  // the shelf's sync mark: a "synced" marker in the book's folder
+        char mk[bstore::PATH_CAP];
+        bstore::file(et->hostCurFile(), "synced", mk, sizeof(mk));
+        if (!sdcard::hostCardHasPrefix(mk)) {
+          printf("SYNC FAIL: no synced marker at %s after a sync\n", mk);
+          abort();
+        }
+        g_syncedBook = et->hostCurFile();
+      }
+      kosync::Remote sent;
+      kosync::parseRemote(kosync::g_server.lastPut.c_str(), sent);
+      int s1 = -1;
+      uint32_t o1 = 0;
+      if (!et->hostLocate(sent.progress, s1, o1) || s1 != spineHere || o1 < offHere) {
+        printf("SYNC FAIL: uploaded '%s' reads back as %d:%u, the page is %d:%u\n", sent.progress,
+               s1, o1, spineHere, offHere);
+        abort();
+      }
+      if (fabs(sent.percentage - et->hostBookFraction()) > 1e-6 || strcmp(sent.device, "Toybox")) {
+        printf("SYNC FAIL: uploaded %.4f from '%s'\n", sent.percentage, sent.device);
+        abort();
+      }
+      toybox.onTap(240, btnY);  // back to the book
+      if (et->hostMenu() != 0 || et->hostSpine() != spineHere) {
+        printf("SYNC FAIL: 'Back to the book' left menu %d spine %d\n", et->hostMenu(),
+               et->hostSpine());
+        abort();
+      }
+
+      // 2. Readest is further on: ask. Its place is a real xpointer in
+      // chapter 2 of this book.
+      char doc[33];
+      et->hostDocHash(doc);
+      char farXp[240];
+      et->hostXp(1, 2500, farXp, sizeof(farXp));
+      int sFar = -1;
+      uint32_t oFar = 0;
+      et->hostLocate(farXp, sFar, oFar);
+      auto storeRemote = [&](const char* xp, double pct) {
+        char body[600];
+        snprintf(body, sizeof(body),
+                 "{\"document\":\"%s\",\"progress\":\"%s\",\"percentage\":%.4f,"
+                 "\"device\":\"Readest\",\"device_id\":\"readest-1\",\"timestamp\":1787300000}",
+                 doc, xp, pct);
+        kosync::g_server.rec[doc] = body;
+      };
+      storeRemote(farXp, 0.93);
+      toybox.onButton(SideBtn::Ok);
+      const int putsBefore = kosync::g_server.puts;
+      tapSync(nullptr);
+      if (et->hostSyncOut() != 2) {
+        printf("SYNC FAIL: a reader further on gave out %d, not ASK\n", et->hostSyncOut());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_sync_ask");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      // STAY: nothing moves, nothing is sent.
+      toybox.onTap(360, btnY);
+      if (et->hostMenu() != 0 || et->hostSpine() != spineHere ||
+          kosync::g_server.puts != putsBefore) {
+        printf("SYNC FAIL: STAY moved to %d or sent (%d puts)\n", et->hostSpine(),
+               kosync::g_server.puts - putsBefore);
+        abort();
+      }
+      // JUMP: on the page holding the other reader's place.
+      toybox.onButton(SideBtn::Ok);
+      tapSync(nullptr);
+      toybox.onTap(120, btnY);
+      if (et->hostMenu() != 0 || et->hostSpine() != sFar || et->hostPageOffset() > oFar) {
+        printf("SYNC FAIL: JUMP landed %d:%u, the place is %d:%u\n", et->hostSpine(),
+               et->hostPageOffset(), sFar, oFar);
+        abort();
+      }
+
+      // 3. A place this file does not have: the percentage decides.
+      storeRemote("/body/DocFragment[2]/body/table[9]/tr[1]/text()[1].0", 0.97);
+      toybox.onButton(SideBtn::Ok);
+      tapSync(nullptr);
+      toybox.onTap(120, btnY);
+      if (et->hostMenu() != 0 || et->hostSpine() < sFar) {
+        printf("SYNC FAIL: the percentage fallback went back to spine %d\n", et->hostSpine());
+        abort();
+      }
+
+      // 4. In step: their paragraph is on the page shown. Its percentage is
+      // set far off on purpose -- the paragraph decides, not the number.
+      {
+        char hereXp[240];
+        et->hostXp(et->hostSpine(), et->hostPageOffset(), hereXp, sizeof(hereXp));
+        storeRemote(hereXp, 0.5);
+      }
+      toybox.onButton(SideBtn::Ok);
+      const int putsSame = kosync::g_server.puts;
+      tapSync(nullptr);
+      if (et->hostSyncOut() != 1 || kosync::g_server.puts != putsSame) {
+        printf("SYNC FAIL: the same place gave out %d with %d puts\n", et->hostSyncOut(),
+               kosync::g_server.puts - putsSame);
+        abort();
+      }
+      toybox.onTap(240, btnY);
+
+      // 4b. Behind by paragraph, though its percentage claims further on:
+      // upload ours, ask nothing.
+      {
+        char backXp[240];
+        et->hostXp(0, 0, backXp, sizeof(backXp));
+        storeRemote(backXp, 0.99);
+        toybox.onButton(SideBtn::Ok);
+        const int putsBack = kosync::g_server.puts;
+        tapSync(nullptr);
+        if (et->hostSyncOut() != 0 || kosync::g_server.puts != putsBack + 1) {
+          printf("SYNC FAIL: a paragraph behind gave out %d with %d puts\n", et->hostSyncOut(),
+                 kosync::g_server.puts - putsBack);
+          abort();
+        }
+        toybox.onTap(240, btnY);
+      }
+
+      // D. Highlights from Readest come with the place (part A, pull). Two on
+      // this very page (made from its own words, so they underline here), one
+      // elsewhere, one deleted that was never here; then Readest deletes one,
+      // and one removed HERE stays removed however often the pull runs.
+      {
+        char hdoc[33];
+        et->hostDocHash(hdoc);
+        const int sp = et->hostSpine();
+        const uint32_t po = et->hostPageOffset();
+        char w0[64] = "", w1[64] = "";
+        {  // the first three words of lines 0 and 2: real words, on this page
+          auto firstWords = [](const char* line, char* out, int cap) {
+            int n = 0, words = 0;
+            for (const char* q = line; *q && n < cap - 1; q++) {
+              if (*q == ' ' && ++words == 3) break;
+              out[n++] = *q;
+            }
+            out[n] = 0;
+          };
+          firstWords(et->hostLineText(0), w0, sizeof(w0));
+          firstWords(et->hostLineText(2), w1, sizeof(w1));
+        }
+        char page1[2048];
+        snprintf(page1, sizeof(page1),
+                 "{\"document\":\"%s\",\"sync_version\":2,\"cursor\":3,\"more\":true,\"items\":["
+                 "{\"id\":\"rd-aaa1111\",\"deleted\":0,\"revision\":1,\"spine\":%d,\"start_offset\":%u,"
+                 "\"end_offset\":%u,\"chapter\":\"One\",\"text\":\"%s\",\"created_at\":1787000000},"
+                 "{\"id\":\"rd-gone000\",\"deleted\":1,\"revision\":2},"
+                 "{\"id\":\"rd-bbb2222\",\"deleted\":0,\"spine\":%d,\"start_offset\":%u,\"end_offset\":%u,"
+                 "\"chapter\":\"One\",\"text\":\"%s\\n\",\"created_at\":1787000001}]}",
+                 hdoc, sp, po, po + (unsigned)strlen(w0), w0, sp, po + 72,
+                 po + 72 + (unsigned)strlen(w1), w1);
+        const char* page2 =
+            "{\"cursor\":4,\"more\":false,\"items\":[{\"id\":\"rd-ccc3333\",\"deleted\":0,\"spine\":0,"
+            "\"start_offset\":0,\"end_offset\":30,\"chapter\":\"\",\"text\":\"a phrase from elsewhere "
+            "in the book, \\u201cquoted\\u201d\"}]}";
+        rhl::g_hostClips = rhl::HostClips();
+        rhl::g_hostClips.pages[hdoc] = {page1, page2};
+        const int had = et->hostMarkCount();
+        toybox.onButton(SideBtn::Ok);
+        tapSync(nullptr);
+        if (et->hostHlAdded() != 3 || et->hostHlRemoved() != 0 || et->hostMarkCount() != had + 3 ||
+            rhl::g_hostClips.gets != 2) {
+          printf("HL FAIL: pull added %d removed %d, %d marks (had %d), %d gets\n", et->hostHlAdded(),
+                 et->hostHlRemoved(), et->hostMarkCount(), had, rhl::g_hostClips.gets);
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_highlights");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        toybox.onTap(240, btnY);  // back to the book: two underlines on the page
+        g_dumpEnabled = true;
+        setScreen("tool_epub_readest_underlined");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        // Their own: from Readest, with an id, on this page by offset.
+        int onPage = 0, fromReadest = 0;
+        for (int i = 0; i < et->hostMarkCount(); i++) {
+          fromReadest += et->hostMarkSrc(i) == marks::SRC_READEST;
+          onPage += et->hostMarkSrc(i) == marks::SRC_READEST && et->hostMarkHere(i);
+        }
+        if (fromReadest != 3 || onPage != 2) {
+          printf("HL FAIL: %d from Readest, %d found on this page (want 3, 2)\n", fromReadest, onPage);
+          abort();
+        }
+        // The same pull again: nothing new.
+        toybox.onButton(SideBtn::Ok);
+        tapSync(nullptr);
+        if (et->hostHlAdded() != 0 || et->hostMarkCount() != had + 3) {
+          printf("HL FAIL: a second pull added %d (%d marks)\n", et->hostHlAdded(), et->hostMarkCount());
+          abort();
+        }
+        toybox.onTap(240, btnY);
+        // Readest deletes rd-bbb2222: gone here too.
+        page1[0] = 0;
+        rhl::g_hostClips.pages[hdoc] = {
+            "{\"cursor\":2,\"more\":false,\"items\":[{\"id\":\"rd-bbb2222\",\"deleted\":1}]}"};
+        toybox.onButton(SideBtn::Ok);
+        tapSync(nullptr);
+        if (et->hostHlRemoved() != 1 || et->hostMarkCount() != had + 2) {
+          printf("HL FAIL: Readest's deletion removed %d (%d marks)\n", et->hostHlRemoved(),
+                 et->hostMarkCount());
+          abort();
+        }
+        toybox.onTap(240, btnY);
+        // Removed HERE: buried, so a pull that still lists it does not bring it back.
+        {
+          int at = -1;
+          for (int i = 0; i < et->hostMarkCount(); i++)
+            if (!strcmp(et->hostMarkId(i), "rd-aaa1111")) at = i;
+          if (at < 0 || !et->hostMarkHere(at)) {
+            printf("HL FAIL: rd-aaa1111 not on this page to remove\n");
+            abort();
+          }
+          et->hostRemoveMark(at);
+          char again[1024];
+          snprintf(again, sizeof(again),
+                   "{\"cursor\":1,\"more\":false,\"items\":[{\"id\":\"rd-aaa1111\",\"deleted\":0,"
+                   "\"spine\":%d,\"start_offset\":%u,\"end_offset\":%u,\"text\":\"%s\"}]}",
+                   sp, po + 1, po + 9, w0);
+          rhl::g_hostClips.pages[hdoc] = {again};
+          // First with Readest out of reach for the deletion: the burial holds,
+          // on the card too, and the pull still leaves it out.
+          rhl::g_hostPuts = rhl::HostPuts();
+          rhl::g_hostPuts.fail = kosync::Result::NetworkError;
+          toybox.onButton(SideBtn::Ok);
+          tapSync(nullptr);
+          if (et->hostHlAdded() != 0 || et->hostMarkCount() != had + 1 || !marks::buried("rd-aaa1111")) {
+            printf("HL FAIL: a removed highlight came back (%d added, %d marks)\n", et->hostHlAdded(),
+                   et->hostMarkCount());
+            abort();
+          }
+          et->hostReloadMarks();  // and the burial is on the card, not just in RAM
+          if (!marks::buried("rd-aaa1111")) {
+            printf("HL FAIL: the burial did not survive a reload\n");
+            abort();
+          }
+          toybox.onTap(240, btnY);
+          // Then Readest is told: one deletion sent, and the tombstone goes.
+          rhl::g_hostPuts.fail = kosync::Result::Ok;
+          toybox.onButton(SideBtn::Ok);
+          tapSync(nullptr);
+          if (et->hostHlDead() != 1 || rhl::g_hostPuts.bodies.size() != 1 ||
+              rhl::g_hostPuts.bodies[0].find("{\"id\":\"rd-aaa1111\",\"deleted\":1}") == std::string::npos ||
+              marks::buried("rd-aaa1111") || et->hostMarkCount() != had + 1) {
+            printf("HL FAIL: the deletion did not go to Readest (%d dead, %d puts: %s)\n", et->hostHlDead(),
+                   (int)rhl::g_hostPuts.bodies.size(),
+                   rhl::g_hostPuts.bodies.empty() ? "" : rhl::g_hostPuts.bodies[0].c_str());
+            abort();
+          }
+          // Readest now lists it deleted.
+          rhl::g_hostClips.pages[hdoc] = {
+              "{\"cursor\":1,\"more\":false,\"items\":[{\"id\":\"rd-aaa1111\",\"deleted\":1}]}"};
+          toybox.onTap(240, btnY);
+        }
+        // Highlights off: the pull does not run.
+        stickyHost.prefs().putBool(rhl::K_HL, false);
+        const int getsOff = rhl::g_hostClips.gets;
+        toybox.onButton(SideBtn::Ok);
+        tapSync(nullptr);
+        if (rhl::g_hostClips.gets != getsOff) {
+          printf("HL FAIL: highlights off still pulled\n");
+          abort();
+        }
+        toybox.onTap(240, btnY);
+        stickyHost.prefs().remove(rhl::K_HL);
+        rhl::g_hostClips = rhl::HostClips();
+        printf("readest highlights ok (pull, again, deleted there, removed here, off)\n");
+      }
+
+      // D (owner's photos, 26 Nov): a short Readest highlight is underlined on
+      // its own page only, never wherever the same words come again. "1 w"
+      // is on most pages of this book.
+      {
+        const uint32_t po = et->hostPageOffset();
+        et->hostAddReadestMark("rd-short", po + 4, po + 7, "1 w");
+        stickyHost.refresh(true);
+        const int here = et->hostUnderlines();
+        toybox.onButton(SideBtn::Up);  // next page
+        stickyHost.refresh(true);
+        const int there = et->hostUnderlines();
+        toybox.onButton(SideBtn::Down);
+        et->hostRemoveById("rd-short");
+        if (here != 1 || there != 0) {
+          printf("HL FAIL: a short highlight underlined %d times here, %d on the next page\n", here, there);
+          abort();
+        }
+        printf("short highlight on its own page only ok\n");
+      }
+
+      // Owner, 26 Nov: a highlight's words open its card. One from Readest
+      // asks twice to go (it goes on both sides) and is buried; one kept here
+      // and never sent goes at one tap. The Highlights list's x does the same.
+      {
+        const uint32_t po = et->hostPageOffset();
+        et->hostAddReadestMark("rd-card", po, po + 17, "w0721 w0722 w0723");
+        stickyHost.refresh(true);
+        int at = -1;
+        for (int i = 0; i < et->hostUlCount(); i++) at = i;  // its stroke(s): the only marks here
+        if (at < 0) {
+          printf("CARD FAIL: no underline to tap\n");
+          abort();
+        }
+        const TRect u = et->hostUlRect(0);
+        toybox.onTap(u.x + u.w / 2, u.y + u.h / 2);
+        if (et->hostMenu() != (int)rmenu::Page::HlCard) {
+          printf("CARD FAIL: tapping the underline gave menu %d\n", et->hostMenu());
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_epub_hl_card");
+        stickyHost.refresh(false);
+        g_dumpEnabled = false;
+        const TRect rm = et->hostHlRemoveRect();
+        tapRect(rm);
+        if (!et->hostHlArmed() || et->hostMarkCount() == 0) {
+          printf("CARD FAIL: a Readest highlight went at one tap\n");
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_epub_hl_card_armed");
+        stickyHost.refresh(false);
+        g_dumpEnabled = false;
+        const int before = et->hostMarkCount();
+        tapRect(et->hostHlRemoveRect());
+        if (et->hostMenu() != 0 || et->hostMarkCount() != before - 1 || !marks::buried("rd-card")) {
+          printf("CARD FAIL: Tap again left menu %d, %d marks, buried %d\n", et->hostMenu(),
+                 et->hostMarkCount(), (int)marks::buried("rd-card"));
+          abort();
+        }
+        // One kept here: one tap.
+        et->hostKeepWords(0, 3, 0, 4);
+        stickyHost.refresh(true);
+        const int kept = et->hostMarkCount();
+        const TRect u2 = et->hostUlRect(0);
+        toybox.onTap(u2.x + u2.w / 2, u2.y + u2.h / 2);
+        tapRect(et->hostHlRemoveRect());
+        if (et->hostMarkCount() != kept - 1 || et->hostMenu() != 0) {
+          printf("CARD FAIL: one kept here did not go at one tap\n");
+          abort();
+        }
+        // Close leaves it be.
+        et->hostKeepWords(0, 3, 0, 4);
+        stickyHost.refresh(true);
+        const TRect u3 = et->hostUlRect(0);
+        toybox.onTap(u3.x + u3.w / 2, u3.y + u3.h / 2);
+        const TRect r3 = et->hostHlRemoveRect();
+        tapRect(TRect{r3.x + r3.w + 10, r3.y, r3.w, r3.h});  // Close
+        if (et->hostMarkCount() != kept || et->hostMenu() != 0) {
+          printf("CARD FAIL: Close removed it or stayed up\n");
+          abort();
+        }
+        // The list: x on a Readest one asks, the second x removes it.
+        et->hostAddReadestMark("rd-list", po + 30, po + 41, "w0726 w0727");
+        epubSettings(1);  // Highlights
+        int idx = -1;
+        for (int i = 0; i < et->hostMarkCount(); i++)
+          if (!strcmp(et->hostMarkId(i), "rd-list")) idx = i;
+        const TRect xr{480 - 16 - 48, shelf::Y0 + (idx % shelf::PER_PAGE) * shelf::ROW_H + (shelf::ROW_H - 6 - 48) / 2, 48, 48};
+        if (idx >= shelf::PER_PAGE) toybox.onButton(SideBtn::Down);
+        tapRect(xr);
+        if (et->hostListArmed() != idx) {
+          printf("CARD FAIL: the list's x did not ask first (armed %d, idx %d)\n", et->hostListArmed(), idx);
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_epub_marks_armed");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        const int n0 = et->hostMarkCount();
+        tapRect(xr);
+        if (et->hostMarkCount() != n0 - 1 || !marks::buried("rd-list")) {
+          printf("CARD FAIL: the second x did not remove and bury it\n");
+          abort();
+        }
+        // Reading sync from the book's own settings: the same page as Settings'.
+        toybox.onTap(20, 20);  // back to the page
+        epubSettings(2);       // Reading sync
+        if (et->hostMenu() != (int)rmenu::Page::SyncSet) {
+          printf("CARD FAIL: Reading sync row gave menu %d\n", et->hostMenu());
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_epub_reading_sync");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        tapRect(syncpg::row(1));
+        if (stickyHost.prefs().getBool(rhl::K_HL, true)) {
+          printf("CARD FAIL: the Highlights switch did not flip from the book\n");
+          abort();
+        }
+        tapRect(syncpg::row(1));
+        toybox.onTap(20, 20);  // back: to the page
+        if (et->hostMenu() != 0) {
+          printf("CARD FAIL: back from Reading sync gave menu %d\n", et->hostMenu());
+          abort();
+        }
+        // Leave the book as the checks after this expect it: nothing of ours.
+        for (int i = et->hostMarkCount() - 1; i >= 0; i--)
+          if (et->hostMarkSrc(i) == marks::SRC_HERE) et->hostRemoveMark(i);
+        marks::clearTombs();
+        et->hostSaveMarks();
+        // The More card, its Settings side, and the Text bar's tabs (owner, 26 Nov).
+        {
+          const TRect mc = rmenu::moreCorner(480);
+          toybox.onTap(mc.x + mc.w / 2, mc.y + mc.h / 2);
+          g_dumpEnabled = true;
+          setScreen("tool_epub_more");
+          stickyHost.refresh(true);
+          tapRect(rmenu::moreTile(4, 480, 800));
+          setScreen("tool_epub_more_settings");
+          stickyHost.refresh(true);
+          g_dumpEnabled = false;
+          tapRect(rmenu::moreSetBack(480, 800));  // back to the six
+          tapRect(rmenu::moreTile(4, 480, 800));
+          tapRect(rmenu::moreSetTile(0, 480, 800));
+          if (et->hostMenu() != (int)rmenu::Page::TextBar) {
+            printf("CARD FAIL: Text gave menu %d\n", et->hostMenu());
+            abort();
+          }
+          for (int tab : {0, 2, 5}) {
+            tapRect(rmenu::textTab(tab, 480, 800));
+            g_dumpEnabled = true;
+            char nm[40];
+            snprintf(nm, sizeof(nm), "tool_epub_textbar_%d", tab);
+            setScreen(nm);
+            stickyHost.refresh(true);
+            g_dumpEnabled = false;
+          }
+          // Docked: a tap on the page, even just above the bar, changes nothing.
+          toybox.onTap(240, 300);
+          toybox.onTap(240, rmenu::textBar(480, 800).y - 8);
+          if (et->hostMenu() != (int)rmenu::Page::TextBar) {
+            printf("CARD FAIL: a tap off the bar closed it (menu %d)\n", et->hostMenu());
+            abort();
+          }
+          tapRect(rmenu::textClose(480, 800));  // its x does
+          if (et->hostMenu() != 0) {
+            printf("CARD FAIL: the bar's x left menu %d\n", et->hostMenu());
+            abort();
+          }
+        }
+        printf("highlight card ok (tap the words, Readest asks twice and is buried, list x, Reading sync)\n");
+      }
+
+      // D part B. Highlights kept here go to Readest: exact offsets, the whole
+      // phrase (not the 96-byte label), once. Removing a sent one tells Readest;
+      // removing an unsent one tells nobody. One kept before part B goes too.
+      {
+        char hdoc[33];
+        et->hostDocHash(hdoc);
+        rhl::g_hostClips = rhl::HostClips();
+        rhl::g_hostPuts = rhl::HostPuts();
+        const uint32_t po = et->hostPageOffset();
+        int thai = -1;
+        for (int i = 0; i < et->hostLineN(); i++)
+          if (strstr(et->hostLineText(i), "\xe0\xb8\xaa\xe0\xb8\xa7")) thai = i;  // "สว"
+        if (thai < 0) {
+          printf("PUSH FAIL: no Thai line on the page\n");
+          abort();
+        }
+        const int had = et->hostMarkCount();
+        et->hostKeepWords(0, 0, 0, 2);  // "w0721 w0722 w0723", the page's first words
+        et->hostKeepWords(1, 0, 3, 5);  // three whole lines: longer than a label
+        et->hostKeepWords(thai, 0, thai, 1);  // Thai, then CJK
+        et->hostAddOldMark("an old one kept before...");
+        if (et->hostMarkCount() != had + 4 || et->hostHlWaiting() != 4) {
+          printf("PUSH FAIL: kept %d (want 4), %d waiting\n", et->hostMarkCount() - had, et->hostHlWaiting());
+          abort();
+        }
+        int first = -1, lines = -1, th = -1, old = -1;
+        for (int i = 0; i < et->hostMarkCount(); i++) {
+          const char* l = et->hostMarkLabel(i);
+          if (!strcmp(l, "w0721 w0722 w0723")) first = i;
+          if (!strncmp(l, "w0727", 5)) lines = i;
+          if (strstr(l, "\xe4\xb8\x96")) th = i;  // 世
+          if (!strncmp(l, "an old", 6)) old = i;
+        }
+        if (first < 0 || lines < 0 || th < 0 || old < 0) {
+          printf("PUSH FAIL: kept labels not found (%d %d %d %d)\n", first, lines, th, old);
+          abort();
+        }
+        if (et->hostMarkOff(first) != po || et->hostMarkEnd(first) != po + 17 ||
+            strncmp(et->hostMarkId(first), "sticky-", 7) != 0) {
+          printf("PUSH FAIL: first words at %u..%u (page %u) id %s\n", et->hostMarkOff(first),
+                 et->hostMarkEnd(first), po, et->hostMarkId(first));
+          abort();
+        }
+        char longId[marks::ID], thaiId[marks::ID];
+        snprintf(longId, sizeof(longId), "%s", et->hostMarkId(lines));
+        snprintf(thaiId, sizeof(thaiId), "%s", et->hostMarkId(th));
+        {
+          const char* lab = et->hostMarkLabel(lines);
+          const size_t L = strlen(lab);
+          if (L < 3 || strcmp(lab + L - 3, "...") != 0 || !et->hostTextWaiting(longId)) {
+            printf("PUSH FAIL: the long one should be cut in its label, whole beside it\n");
+            abort();
+          }
+        }
+        // Thai + CJK: the range is the codepoints of the words (one space between).
+        if (et->hostMarkEnd(th) - et->hostMarkOff(th) != (uint32_t)rhl::codepoints(et->hostMarkLabel(th))) {
+          printf("PUSH FAIL: Thai range %u..%u for %d codepoints\n", et->hostMarkOff(th), et->hostMarkEnd(th),
+                 rhl::codepoints(et->hostMarkLabel(th)));
+          abort();
+        }
+        toybox.onButton(SideBtn::Ok);
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_sent");
+        tapSync(nullptr);
+        g_dumpEnabled = false;
+        std::string all;
+        for (auto& b : rhl::g_hostPuts.bodies) all += b;
+        char want[160];
+        snprintf(want, sizeof(want), "\"start_offset\":%u,\"end_offset\":%u,\"text\":\"w0721 w0722 w0723\"", po,
+                 po + 17);
+        if (et->hostHlSent() != 4 || rhl::g_hostPuts.bodies.size() != 1 || all.find(want) == std::string::npos ||
+            all.find("w0727 w0728") == std::string::npos || all.find("w0743 w0744\"") == std::string::npos ||
+            all.find("\"text\":\"an old one kept before\"") == std::string::npos ||
+            all.find("\xe0\xb8\xaa\xe0\xb8\xa7") == std::string::npos || et->hostHlWaiting() != 0 ||
+            et->hostTextWaiting(longId)) {
+          printf("PUSH FAIL: sent %d in %d puts, %d still waiting:\n%s\n", et->hostHlSent(),
+                 (int)rhl::g_hostPuts.bodies.size(), et->hostHlWaiting(), all.c_str());
+          abort();
+        }
+        toybox.onTap(240, btnY);
+        // Again: nothing to send.
+        toybox.onButton(SideBtn::Ok);
+        tapSync(nullptr);
+        if (rhl::g_hostPuts.bodies.size() != 1) {
+          printf("PUSH FAIL: a second sync sent again\n");
+          abort();
+        }
+        toybox.onTap(240, btnY);
+        // Readest lists them back (its copies): nothing doubles.
+        {
+          std::string page = "{\"cursor\":9,\"more\":false,\"items\":[";
+          page += "{\"id\":\"" + std::string(thaiId) + "\",\"deleted\":0,\"spine\":0,\"text\":\"x\"}]}";
+          rhl::g_hostClips.pages[hdoc] = {page};
+          const int before = et->hostMarkCount();
+          toybox.onButton(SideBtn::Ok);
+          tapSync(nullptr);
+          if (et->hostMarkCount() != before || et->hostHlAdded() != 0) {
+            printf("PUSH FAIL: its own highlight came back as a second one\n");
+            abort();
+          }
+          toybox.onTap(240, btnY);
+        }
+        // Removing a sent one: Readest hears of it.
+        for (int i = 0; i < et->hostMarkCount(); i++)
+          if (!strcmp(et->hostMarkId(i), thaiId)) et->hostRemoveMark(i);
+        // An unsent one, kept and removed before any sync: nobody hears.
+        et->hostKeepWords(4, 0, 4, 1);
+        int fresh = -1;
+        for (int i = 0; i < et->hostMarkCount(); i++)
+          if (!strncmp(et->hostMarkLabel(i), et->hostLineText(4), 5) && !(et->hostMarkFlags(i) & 1)) fresh = i;
+        char freshId[marks::ID];
+        snprintf(freshId, sizeof(freshId), "%s", fresh >= 0 ? et->hostMarkId(fresh) : "");
+        if (fresh >= 0) et->hostRemoveMark(fresh);
+        if (fresh < 0 || marks::buried(freshId) || !marks::buried(thaiId) || et->hostHlWaiting() != 1) {
+          printf("PUSH FAIL: removal bookkeeping (fresh %d, %d waiting)\n", fresh, et->hostHlWaiting());
+          abort();
+        }
+        rhl::g_hostClips.pages.clear();
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_closing_waiting");
+        const int bookIdx = et->hostCurIndex();
+        toybox.onTap(40, 20);  // close: the strip counts the one deletion
+        g_dumpEnabled = false;
+        all.clear();
+        for (auto& b : rhl::g_hostPuts.bodies) all += b;
+        if (rhl::g_hostPuts.bodies.size() != 2 ||
+            rhl::g_hostPuts.bodies[1] != "{\"items\":[{\"id\":\"" + std::string(thaiId) + "\",\"deleted\":1}]}" ||
+            all.find(freshId) != std::string::npos) {
+          printf("PUSH FAIL: on the way out: %s\n", all.c_str());
+          abort();
+        }
+        et->hostOpen(bookIdx);
+        toybox.tick();
+        rhl::g_hostPuts = rhl::HostPuts();
+        printf("readest push ok (kept, whole text, offsets, Thai, old one, once, deletions, unsent)\n");
+      }
+
+      // D. Auto sync: closing the book sends the place (the strip over the
+      // page first), opening it checks Readest by itself, sleep sends it too;
+      // with Auto sync off none of them touch the radio.
+      {
+        const int cur = et->hostCurIndex();
+        int putsWas = kosync::g_server.puts;
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_closing");
+        toybox.onTap(40, 20);  // the corner closes the book
+        g_dumpEnabled = false;
+        if (kosync::g_server.puts != putsWas + 1 || et->hostCurIndex() != -1) {
+          printf("AUTO FAIL: closing sent %d places (book %d)\n", kosync::g_server.puts - putsWas,
+                 et->hostCurIndex());
+          abort();
+        }
+        const int getsWas = kosync::g_server.gets;
+        et->hostOpen(cur);
+        if (et->hostAuto() != 1 || et->hostSyncStage() != 1) {
+          printf("AUTO FAIL: opening did not start a sync (auto %d stage %d)\n", et->hostAuto(),
+                 et->hostSyncStage());
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_opening");
+        stickyHost.refresh(false);
+        g_dumpEnabled = false;
+        toybox.tick();
+        if (et->hostAuto() != 0 || et->hostSyncStage() != 0 || kosync::g_server.gets != getsWas + 1 ||
+            et->hostMenu() != 0) {
+          printf("AUTO FAIL: after the open's sync: auto %d stage %d gets %d menu %d\n", et->hostAuto(),
+                 et->hostSyncStage(), kosync::g_server.gets - getsWas, et->hostMenu());
+          abort();
+        }
+        // d65 (owner): an open whose sync fails says so -- a banner a tap
+        // closes (and only closes), then a tag in the footer until it works.
+        {
+          kosync::g_server.fail = kosync::Result::NetworkError;
+          toybox.onTap(40, 20);  // close (its sync fails too, quietly)
+          et->hostOpen(cur);
+          toybox.tick();
+          if (!et->hostSyncBanner() || !et->hostSyncMark()) {
+            printf("AUTO FAIL: a failed open sync showed no banner (%d) or mark (%d)\n", et->hostSyncBanner(),
+                   et->hostSyncMark());
+            abort();
+          }
+          g_dumpEnabled = true;
+          setScreen("tool_epub_sync_notsynced_banner");
+          stickyHost.refresh(false);
+          const int pageWas = et->hostPage();
+          toybox.onTap(400, 400);  // closes the banner, does not turn the page
+          setScreen("tool_epub_sync_notsynced_mark");
+          stickyHost.refresh(false);
+          toybox.onTap(240, 400);  // the middle: the footer, with the tag before the page number
+          setScreen("tool_epub_sync_notsynced_footer");
+          stickyHost.refresh(false);
+          toybox.onTap(240, 400);
+          g_dumpEnabled = false;
+          if (et->hostSyncBanner() || !et->hostSyncMark() || et->hostPage() != pageWas) {
+            printf("AUTO FAIL: the banner's tap did more than close it\n");
+            abort();
+          }
+          // d76 (owner): the mark stays with its book, across a close and an
+          // open with no sync -- the close's own sync failed too -- and it
+          // shows no banner, only the mark.
+          stickyHost.prefs().putBool(rhl::K_OPEN, false);
+          toybox.onTap(40, 20);
+          et->hostOpen(cur);
+          if (et->hostSyncBanner() || !et->hostSyncMark()) {
+            printf("AUTO FAIL: a book whose syncs failed lost its mark on reopening (banner %d mark %d)\n",
+                   et->hostSyncBanner(), et->hostSyncMark());
+            abort();
+          }
+          stickyHost.prefs().remove(rhl::K_OPEN);
+          kosync::g_server.fail = kosync::Result::Ok;
+          toybox.onTap(40, 20);
+          et->hostOpen(cur);
+          toybox.tick();
+          if (et->hostSyncBanner() || et->hostSyncMark()) {
+            printf("AUTO FAIL: a sync that worked left the not-synced mark\n");
+            abort();
+          }
+          // d67 (owner): Airplane mode -- the home Wi-Fi is not tried, and the
+          // open's sync says why.
+          {
+            const int joinsWas = homenet::g_hostJoins;
+            homenet::setAirplane(stickyHost.prefs(), true);
+            toybox.onTap(40, 20);
+            et->hostOpen(cur);
+            toybox.tick();
+            if (!et->hostSyncBanner() || strcmp(et->hostSyncMsg(), "airplane mode is on") != 0 ||
+                homenet::g_hostJoins != joinsWas) {
+              printf("AUTO FAIL: airplane mode: banner %d '%s', joins %d\n", et->hostSyncBanner(), et->hostSyncMsg(),
+                     homenet::g_hostJoins - joinsWas);
+              abort();
+            }
+            g_dumpEnabled = true;
+            setScreen("tool_epub_sync_airplane");
+            stickyHost.refresh(false);
+            g_dumpEnabled = false;
+            toybox.onTap(400, 400);
+            homenet::setAirplane(stickyHost.prefs(), false);
+            toybox.onTap(40, 20);
+            et->hostOpen(cur);
+            toybox.tick();
+          }
+          printf("not-synced banner ok (once, a tap closes it, the mark stays until a sync works, airplane)\n");
+        }
+        // d67 (owner): reaching the end by a jump (a sync's "Jump there", the
+        // contents, a bookmark) counts the book as read, like page turns do.
+        {
+          Preferences& pr = stickyHost.prefs();
+          int ty = 0, tm = 0, td = 0;
+          stickyHost.clockDate(ty, tm, td);
+          for (const char* k : {"bf_year", "bf_n", "bf_list"}) pr.remove(k);
+          et->hostJump(et->hostSpineCount() - 1, 0x7fffffff);
+          if (homestyle::finished(pr, ty) != 1) {
+            printf("TODAY FAIL: a jump to the end did not count the book (%d)\n", homestyle::finished(pr, ty));
+            abort();
+          }
+          et->hostJump(et->hostSpineCount() - 1, 0x7fffffff);
+          if (homestyle::finished(pr, ty) != 1) {
+            printf("TODAY FAIL: the same book counted twice\n");
+            abort();
+          }
+          et->hostJump(0, 0);
+          for (const char* k : {"bf_year", "bf_n", "bf_list"}) pr.remove(k);
+          printf("books read ok (a jump to the end counts, once)\n");
+        }
+        putsWas = kosync::g_server.puts;
+        g_dumpEnabled = true;
+        setScreen("tool_epub_sync_sleeping");
+        toybox.beforeSleep();
+        g_dumpEnabled = false;
+        if (kosync::g_server.puts != putsWas + 1) {
+          printf("AUTO FAIL: sleep sent %d places\n", kosync::g_server.puts - putsWas);
+          abort();
+        }
+        // Off: the corner closes with no radio, the open does not sync.
+        stickyHost.prefs().putBool(rhl::K_AUTO, false);
+        homenet::g_hostJoins = 0;
+        toybox.onTap(40, 20);
+        et->hostOpen(cur);
+        toybox.beforeSleep();
+        if (homenet::g_hostJoins != 0 || et->hostAuto() != 0 || et->hostSyncStage() != 0) {
+          printf("AUTO FAIL: auto sync off still joined %d times\n", homenet::g_hostJoins);
+          abort();
+        }
+        // Only the open: closing is quiet.
+        stickyHost.prefs().putBool(rhl::K_AUTO, true);
+        stickyHost.prefs().putBool(rhl::K_CLOSE, false);
+        putsWas = kosync::g_server.puts;
+        toybox.onTap(40, 20);
+        if (kosync::g_server.puts != putsWas) {
+          printf("AUTO FAIL: 'when it closes' off still sent the place\n");
+          abort();
+        }
+        et->hostOpen(cur);
+        if (et->hostAuto() != 1) {
+          printf("AUTO FAIL: 'when a book opens' on did not sync\n");
+          abort();
+        }
+        toybox.tick();
+        stickyHost.prefs().remove(rhl::K_CLOSE);
+        // d60 (owner): KOReader in use syncs by itself too -- its place, no
+        // highlights asked for or sent.
+        {
+          Preferences& pr = stickyHost.prefs();
+          kosync::saveAccount(pr, "https://sync.example.org", "ko-reader", "secret");
+          const size_t hlPuts = rhl::g_hostPuts.bodies.size();
+          putsWas = kosync::g_server.puts;
+          toybox.onTap(40, 20);  // close: the place goes to KOReader
+          if (kosync::g_server.puts != putsWas + 1) {
+            printf("AUTO FAIL: KOReader in use, closing sent %d places\n", kosync::g_server.puts - putsWas);
+            abort();
+          }
+          const int getsWas2 = kosync::g_server.gets;
+          et->hostOpen(cur);
+          if (et->hostAuto() != 1) {
+            printf("AUTO FAIL: KOReader in use, opening did not sync\n");
+            abort();
+          }
+          g_dumpEnabled = true;
+          setScreen("tool_epub_sync_opening_koreader");
+          stickyHost.refresh(false);
+          g_dumpEnabled = false;
+          toybox.tick();
+          if (kosync::g_server.gets != getsWas2 + 1 || rhl::g_hostPuts.bodies.size() != hlPuts) {
+            printf("AUTO FAIL: KOReader open: gets %d, highlight puts %d\n", kosync::g_server.gets - getsWas2,
+                   (int)(rhl::g_hostPuts.bodies.size() - hlPuts));
+            abort();
+          }
+          kosync::select(pr, kosync::Use::Readest);  // back to Readest, as the tests below expect
+        }
+        printf("auto sync ok (close, open, sleep, off, open only, KOReader)\n");
+      }
+
+      // 5. Failures say what failed, and the place on the card stays.
+      kosync::g_server.fail = kosync::Result::AuthFailed;
+      toybox.onButton(SideBtn::Ok);
+      tapSync(nullptr);
+      if (et->hostSyncOut() != 3) {
+        printf("SYNC FAIL: a refused account gave out %d\n", et->hostSyncOut());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_sync_refused");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, btnY);
+      kosync::g_server.fail = kosync::Result::Ok;
+      homenet::g_hostNet = homenet::Result::NotFound;
+      toybox.onButton(SideBtn::Ok);
+      tapSync(nullptr);
+      if (et->hostSyncOut() != 3 || kosync::g_server.gets == 0) {
+        printf("SYNC FAIL: a missing router gave out %d\n", et->hostSyncOut());
+        abort();
+      }
+      toybox.onTap(240, btnY);
+      homenet::g_hostNet = homenet::Result::Ok;
+
+      // Back as the rest of this test found it: no account, the panel up,
+      // the first chapter on the page.
+      homenet::forgetWifi(stickyHost.prefs());
+      kosync::forgetAccount(stickyHost.prefs());
+      et->hostGoto(spineHere, offHere);
+      toybox.onButton(SideBtn::Ok);
+      g_dumpEnabled = false;  // as the rotation checks above left it
+      printf("kosync panel ok (upload reads back, ask/stay/jump, percentage fallback, in step, "
+             "failures, radio off each run)\n");
+    }
     // Row 6 now: "Start again" sits between the rotation buttons and the way
     // out, so a thumb reaching for one cannot land on the other.
-    toybox.onTap(240, rmenu::rootRect(6, 480).y + 40);
+    toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book
     if (et->hostScreen() != 0) {
       printf("EPUB APP FAIL: CLOSE THE BOOK did not close it\n");
       abort();
@@ -3813,12 +6700,8 @@ int main() {
       // device does. This is the harness standing in for another firmware
       // having left the file behind, so it plants it directly.
       //
-      // Into CROSSPOINT's directory: the 32-bit hash of the book's path, which
-      // is where that firmware keeps its cache and its position, and the only
-      // place it looks (confirmed against a real card). Toybox's own 64-bit
-      // directory already holds a position by now -- which is exactly the
-      // situation the owner hit, and the reason CrossPoint's file has to win.
-      sdcard::hostPlantSide("/.crosspoint/epub_836526750/progress.bin", buf, n);
+      // Into the book's own folder, over the position it already holds.
+      sdcard::hostPlantSide(posOf("/books/wind.epub"), buf, n);
       toybox.open(false, 10);  // EPUB, fresh
       auto* et2 = static_cast<EpubTool*>(toybox.hostActive());
       toybox.onTap(240, epubui::LIST_Y0 + epubui::LIST_ROW_H + 10);
@@ -3839,7 +6722,8 @@ int main() {
         abort();
       }
       toybox.onButton(SideBtn::Ok);                       // the panel
-      toybox.onTap(240, rmenu::rootRect(6, 480).y + 40);  // CLOSE THE BOOK
+      toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book  // CLOSE THE BOOK
     }
 
 
@@ -3859,7 +6743,7 @@ int main() {
       cp.hasOffset = true;
       uint8_t buf[10];
       const int n = epubc::encodeProgress(cp, buf);
-      sdcard::hostPlantSide("/.crosspoint/epub_836526750/progress.bin", buf, n);
+      sdcard::hostPlantSide(posOf("/books/wind.epub"), buf, n);
       toybox.open(false, 10);
       auto* et3 = static_cast<EpubTool*>(toybox.hostActive());
       toybox.onTap(240, epubui::LIST_Y0 + epubui::LIST_ROW_H + 10);
@@ -3869,7 +6753,22 @@ int main() {
                et3->hostSpine(), et3->hostPageImage());
         abort();
       }
-      // Back out of it, into the chapter of words before it...
+      // A landscape picture is four pages (part 0 turned, three slices) at one
+      // offset, and resume takes the LAST page at the saved offset -- the last
+      // slice. Back through the parts, each a page...
+      for (int part = 3; part > 0; part--) {
+        if (et3->hostPageImagePart() != part) {
+          printf("EPUB APP FAIL: expected landscape part %d, on part %d (s%d p%d)\n", part,
+                 et3->hostPageImagePart(), et3->hostSpine(), et3->hostPage());
+          abort();
+        }
+        toybox.onButton(SideBtn::Up);
+      }
+      if (et3->hostPageImagePart() != 0 || strcmp(et3->hostPageImage(), "OEBPS/images/art2.png")) {
+        printf("EPUB APP FAIL: UP through the landscape parts did not reach part 0\n");
+        abort();
+      }
+      // ...then out of it, into the chapter of words before it...
       toybox.onButton(SideBtn::Up);
       if (et3->hostSpine() != 1 || et3->hostPageImage()[0] || et3->hostLineCount() == 0) {
         printf("EPUB APP FAIL: UP out of the picture chapter gave s%d, %d lines, img '%s'\n",
@@ -3885,8 +6784,19 @@ int main() {
                et3->hostSpine(), et3->hostPageImage());
         abort();
       }
+      // Forward through the parts lands on each in turn: the turned whole,
+      // then the slices left to right.
+      for (int part = 0; part < 4; part++) {
+        if (et3->hostPageImagePart() != part || et3->hostSpine() != 2) {
+          printf("EPUB APP FAIL: DOWN through the landscape parts: wanted part %d, got %d (s%d)\n",
+                 part, et3->hostPageImagePart(), et3->hostSpine());
+          abort();
+        }
+        if (part < 3) toybox.onButton(SideBtn::Down);
+      }
       toybox.onButton(SideBtn::Ok);                       // the panel
-      toybox.onTap(240, rmenu::rootRect(6, 480).y + 40);  // CLOSE THE BOOK
+      toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book  // CLOSE THE BOOK
       printf("epub picture chapters ok (reachable both ways, never blank)\n");
     }
     toybox.goHub();
@@ -3896,20 +6806,18 @@ int main() {
   }
 
   // --- the recently-read strip -----------------------------------------------
-  // The book tests above opened real books, so the Study drawer now carries
-  // covers: the epub most recently, a .tbk (with a stored page-0 thumbnail)
-  // before it. Tapping a cover reopens that book directly.
+  // The book tests above opened a real book, so the Study drawer now carries
+  // its cover. A .tbk entry left by the manga reader (removed in v2) is
+  // dropped rather than shown as a cover nothing can open. Tapping a cover
+  // reopens that book directly.
   {
     g_dumpEnabled = false;
+    recents::note(stickyHost.prefs(), recents::KIND_TBK, "/books/old-manga.tbk", "Old manga");
+    recents::note(stickyHost.prefs(), recents::KIND_EPUB, "/books/wind.epub", "wind");
     recents::Entry rec[recents::MAX];
     const int n = recents::list(stickyHost.prefs(), rec);
-    if (n != 2 || rec[0].kind != recents::KIND_EPUB || strcmp(rec[0].file, "/books/wind.epub") != 0 ||
-        rec[1].kind != recents::KIND_TBK) {
+    if (n != 1 || rec[0].kind != recents::KIND_EPUB || strcmp(rec[0].file, "/books/wind.epub") != 0) {
       printf("RECENTS FAIL: %d entries, front '%s'\n", n, n ? rec[0].file : "");
-      abort();
-    }
-    if (!bthumb::have(rec[1].file)) {
-      printf("RECENTS FAIL: no thumbnail stored for %s\n", rec[1].file);
       abort();
     }
     // ...and the epub's cover decoded into the same store when it was opened.
@@ -3925,12 +6833,11 @@ int main() {
     stickyHost.refresh(true);
     g_dumpEnabled = false;
 
-    // The title rows sit under the two tile rows; row 0 is the epub.
-    const int rowY = hubui::FOLDER_TOP + 2 * hubui::ROW_STEP + hubui::REC_GAP +
-                     hubui::REC_HEAD_H;
+    // The covers sit under the one tile row; the first is the epub.
+    const TRect c0 = hubui::studyCover(0, hubui::FOLDER_TOP + 1 * hubui::ROW_STEP + hubui::REC_GAP);
     stickyHost.hostResetPaints();
-    toybox.onTap(EPD_W / 4, rowY + 10);
-    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "EPUB") != 0 ||
+    toybox.onTap(c0.x + c0.w / 2, c0.y + c0.h / 2);
+    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0 ||
         static_cast<EpubTool*>(toybox.hostActive())->hostScreen() != 1) {
       printf("RECENTS FAIL: the epub cover did not reopen the book\n");
       abort();
@@ -3945,35 +6852,41 @@ int main() {
     }
     toybox.onButton(SideBtn::Ok);  // close the book
     toybox.goHub();
-    toybox.onTap(EPD_W / 2, rowY + hubui::REC_ROW_H + 10);  // row 1: the .tbk
-    if (!toybox.hostInApp() || toybox.hostIdx() != 9 ||
-        static_cast<BookTool*>(toybox.hostActive())->hostScreen() != 1) {
-      printf("RECENTS FAIL: the tbk cover did not reopen the book\n");
-      abort();
-    }
-    toybox.onButton(SideBtn::Ok);
-    toybox.goHub();
     toybox.hostHub().goHome();
 
     // The DOWN hold's new job: carry on READING. With recents present it
-    // lands inside the last book at its saved page, not on any list. The
-    // last book opened was the .tbk cover a moment ago, which is now the
-    // front of recents -- exactly the point.
-    if (!toybox.carryOnReading() || toybox.hostIdx() != 9 ||
-        static_cast<BookTool*>(toybox.hostActive())->hostScreen() != 1) {
+    // lands inside the last book at its saved page, not on any list.
+    if (!toybox.carryOnReading() || toybox.hostIdx() != 10 ||
+        static_cast<EpubTool*>(toybox.hostActive())->hostScreen() != 1) {
       printf("RECENTS FAIL: carry on reading did not land inside the book\n");
       abort();
     }
     toybox.onButton(SideBtn::Ok);
     toybox.goHub();
+    // d32: with an app picked in Settings, the hold opens that app instead.
+    {
+      toybox.hostHub().goHome();
+      qopen::set(prefs, qopen::encode(false, 2));
+      if (!toybox.canCarryOn() || !toybox.carryOnReading() || toybox.hostIdx() != 2 ||
+          toybox.hostIsGame()) {
+        printf("QUICK OPEN FAIL: the picked app did not open\n");
+        abort();
+      }
+      toybox.goHub();
+      toybox.hostHub().goHome();
+      qopen::set(prefs, qopen::BOOK);
+    }
 
   // Relocated below the recents guard: both of these open books, and the
   // strip above pins an exact order.
   {
-    // --- a card from an older firmware migrates its position ----------------
-    // Older CrossPoint (and Toybox until now) kept the cache under the Murmur
-    // hash. When the FNV directory has nothing, the Murmur one is read -- and
-    // the next save writes FNV, so the position has moved house.
+    // --- a pre-v2 position moves into the book's folder ---------------------
+    // Before v2 the place lived in /.crosspoint/epub_<murmur32> (CrossPoint's,
+    // read first) and epub_<fnv64> (older Toybox), with the chapter note
+    // toybox.pos beside the second. A book with nothing in its folder brings
+    // the place across once -- opened where it was, the note copied, the old
+    // files deleted and the old folders removed when that empties them -- and
+    // a CrossPoint cache file sharing the folder is left alone.
     {
       epubc::Progress cp;
       cp.spine = 1;
@@ -3983,33 +6896,385 @@ int main() {
       cp.hasOffset = true;
       uint8_t buf[10];
       const int n = epubc::encodeProgress(cp, buf);
-      sdcard::hostPlantSide("/.crosspoint/epub_1175141337288249041/progress.bin", buf, 0);
-      sdcard::hostPlantSide("/.crosspoint/epub_836526750/progress.bin", buf, n);
+      static const char kMur[] = "/.crosspoint/epub_836526750";
+      static const char kFnv[] = "/.crosspoint/epub_1175141337288249041";
+      char pth[128];
+      sdcard::hostPlantSide(posOf("/books/wind.epub"), buf, 0);  // nothing in the folder
+      char place[bstore::PATH_CAP];
+      bstore::file("/books/wind.epub", "place.txt", place, sizeof(place));
+      sdcard::hostPlantSide(place, buf, 0);
+      snprintf(pth, sizeof(pth), "%s/progress.bin", kMur);
+      sdcard::hostPlantSide(pth, buf, n);
+      snprintf(pth, sizeof(pth), "%s/progress.bin", kFnv);
+      epubc::Progress older = cp;
+      older.spine = 0;  // the stale copy: CrossPoint's folder must win
+      uint8_t ob[10];
+      sdcard::hostPlantSide(pth, ob, epubc::encodeProgress(older, ob));
+      const char kNote[] = "3\t2\t9\tThe Moved Chapter\n";
+      snprintf(pth, sizeof(pth), "%s/toybox.pos", kFnv);
+      sdcard::hostPlantSide(pth, kNote, (int)strlen(kNote));
+      snprintf(pth, sizeof(pth), "%s/book.bin", kMur);  // CrossPoint's own cache
+      sdcard::hostPlantSide(pth, "cp", 2);
       toybox.open(false, 10);
       auto* etm = static_cast<EpubTool*>(toybox.hostActive());
       toybox.onTap(240, epubui::LIST_Y0 + epubui::LIST_ROW_H + 10);
-      if (etm->hostScreen() != 1 || etm->hostSpine() != 1) {
-        printf("EPUB APP FAIL: the legacy-hash position was not read\n");
+      if (etm->hostScreen() != 1 || etm->hostSpine() != 1 || etm->hostPageOffset() > 2500) {
+        printf("EPUB APP FAIL: the old position was not taken (s%d off %u)\n", etm->hostSpine(),
+               etm->hostPageOffset());
         abort();
       }
-      toybox.onButton(SideBtn::Down);  // a turn: the save lands in the FNV dir
-      uint8_t back[16];
+      uint8_t back[64];
       epubc::Progress q;
-      const int m =
-          sdcard::hostReadSide("/.crosspoint/epub_1175141337288249041/progress.bin", back, 16);
-      if (m != 10 || !epubc::decodeProgress(back, m, q) || q.spine != 1) {
-        printf("EPUB APP FAIL: the migrated position did not land in the FNV dir (n=%d)\n", m);
+      int m = sdcard::hostReadSide(posOf("/books/wind.epub"), back, 16);
+      if (m != 10 || !epubc::decodeProgress(back, m, q) || q.spine != 1 || q.offset != 2500) {
+        printf("EPUB APP FAIL: the position did not move into the book folder (n=%d)\n", m);
+        abort();
+      }
+      m = sdcard::hostReadSide(place, back, sizeof(back));
+      if (m != (int)strlen(kNote) || memcmp(back, kNote, (size_t)m) != 0) {
+        printf("EPUB APP FAIL: the chapter note did not move (n=%d)\n", m);
+        abort();
+      }
+      const char* gone[] = {"/progress.bin", "/toybox.pos"};
+      for (const char* g : gone)
+        for (const char* d : {kMur, kFnv}) {
+          snprintf(pth, sizeof(pth), "%s%s", d, g);
+          if (sdcard::hostReadSide(pth, back, 16) > 0) {
+            printf("EPUB APP FAIL: %s survived the move\n", pth);
+            abort();
+          }
+        }
+      snprintf(pth, sizeof(pth), "%s/book.bin", kMur);
+      if (sdcard::hostReadSide(pth, back, 16) != 2) {
+        printf("EPUB APP FAIL: CrossPoint's own cache file was touched\n");
+        abort();
+      }
+      sdcard::hostPlantSide(pth, back, 0);
+      toybox.onButton(SideBtn::Ok);
+      toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book  // CLOSE THE BOOK
+      printf("position move ok (old folders read once, note moved, old files gone)\n");
+    }
+
+    // --- the Readest library ---------------------------------------------
+    // Signed in to Readest with a home Wi-Fi saved, the top shelf opens with
+    // "From Readest". Guarded: pages of the cloud library; a download lands in
+    // /books/Readest under a FAT-safe name and opens; a book already there
+    // shows its tick and opens without a download; the phone's search and
+    // download requests are carried out; Cancel leaves no file; a failure
+    // says so; the radio is off once the screen is left.
+    {
+      homenet::saveWifi(stickyHost.prefs(), "Somchai 5G", "correct horse");
+      kosync::saveAccount(stickyHost.prefs(), kosync::READEST_URL, "reader@example.com", "devkey-123");
+      kosync::g_hostLibBooks = 11;
+      kosync::g_hostLibFail = kosync::Result::Ok;
+      kosync::g_hostBookBytes = 50000;
+      homenet::g_hostOffs = 0;
+      toybox.open(false, 10);
+      auto* el = static_cast<EpubTool*>(toybox.hostActive());
+      g_dumpEnabled = true;
+      setScreen("tool_epub_shelf_readest");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, shelf::Y0 + 10);  // row 0: From Readest
+      if (el->hostLibStage() != 1) {
+        printf("LIB FAIL: the Readest row did not open the library (stage %d)\n", el->hostLibStage());
+        abort();
+      }
+      toybox.tick();
+      if (el->hostLibStage() != 2 || el->hostLibCount() != kosync::LIB_PER_PAGE || !el->hostLibMore() ||
+          !el->hostLibWifi()) {
+        printf("LIB FAIL: page one: stage %d, %d books, more %d\n", el->hostLibStage(),
+               el->hostLibCount(), el->hostLibMore());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_readest_list");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      const int btnY = 690 + 35;
+      toybox.onTap(400, btnY);  // page 2 >
+      toybox.tick();
+      if (el->hostLibCount() != 3 || el->hostLibMore()) {
+        printf("LIB FAIL: page two had %d books, more %d\n", el->hostLibCount(), el->hostLibMore());
+        abort();
+      }
+      toybox.onTap(60, btnY);  // < page 1
+      toybox.tick();
+      // Book 03's title carries a slash and quotes: its file name must not.
+      kosync::LibBook b3;
+      snprintf(b3.title, sizeof(b3.title), "%s", el->hostLibTitle(2));
+      char p3[160];
+      kosync::libPath(b3, p3, sizeof(p3));
+      if (strncmp(p3, "/books/Readest/Book 03_ A_B ", 28) != 0 || strchr(p3 + 15, '"') ||
+          strchr(p3 + 15, ':')) {
+        printf("LIB FAIL: an unsafe title became '%s'\n", p3);
+        abort();
+      }
+      // Download Book 01: progress, then the book itself.
+      toybox.onTap(240, 64 + 10);
+      if (el->hostLibStage() != 3) {
+        printf("LIB FAIL: tapping a book did not start a download (stage %d)\n", el->hostLibStage());
+        abort();
+      }
+      toybox.tick();
+      g_dumpEnabled = true;
+      setScreen("tool_epub_readest_download");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      for (int i = 0; i < 40 && el->hostScreen() != 1; i++) toybox.tick();
+      if (el->hostScreen() != 1 || !sdcard::hostHasBook("/books/Readest/Book 01.epub") ||
+          el->hostLibWifi()) {
+        printf("LIB FAIL: the download did not open as a book (screen %d, on card %d, wifi %d)\n",
+               el->hostScreen(), sdcard::hostHasBook("/books/Readest/Book 01.epub"), el->hostLibWifi());
+        abort();
+      }
+      if (sdcard::hostCardFileSize("/books/Readest/Book 01.epub.part") > 0) {
+        printf("LIB FAIL: the .part file was left behind\n");
         abort();
       }
       toybox.onButton(SideBtn::Ok);
-      toybox.onTap(240, rmenu::rootRect(6, 480).y + 40);  // CLOSE THE BOOK
-      printf("hash migration ok (reads Murmur, writes FNV)\n");
+      toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book  // CLOSE (8 rows: Sync is there)
+      toybox.onTap(20, 20);  // out of /books/Readest to the top shelf
+      // Again: Book 01 is now on the card -- a tick, and a tap opens it.
+      toybox.onTap(240, shelf::Y0 + 10);
+      toybox.tick();
+      if (!el->hostLibLocal(0) || el->hostLibLocal(1)) {
+        printf("LIB FAIL: the tick marks are %d %d\n", el->hostLibLocal(0), el->hostLibLocal(1));
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_readest_local");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, 64 + 10);
+      if (el->hostScreen() != 1 || el->hostLibStage() != 0) {
+        printf("LIB FAIL: a book already on the card did not open directly\n");
+        abort();
+      }
+      toybox.onButton(SideBtn::Ok);
+      toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book
+      toybox.onTap(20, 20);
+
+      // The phone: SEARCH puts up the QR; a search from the page filters the
+      // list here and publishes it there; a download asked from the page runs.
+      toybox.onTap(240, shelf::Y0 + 10);
+      toybox.tick();
+      toybox.onTap(240, btnY);  // SEARCH
+      if (el->hostLibStage() != 5 || !el->hostWeb().running()) {
+        printf("LIB FAIL: SEARCH did not put up the phone page (stage %d)\n", el->hostLibStage());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_readest_phone");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      el->hostWeb().hostSearch("Book 1");
+      toybox.tick();
+      if (el->hostLibStage() != 2 || el->hostLibCount() != 2 ||
+          kosync::g_hostLastQuery != "Book 1" || !strstr(el->hostWeb().hostResults().c_str(), "Book 11")) {
+        printf("LIB FAIL: the phone's search gave stage %d, %d books, query '%s'\n",
+               el->hostLibStage(), el->hostLibCount(), kosync::g_hostLastQuery.c_str());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_readest_search");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      char id10[33];
+      md5t::hex("Book 10", id10);
+      el->hostWeb().hostDownload(id10);
+      toybox.tick();
+      if (el->hostLibStage() != 3) {
+        printf("LIB FAIL: the phone's download did not start (stage %d)\n", el->hostLibStage());
+        abort();
+      }
+      for (int i = 0; i < 40 && el->hostScreen() != 1; i++) toybox.tick();
+      if (el->hostScreen() != 1 || !sdcard::hostHasBook("/books/Readest/Book 10.epub")) {
+        printf("LIB FAIL: the phone's download did not open\n");
+        abort();
+      }
+      toybox.onButton(SideBtn::Ok);
+      toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book
+      toybox.onTap(20, 20);
+
+      // Cancel part-way: no book, no .part.
+      kosync::g_hostBookBytes = 400000;
+      toybox.onTap(240, shelf::Y0 + 10);
+      toybox.tick();
+      toybox.onTap(240, 64 + 76 + 10);  // Book 02
+      toybox.tick();
+      toybox.onTap(240, btnY);  // CANCEL
+      if (el->hostLibStage() != 2 || sdcard::hostHasBook("/books/Readest/Book 02.epub") ||
+          sdcard::hostCardFileSize("/books/Readest/Book 02.epub.part") > 0) {
+        printf("LIB FAIL: cancel left stage %d / a file behind\n", el->hostLibStage());
+        abort();
+      }
+      // A failure says so, and TRY AGAIN tries again.
+      kosync::g_hostLibFail = kosync::Result::NetworkError;
+      toybox.onTap(400, btnY);  // page 2: fails
+      toybox.tick();
+      if (el->hostLibStage() != 4) {
+        printf("LIB FAIL: a failed list did not show the error (stage %d)\n", el->hostLibStage());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_readest_error");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      kosync::g_hostLibFail = kosync::Result::Ok;
+      toybox.onTap(240, btnY);
+      toybox.tick();
+      if (el->hostLibStage() != 2) {
+        printf("LIB FAIL: TRY AGAIN did not recover\n");
+        abort();
+      }
+      const int offsBefore = homenet::g_hostOffs;
+      toybox.onTap(20, 20);  // leave: radio off, phone page down
+      if (el->hostLibStage() != 0 || el->hostLibWifi() || el->hostWeb().running() ||
+          homenet::g_hostOffs != offsBefore + 1) {
+        printf("LIB FAIL: leaving left the radio %d / web %d\n", el->hostLibWifi(),
+               el->hostWeb().running());
+        abort();
+      }
+      kosync::forgetAccount(stickyHost.prefs());
+      homenet::forgetWifi(stickyHost.prefs());
+      sdcard::hostClearBooks();
+      // The three books' folders (position, place) and the downloads: the fake
+      // card has two dozen small-file slots, and later guards need them.
+      sdcard::hostCardRemovePrefix("/.toybox/books/Book ");
+      sdcard::hostCardRemovePrefix(kosync::LIB_DIR);
+      kosync::g_hostBookBytes = 50000;
+      toybox.goHub();
+      printf("readest library ok (pages, download opens, ticks, phone search + download, cancel, error, radio off)\n");
+    }
+
+    // --- series rows: volumes grouped by their names ---------------------
+    // Three volumes of one series (spelled three ways, out of order) become
+    // one row named after the series; a single "Part 2" and a "1984" stay
+    // books. Inside the row: volume order, the volume as the name, and back
+    // returns to the level it came from. Closing a book keeps the row open.
+    {
+      sdcard::hostAddBook("/books/That Time I Got Reincarnated as a Slime - Volume 10.epub");
+      sdcard::hostAddBook("/books/That Time I Got Reincarnated as a Slime - Volume 02.epub");
+      sdcard::hostAddBook("/books/that time i got reincarnated as a slime vol 1.epub");
+      sdcard::hostAddBook("/books/Dune Part 2.epub");
+      sdcard::hostAddBook("/books/1984.epub");
+      toybox.open(false, 10);  // fresh enter: the shelf re-lists
+      auto* es = static_cast<EpubTool*>(toybox.hostActive());
+      if (es->hostGroups() != 1 || strcmp(es->hostGroupName(0), "That Time I Got Reincarnated as a Slime") != 0 ||
+          es->hostViewCount() != 4) {
+        printf("SERIES FAIL: %d groups ('%s'), %d loose books\n", es->hostGroups(),
+               es->hostGroupName(0), es->hostViewCount());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_series_shelf");
+      stickyHost.refresh(true);
+      const int groupRow = es->hostFolders();  // right after the real folders
+      setScreen("tool_epub_series_open");
+      toybox.onTap(240, shelf::Y0 + groupRow * shelf::ROW_H + 10);
+      g_dumpEnabled = false;
+      if (es->hostInGroup() != 0 || es->hostViewCount() != 3) {
+        printf("SERIES FAIL: the series row opened as group %d with %d books\n",
+               es->hostInGroup(), es->hostViewCount());
+        abort();
+      }
+      char f0[128], f1[128], f2[128];
+      es->hostFile(es->hostViewBook(0), f0, sizeof(f0));
+      es->hostFile(es->hostViewBook(1), f1, sizeof(f1));
+      es->hostFile(es->hostViewBook(2), f2, sizeof(f2));
+      if (!strstr(f0, "vol 1") || !strstr(f1, "Volume 02") || !strstr(f2, "Volume 10")) {
+        printf("SERIES FAIL: volume order %s | %s | %s\n", f0, f1, f2);
+        abort();
+      }
+      toybox.onTap(240, shelf::Y0 + 1 * shelf::ROW_H + 10);  // Volume 02
+      if (es->hostScreen() != 1) {
+        printf("SERIES FAIL: a volume in the row did not open\n");
+        abort();
+      }
+      toybox.onButton(SideBtn::Ok);
+      toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book  // CLOSE THE BOOK
+      if (es->hostScreen() != 0 || es->hostInGroup() != 0) {
+        printf("SERIES FAIL: closing a volume left the row (group %d)\n", es->hostInGroup());
+        abort();
+      }
+      toybox.onTap(20, 20);  // back: out of the row, not out of the app
+      if (!toybox.hostInApp() || es->hostInGroup() != -1 || es->hostGroups() != 1) {
+        printf("SERIES FAIL: back from the row went to group %d\n", es->hostInGroup());
+        abort();
+      }
+      // Owner, 26 Nov: the shelf puts the book read last first. The last
+      // loose book, opened and closed, leads the list after it.
+      {
+        const int bi = es->hostViewBook(es->hostViewCount() - 1);
+        char want[128], first[128], got[128];
+        es->hostFile(bi, want, sizeof(want));
+        es->hostFile(es->hostViewBook(0), first, sizeof(first));
+        if (!strcmp(want, first)) {
+          printf("SHELF ORDER FAIL: the last book is already first\n");
+          abort();
+        }
+        es->hostOpen(bi);
+        toybox.onTap(40, 20);  // close: the shelf re-lists
+        es->hostFile(es->hostViewBook(0), got, sizeof(got));
+        if (strcmp(got, want) != 0) {
+          printf("SHELF ORDER FAIL: after reading %s the shelf starts with %s\n", want, got);
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_epub_shelf_recent_first");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        printf("shelf order ok (the book read last leads)\n");
+      }
+      sdcard::hostClearBooks();
+      toybox.goHub();
+      printf("series rows ok (three spellings grouped, volume order, back to the shelf)\n");
+    }
+
+    // --- whole names and the sync mark on the shelf ------------------------
+    // A release name longer than the 40-byte title field is drawn whole over
+    // two lines; a started book with a "synced" marker shows the mark; one
+    // without it does not.
+    {
+      const char* kLong = "/books/Classroom of the Elite - Volume 01 [Seven Seas][Kobo].epub";
+      const char* kPlain = "/books/Plain Book.epub";
+      sdcard::hostAddBook(kLong);
+      sdcard::hostAddBook(kPlain);
+      char p[bstore::PATH_CAP];
+      for (const char* f : {kLong, kPlain}) {
+        bstore::file(f, "position.bin", p, sizeof(p));
+        sdcard::hostPutCardFile(p, "\x01\x00\x00\x00\x00\x00", 6);
+      }
+      bstore::file(kLong, "synced", p, sizeof(p));
+      sdcard::hostPutCardFile(p, "1", 1);
+      toybox.open(false, 10);
+      auto* es = static_cast<EpubTool*>(toybox.hostActive());
+      if (!es->hostBookSynced(kLong) || es->hostBookSynced(kPlain)) {
+        printf("SHELF FAIL: synced flags %d %d (want 1 0)\n", es->hostBookSynced(kLong),
+               es->hostBookSynced(kPlain));
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_epub_shelf_names_sync");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      sdcard::hostCardRemovePrefix("/.toybox/books/Classroom");
+      sdcard::hostCardRemovePrefix("/.toybox/books/Plain");
+      sdcard::hostClearBooks();
+      toybox.goHub();
+      printf("shelf names ok (whole names, sync mark only where synced)\n");
     }
 
     // --- the CrossInk shelf ---------------------------------------------------
     // /Read (and /epub) appear as folders beside the series, named by their
     // absolute path; opening one lists and opens its books, and the position
-    // lands under the FNV hash of the /Read path, where CrossInk will look.
+    // lands in that book's own folder.
     {
       sdcard::hostSetCrossRoots(true);
       toybox.open(false, 10);  // fresh enter: the shelf re-lists
@@ -4031,12 +7296,12 @@ int main() {
       }
       toybox.onButton(SideBtn::Down);              // a turn
       toybox.onButton(SideBtn::Ok);                // the panel
-      toybox.onTap(240, rmenu::rootRect(6, 480).y + 40);  // CLOSE: the save lands
+      toybox.onButton(SideBtn::Ok);
+      toybox.onTap(40, 20);  // the Back corner closes the book  // CLOSE: the save lands
       uint8_t pb[16];
-      if (sdcard::hostReadSide("/.crosspoint/epub_16433272010175318797/progress.bin", pb, 16) !=
-          10) {
+      if (sdcard::hostReadSide(posOf("/Read/novel.epub"), pb, 16) != 10) {
         sdcard::hostDumpSides();
-        printf("EPUB APP FAIL: /Read progress not under the FNV of its own path\n");
+        printf("EPUB APP FAIL: /Read progress not in its book folder\n");
         abort();
       }
       toybox.onTap(20, 20);                               // back out of /Read
@@ -4217,6 +7482,47 @@ int main() {
     }
     printf("bmp parse ok (palettes, row orders, depths, dither)\n");
 
+    // d77 (owner): Fit | Fill. A 400x200 card, black left half, white right:
+    // Fit letterboxes it (white above and below, black at the left middle);
+    // Fill covers the panel (black at the top-left too, white at the right),
+    // cut at the sides. Off the wallpaper folders, so no list changes.
+    {
+      static uint8_t bmp[14 + 40 + 1024 + 400 * 200];
+      const int W = 400, H = 200;
+      const uint32_t off = 14 + 40 + 1024, total = off + (uint32_t)W * H;
+      memset(bmp, 0, sizeof(bmp));
+      bmp[0] = 'B'; bmp[1] = 'M';
+      bmp[2] = (uint8_t)total; bmp[3] = (uint8_t)(total >> 8); bmp[4] = (uint8_t)(total >> 16);
+      bmp[10] = (uint8_t)off; bmp[11] = (uint8_t)(off >> 8);
+      bmp[14] = 40;
+      bmp[18] = (uint8_t)(W & 255); bmp[19] = (uint8_t)(W >> 8);
+      bmp[22] = (uint8_t)(H & 255); bmp[23] = (uint8_t)(H >> 8);
+      bmp[26] = 1; bmp[28] = 8;
+      for (int i = 0; i < 256; i++) bmp[54 + i * 4 + 0] = bmp[54 + i * 4 + 1] = bmp[54 + i * 4 + 2] = (uint8_t)i;
+      for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) bmp[off + (uint32_t)y * W + x] = x < W / 2 ? 0 : 255;
+      sdcard::hostPutCardFile("/fitfill/wide.bmp", bmp, (int)total);
+      bmpg::g_fill = false;
+      if (!sdcard::readBmpGray("/fitfill/wide.bmp", gray) || gray[50 * 480 + 100] != 255 ||
+          gray[400 * 480 + 100] > 10 || gray[400 * 480 + 380] < 245) {
+        printf("FITFILL FAIL: Fit did not letterbox (%d %d %d)\n", gray[50 * 480 + 100],
+               gray[400 * 480 + 100], gray[400 * 480 + 380]);
+        abort();
+      }
+      bmpg::g_fill = true;
+      const bool okF = sdcard::readBmpGray("/fitfill/wide.bmp", gray);
+      bmpg::g_fill = false;
+      // Scaled 4x to 1600x800, centred: columns 0..239 black, 240..479 white.
+      if (!okF || gray[10 * 480 + 100] > 10 || gray[790 * 480 + 100] > 10 ||
+          gray[10 * 480 + 380] < 245 || gray[400 * 480 + 230] > 10 || gray[400 * 480 + 250] < 245) {
+        printf("FITFILL FAIL: Fill did not cover the panel (%d %d %d %d %d)\n", gray[10 * 480 + 100],
+               gray[790 * 480 + 100], gray[10 * 480 + 380], gray[400 * 480 + 230],
+               gray[400 * 480 + 250]);
+        abort();
+      }
+      printf("fit / fill ok (letterbox, cover and centre cut)\n");
+    }
+
     // --- and the ways a .bmp gets used ---------------------------------------
     // The wallpaper list offers it; taking it as wallpaper makes the 1-bit
     // .tbi; taking it as the lock picture makes the 2bpp grey file -- and
@@ -4319,80 +7625,15 @@ int main() {
     }
     printf("bmp art ok (list, wallpaper, grey lock, sleep pick)\n");
 
-    // --- covers traded with CrossInk -----------------------------------------
-    // Put: opening wind.epub earlier left OUR cover as their cover.bmp, in
-    // their cache dir, in their format -- prove it parses back to the very
-    // pixels of the big cover it came from.
+    // --- no covers traded with CrossInk any more ---------------------------
+    // v2 dropped the CrossPoint cover cache (owner, 18 Nov): opening
+    // wind.epub earlier must not have left a cover.bmp in its old folder.
     {
       char dir[64], p[112];
       epubc::cacheDir("/books/wind.epub", dir, sizeof(dir));
       snprintf(p, sizeof(p), "%s/cover.bmp", dir);
-      const int sz = sdcard::hostCardFileSize(p);
-      if (sz != 62 + 60 * 800) {
-        printf("BMP FAIL: cover.bmp for wind.epub is %d bytes (want 48062)\n", sz);
-        abort();
-      }
-      if (!sdcard::readBmpGray(p, gray)) {
-        printf("BMP FAIL: our own cover.bmp did not parse\n");
-        abort();
-      }
-      char big[48];
-      bthumb::bigPath("/books/wind.epub", big, sizeof(big));
-      static uint8_t tbc[48000];
-      if (sdcard::readWhole(big, tbc, sizeof(tbc)) != (int)sizeof(tbc)) {
-        printf("BMP FAIL: wind's big cover went missing\n");
-        abort();
-      }
-      for (int i = 0; i < 480 * 800; i += 997) {
-        const int want = (tbc[i >> 3] & (0x80 >> (i & 7))) ? 255 : 0;
-        if (gray[i] != want) {
-          printf("BMP FAIL: cover.bmp pixel %d is %d, the cover says %d\n", i, gray[i], want);
-          abort();
-        }
-      }
-    }
-    // Grab: a cover.bmp another firmware left becomes our cover art without
-    // any decode -- for a book that does not even exist, which is the proof
-    // no decoder was involved.
-    {
-      auto [b, n] = quad8(false);
-      char dir[64], p[112];
-      epubc::cacheDir("/books/fake-cross.epub", dir, sizeof(dir));
-      snprintf(p, sizeof(p), "%s/cover.bmp", dir);
-      sdcard::hostPutCardFile(p, b, (int)n);
-      if (!stickyHost.crossCoverGrab("/books/fake-cross.epub") ||
-          !bthumb::have("/books/fake-cross.epub")) {
-        printf("BMP FAIL: a waiting cover.bmp was not grabbed\n");
-        abort();
-      }
-      static uint8_t small[bthumb::BYTES];
-      if (!bthumb::load("/books/fake-cross.epub", small)) {
-        printf("BMP FAIL: the grabbed cover made no thumbnail\n");
-        abort();
-      }
-      // Top-left of the quadrant card is black, top-right white; the strip
-      // thumbnail (96x160) must agree. Sampled clear of the halfway seam:
-      // bytes 0-3 are columns 0-31 (deep in the black half), bytes 8-11
-      // columns 64-95 (deep in the white).
-      int tlBlack = 0, trBlack = 0;
-      for (int y = 20; y < 40; y++)
-        for (int x = 0; x < 12; x++) {
-          if (x >= 4 && x < 8) continue;
-          for (int k = 0; k < 8; k++) {
-            const bool black = !(small[y * 12 + x] & (0x80 >> k));
-            if (x < 4) tlBlack += black; else trBlack += black;
-          }
-        }
-      if (tlBlack < 500 || trBlack > 140) {
-        printf("BMP FAIL: grabbed thumbnail halves %d/%d black\n", tlBlack, trBlack);
-        abort();
-      }
-      // ...and the legacy Murmur directory is honoured when FNV has nothing.
-      epubc::cacheDirLegacy("/books/old-cross.epub", dir, sizeof(dir));
-      snprintf(p, sizeof(p), "%s/cover.bmp", dir);
-      sdcard::hostPutCardFile(p, b, (int)n);
-      if (!stickyHost.crossCoverGrab("/books/old-cross.epub")) {
-        printf("BMP FAIL: a legacy-dir cover.bmp was not grabbed\n");
+      if (sdcard::hostCardFileSize(p) > 0) {
+        printf("BMP FAIL: a cover.bmp was left in %s\n", dir);
         abort();
       }
     }
@@ -4449,9 +7690,13 @@ int main() {
     const int pages = (n + setui::WALL_PER - 1) / setui::WALL_PER;
     toybox.goHub();
     toybox.openSettings();
-    tapRect(setui::actionRect(setui::ACT_WALL));
+    tapAct(setui::ACT_WALL);
     tapRect(setui::wallPagerNext(false));  // page two
-    tapRect(setui::wallRect(0));           // its first row
+    g_dumpEnabled = true;
+    setScreen("settings_wallpaper_grid");  // d30: the card's pictures as miniatures
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::wallThumbRect(0));      // its first picture
     char src[40] = "";
     stickyHost.prefs().getString("wp_src", src, sizeof(src));
     if (strcmp(src, names[setui::WALL_PER]) != 0) {
@@ -4462,15 +7707,91 @@ int main() {
     // PREV returns; a second PREV is off the end and must go nowhere.
     tapRect(setui::wallPagerPrev(false));
     tapRect(setui::wallPagerPrev(false));
-    tapRect(setui::wallRect(0));
+    tapRect(setui::wallThumbRect(0));
     stickyHost.prefs().getString("wp_src", src, sizeof(src));
     if (strcmp(src, names[0]) != 0) {
       printf("PAGING FAIL: back on page 1, row 0 chose '%s' not '%s'\n", src, names[0]);
       abort();
     }
+    // d77: the wallpaper page's Fit | Fill, on photo.bmp (which has greys).
+    {
+      tapRect(setui::wallThumbRect(0));
+      bool found = false;
+      for (int i = 0; i < n && !found; i++)
+        if (strcmp(names[i], "photo.bmp") == 0) {
+          found = true;  // to photo.bmp's page, and choose it
+          toybox.goHub();
+          toybox.openSettings();
+          tapAct(setui::ACT_WALL);
+          for (int pg = 0; pg < i / setui::WALL_PER; pg++) tapRect(setui::wallPagerNext(false));
+          tapRect(setui::wallThumbRect(i % setui::WALL_PER));
+        }
+      stickyHost.prefs().getString("wp_src", src, sizeof(src));
+      if (found && strcmp(src, "photo.bmp") == 0) {
+        tapRect(setui::picFitChip(1));
+        if (!stickyHost.prefs().getBool("wp_fill", false) || !wallimg::have()) {
+          printf("FITFILL FAIL: wallpaper Fill did not stick\n");
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("settings_wallpaper_fill");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        tapRect(setui::picFitChip(0));
+        stickyHost.prefs().remove("wp_fill");
+      } else {
+        printf("FITFILL FAIL: could not choose photo.bmp (%s)\n", src);
+        abort();
+      }
+    }
     // Clean up: later guards expect no wallpaper set.
     wallimg::remove();
     stickyHost.prefs().remove("wp_src");
+    // d71 (owner): the lock picture page has the same grid and paging.
+    {
+      toybox.goHub();
+      toybox.openSettings();
+      tapAct(setui::ACT_LOCK);
+      tapRect(setui::sendRect());
+      tapRect(setui::wallPagerNext(false));
+      g_dumpEnabled = true;
+      setScreen("settings_lock_grid");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(setui::wallThumbRect(0));
+      stickyHost.prefs().getString("lk_src", src, sizeof(src));
+      if (strcmp(src, names[setui::WALL_PER]) != 0 || !lockimg::have()) {
+        printf("PAGING FAIL: lock page 2 first picture chose '%s', the list says '%s'\n", src,
+               names[setui::WALL_PER]);
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("settings_lock_grid_set");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      // d77: Fit | Fill on a card .bmp converts it again and remembers.
+      {
+        const bool bmpSrc = strlen(src) > 4 && strcasecmp(src + strlen(src) - 4, ".bmp") == 0;
+        if (bmpSrc) {
+          tapRect(setui::picFitChip(1));
+          if (!stickyHost.prefs().getBool("lk_fill", false) || !lockimg::have()) {
+            printf("FITFILL FAIL: lock page Fill did not stick\n");
+            abort();
+          }
+          g_dumpEnabled = true;
+          setScreen("settings_lock_fill");
+          stickyHost.refresh(true);
+          g_dumpEnabled = false;
+          tapRect(setui::picFitChip(0));
+          if (stickyHost.prefs().getBool("lk_fill", true)) {
+            printf("FITFILL FAIL: lock page Fit did not stick\n");
+            abort();
+          }
+        }
+      }
+      lockimg::remove();
+      stickyHost.prefs().remove("lk_src");
+    }
     toybox.goHub();
     printf("picture paging ok (%d names, %d pages, both directions land)\n", n, pages);
     g_dumpEnabled = true;
@@ -4556,7 +7877,7 @@ int main() {
         "/books/A Book With The Kind Of Very Long Release Filename Publishers Actually Use Vol "
         "01.epub";
     {  // put the book back to never-opened: no thumbnail, no big face
-      char p[48];
+      char p[bstore::PATH_CAP];
       bthumb::path(kUnwrap, p, sizeof(p));
       tfs::remove(p);
       bthumb::bigPath(kUnwrap, p, sizeof(p));
@@ -4640,6 +7961,217 @@ int main() {
     bthumb::drawPlate(stickyHost.sharedCanvas(), "/books/wind.epub", "Strange Houses");
     epd.displayFull();
   }
+
+  // --- one folder per book (book_store.h) -----------------------------------
+  // Everything the device makes about a book lives in one folder named after
+  // it. Asserted: the names (readable, safe for FAT, whole UTF-8 characters,
+  // two same-named books apart), the cover decoded rather than taken from
+  // CrossPoint's cache, the picture index, pictures from the old layout moved
+  // across rather than prepared again, and old bookmarks moved on first read.
+  {
+    g_dumpEnabled = false;
+    char d[bstore::PATH_CAP], d2[bstore::PATH_CAP], nm[bstore::NAME_BYTES + 1];
+    bstore::dir("/books/Classroom of the Elite - Volume 01 [Seven Seas][Kobo].epub", d,
+                sizeof(d));
+    const char* want = "/.toybox/books/Classroom of the Elite - Volume 01 [Seven Seas][Kobo] ~";
+    if (strncmp(d, want, strlen(want)) != 0 || strlen(d) != strlen(want) + 4) {
+      printf("BOOK FOLDER FAIL: named '%s'\n", d);
+      abort();
+    }
+    bstore::dir("/books/a/Vol 01.epub", d, sizeof(d));
+    bstore::dir("/books/b/Vol 01.epub", d2, sizeof(d2));
+    if (strcmp(d, d2) == 0) {
+      printf("BOOK FOLDER FAIL: two books share '%s'\n", d);
+      abort();
+    }
+    bstore::name("/books/what: a *title*?.epub", nm, sizeof(nm));
+    if (strcmp(nm, "what_ a _title__") != 0) {
+      printf("BOOK FOLDER FAIL: unsafe name came out '%s'\n", nm);
+      abort();
+    }
+    bstore::name("/books/odd. .epub", nm, sizeof(nm));
+    if (strcmp(nm, "odd") != 0) {
+      printf("BOOK FOLDER FAIL: trailing dot/space kept: '%s'\n", nm);
+      abort();
+    }
+    {  // "a" + forty Thai letters (3 bytes each): 72 bytes falls mid-letter
+      std::string thai = "/books/a";
+      for (int i = 0; i < 40; i++) thai += "\xE0\xB8\x81";
+      thai += ".epub";
+      bstore::name(thai.c_str(), nm, sizeof(nm));
+      const int len = (int)strlen(nm);
+      if (len != 70 || nm[0] != 'a' || (len - 1) % 3 != 0) {
+        printf("BOOK FOLDER FAIL: a long Thai name cut to %d bytes\n", len);
+        abort();
+      }
+    }
+    {  // the longest leaf, with the atomic writer's ".tmp", still fits
+      std::string longest = "/books/";
+      longest.append(200, 'x');
+      longest += ".epub";
+      char p[bstore::PATH_CAP];
+      bstore::file(longest.c_str(), "ffffffff.5.g2", p, sizeof(p));
+      if (strlen(p) + 4 >= (size_t)bstore::PATH_CAP) {
+        printf("BOOK FOLDER FAIL: a path of %zu bytes\n", strlen(p));
+        abort();
+      }
+    }
+
+    // The cover: decoded from the book. A cover.bmp sitting in the old
+    // CrossPoint folder is never read (v2 dropped that cache).
+    // The long-named book: no sidecar of the owner's, and opened just above.
+    static const char kBook[] =
+        "/books/A Book With The Kind Of Very Long Release Filename Publishers Actually Use Vol "
+        "01.epub";
+    char p[bstore::PATH_CAP];
+    bthumb::path(kBook, p, sizeof(p));
+    tfs::remove(p);
+    strncat(p, "f", sizeof(p) - strlen(p) - 1);
+    tfs::remove(p);
+    bthumb::bigPath(kBook, p, sizeof(p));
+    sdcard::hostCardRemove(p);
+    {
+      static uint8_t bmp[14 + 40 + 1024 + 240 * 400];  // 8-bit, every pixel black
+      const uint32_t off = 14 + 40 + 1024, total = off + 240 * 400;
+      memset(bmp, 0, sizeof(bmp));
+      bmp[0] = 'B'; bmp[1] = 'M';
+      bmp[2] = (uint8_t)total; bmp[3] = (uint8_t)(total >> 8); bmp[4] = (uint8_t)(total >> 16);
+      bmp[10] = (uint8_t)off; bmp[11] = (uint8_t)(off >> 8);
+      bmp[14] = 40;
+      bmp[18] = 240; bmp[22] = (uint8_t)(400 & 255); bmp[23] = (uint8_t)(400 >> 8);
+      bmp[26] = 1; bmp[28] = 8;
+      for (int i = 0; i < 256; i++) bmp[54 + i * 4] = bmp[55 + i * 4] = bmp[56 + i * 4] = (uint8_t)i;
+      char dir[64], cp[112];
+      epubc::cacheDir(kBook, dir, sizeof(dir));
+      snprintf(cp, sizeof(cp), "%s/cover.bmp", dir);
+      sdcard::hostPutCardFile(cp, bmp, (int)total);
+    }
+    toybox.goHub();
+    toybox.open(false, 10, false);
+    auto* eb = static_cast<EpubTool*>(toybox.hostActive());
+    if (!eb->openDirect(kBook)) {
+      printf("BOOK FOLDER FAIL: %s did not open\n", kBook);
+      abort();
+    }
+    {
+      char g2[bstore::PATH_CAP], b1[bstore::PATH_CAP];
+      static uint8_t cov[48000], pic[48000];
+      bthumb::bigPath(kBook, p, sizeof(p));
+      if (!eb->hostArtPaths("OEBPS/images/plate.png", 0, g2, b1, sizeof(g2)) ||
+          sdcard::readWhole(p, cov, sizeof(cov)) != 48000 ||
+          sdcard::readWhole(b1, pic, sizeof(pic)) != 48000 || memcmp(cov, pic, 48000) != 0) {
+        printf("BOOK FOLDER FAIL: the cover was not decoded from the book (CrossPoint's taken?) "
+               "paths %d cover %d pic %d same %d [%s] [%s]\n",
+               eb->hostArtPaths("OEBPS/images/plate.png", 0, g2, b1, sizeof(g2)),
+               sdcard::readWhole(p, cov, sizeof(cov)), sdcard::readWhole(b1, pic, sizeof(pic)),
+               memcmp(cov, pic, 48000) == 0, p, b1);
+        abort();
+      }
+      bstore::dir(kBook, d, sizeof(d));
+      if (strncmp(p, d, strlen(d)) != 0 || strncmp(b1, d, strlen(d)) != 0) {
+        printf("BOOK FOLDER FAIL: cover %s / picture %s outside %s\n", p, b1, d);
+        abort();
+      }
+    }
+    bstore::file(kBook, "art.idx", p, sizeof(p));
+    if (!sdcard::hostCardHasPrefix(p)) {
+      printf("BOOK FOLDER FAIL: no picture index at %s\n", p);
+      abort();
+    }
+
+    // Pictures from the old layout: /.toybox/art2/<hash>/<pic>.<part>.g2|b1
+    // and a one-byte .inf. Rewind this book to that state -- plate.png moved
+    // there and overwritten with a pattern no decoder makes, missing.png
+    // remembered as undecodable, the index gone -- and reopen.
+    const uint32_t uPlate = eb->hostArtUsize("OEBPS/images/plate.png");
+    const uint32_t uMiss = eb->hostArtUsize("OEBPS/images/missing.png");
+    toybox.goHub();
+    auto fnv = [](const char* s) { return bstore::key(s); };
+    char od[64];
+    snprintf(od, sizeof(od), "/.toybox/art%d/%08lx", epubart::PIPELINE, (unsigned long)fnv(kBook));
+    const uint32_t pkPlate = fnv("OEBPS/images/plate.png") ^ (uPlate * 2654435761u);
+    const uint32_t pkMiss = fnv("OEBPS/images/missing.png") ^ (uMiss * 2654435761u);
+    char g2n[bstore::PATH_CAP], b1n[bstore::PATH_CAP], g2o[96], b1o[96], inf[96];
+    epubart::paths(kBook, "OEBPS/images/plate.png", uPlate, 0, g2n, b1n, sizeof(g2n));
+    snprintf(g2o, sizeof(g2o), "%s/%08lx.0.g2", od, (unsigned long)pkPlate);
+    snprintf(b1o, sizeof(b1o), "%s/%08lx.0.b1", od, (unsigned long)pkPlate);
+    static uint8_t pat[96000];
+    memset(pat, 0x55, sizeof(pat));
+    sdcard::hostCardRemove(g2n);
+    sdcard::hostCardRemove(b1n);
+    sdcard::hostPutCardFile(g2o, pat, 96000);
+    sdcard::hostPutCardFile(b1o, pat, 48000);
+    const uint8_t one = 1, zero = 0;
+    snprintf(inf, sizeof(inf), "%s/%08lx.inf", od, (unsigned long)pkPlate);
+    sdcard::hostPutCardFile(inf, &one, 1);
+    snprintf(inf, sizeof(inf), "%s/%08lx.inf", od, (unsigned long)pkMiss);
+    sdcard::hostPutCardFile(inf, &zero, 1);
+    sdcard::hostCardRemove(p);  // art.idx
+    toybox.open(false, 10, false);
+    eb = static_cast<EpubTool*>(toybox.hostActive());
+    if (!eb->openDirect(kBook)) {
+      printf("BOOK FOLDER FAIL: %s did not reopen\n", kBook);
+      abort();
+    }
+    {
+      static uint8_t got[96000];
+      char odSlash[72];
+      snprintf(odSlash, sizeof(odSlash), "%s/", od);
+      if (sdcard::readWhole(g2n, got, 96000) != 96000 || memcmp(got, pat, 96000) != 0 ||
+          sdcard::readWhole(b1n, got, 48000) != 48000 || memcmp(got, pat, 48000) != 0) {
+        printf("BOOK FOLDER FAIL: an old picture was prepared again, not moved\n");
+        abort();
+      }
+      if (sdcard::hostCardHasPrefix(odSlash)) {
+        printf("BOOK FOLDER FAIL: files left behind in %s\n", od);
+        abort();
+      }
+      if (eb->hostArtPrepared("OEBPS/images/missing.png") ||
+          eb->hostArtParts("OEBPS/images/plate.png") != 1 ||
+          eb->hostArtParts("OEBPS/images/art2.png") != 4 || !sdcard::hostCardHasPrefix(p)) {
+        printf("BOOK FOLDER FAIL: after the move: missing %d, plate %d parts, art2 %d, index %d\n",
+               eb->hostArtPrepared("OEBPS/images/missing.png"),
+               eb->hostArtParts("OEBPS/images/plate.png"),
+               eb->hostArtParts("OEBPS/images/art2.png"), sdcard::hostCardHasPrefix(p));
+        abort();
+      }
+    }
+    toybox.goHub();
+    // Leave nothing odd for later guards: the patterned picture goes, and the
+    // next open of this book prepares it properly.
+    sdcard::hostCardRemove(g2n);
+    sdcard::hostCardRemove(b1n);
+    sdcard::hostCardRemove(p);
+
+    // Bookmarks kept before the folders: read from the old place, written to
+    // the new one on that same read, and the old file gone.
+    {
+      static const char kMarked[] = "/books/marked-before.epub";
+      marks::Mark mm[2] = {};
+      mm[0].spine = 3;
+      mm[0].off = 1234;
+      snprintf(mm[0].label, sizeof(mm[0].label), "the phrase that was kept");
+      mm[1].spine = 5;
+      char np[bstore::PATH_CAP], op[48];
+      marks::path(kMarked, np, sizeof(np));
+      marks::oldPath(kMarked, op, sizeof(op));
+      sdcard::browseOpen();
+      marks::save(stickyHost, kMarked, mm, 2);  // into the new place...
+      sdcard::hostCardMove(np, op);             // ...then back to where it used to live
+      marks::Mark back[marks::MAX];
+      const int n = marks::load(stickyHost, kMarked, back);
+      const bool newThere = sdcard::hostCardHasPrefix(np), oldThere = sdcard::hostCardHasPrefix(op);
+      sdcard::browseClose();
+      if (n != 2 || back[0].off != 1234 || strcmp(back[0].label, "the phrase that was kept") != 0 ||
+          !newThere || oldThere) {
+        printf("BOOK FOLDER FAIL: old marks: %d read, new %d, old %d\n", n, newThere, oldThere);
+        abort();
+      }
+    }
+    printf("book folders ok (named, cover decoded first, index, old pictures and marks moved)\n");
+    g_dumpEnabled = true;
+  }
+
 
   // --- the loading screen is portrait, whatever the page's angle -------------
   // A cover is a portrait object: laid into a landscape canvas it is cropped,
@@ -4833,19 +8365,16 @@ int main() {
         abort();
       }
     {
-      // Measured under LITERATA, not the default face. DejaVu's oblique is
-      // drawn to the roman's own advance widths -- that is how the family is
-      // designed -- so a width test there proves nothing either way. Literata
-      // draws a true italic with its own narrower fit, so if the bake ever
-      // falls back to the roman (make_fonts_read.py warns, and warnings get
-      // scrolled past) these two numbers become equal and this fails.
+      // Measured under Noto Sans, whose italic is drawn to its own, narrower
+      // fit (Prompt's italic keeps the roman's widths, so a width test there
+      // proves nothing). If the bake ever falls back to the roman these two
+      // numbers become equal and this fails.
 #ifndef TOYBOX_CP_FONTS
-      gfx::setTypeface(1);
+      gfx::setTypeface(0);
       const int roman = stickyHost.canvas().textWidth("ende", TS_MED, false, false);
       const int ital = stickyHost.canvas().textWidth("ende", TS_MED, false, true);
-      gfx::setTypeface(0);
       if (roman == ital) {
-        printf("STYLE FAIL: Literata's italic measures the same as its roman (%d px)"
+        printf("STYLE FAIL: Noto's italic measures the same as its roman (%d px)"
                " - the italic tables are the roman face\n", roman);
         abort();
       }
@@ -4857,70 +8386,7 @@ int main() {
     g_dumpEnabled = true;
   }
 
-  // --- a card that has been to CrossPoint and back ----------------------------
-  // The bug the owner found by doing it: read a book in Toybox, flash
-  // CrossPoint, read further, flash back -- and Toybox opened at the place it
-  // had last seen, while CrossPoint had opened at page one. Two halves of one
-  // wrong preference: Toybox wrote its position under a 64-bit hash of the
-  // path and read that first, and CrossPoint keeps its whole cache (and its
-  // progress.bin) under a 32-bit hash and looks nowhere else.
-  //
-  // So: CrossPoint's directory is read FIRST, and every save writes both.
-  // Both halves are checked here, because fixing one without the other still
-  // leaves a reader losing their place.
-  {
-    g_dumpEnabled = false;
-    static const char kCross[] = "/.crosspoint/epub_836526750/progress.bin";      // 32-bit
-    static const char kOurs[] = "/.crosspoint/epub_1175141337288249041/progress.bin";  // 64-bit
-    // Toybox's own file says chapter one; CrossPoint's says chapter two,
-    // which is where the reader actually stopped.
-    {
-      epubc::Progress mine{};
-      mine.spine = 0; mine.page = 0; mine.pageCount = 1; mine.offset = 0; mine.hasOffset = true;
-      uint8_t b[10];
-      sdcard::hostPlantSide(kOurs, b, epubc::encodeProgress(mine, b));
-      epubc::Progress theirs{};
-      theirs.spine = 1; theirs.page = 0; theirs.pageCount = 9; theirs.offset = 2500;
-      theirs.hasOffset = true;
-      uint8_t c[10];
-      sdcard::hostPlantSide(kCross, c, epubc::encodeProgress(theirs, c));
-    }
-    toybox.goHub();
-    toybox.open(false, 10, false);
-    auto* ec = static_cast<EpubTool*>(toybox.hostActive());
-    if (!ec->openDirect("/books/wind.epub")) {
-      printf("CROSSPOINT FAIL: the book did not open\n");
-      abort();
-    }
-    if (ec->hostSpine() != 1) {
-      printf("CROSSPOINT FAIL: opened chapter %d -- ours won over CrossPoint's\n",
-             ec->hostSpine());
-      abort();
-    }
-    // ...and reading on writes BOTH, so flashing back the other way finds it.
-    toybox.onButton(SideBtn::Down);
-    const int spineNow = ec->hostSpine();
-    const uint32_t offNow = ec->hostPageOffset();
-    toybox.goHub();  // closing the book saves
-    uint8_t back[10];
-    if (sdcard::hostReadSide(kCross, back, sizeof(back)) != 10) {
-      printf("CROSSPOINT FAIL: nothing was written where CrossPoint reads\n");
-      abort();
-    }
-    epubc::Progress got{};
-    if (!epubc::decodeProgress(back, 10, got) || got.spine != spineNow ||
-        got.offset != offNow) {
-      printf("CROSSPOINT FAIL: their file says s%u off %u, the reader was at s%d off %u\n",
-             got.spine, got.offset, spineNow, offNow);
-      abort();
-    }
-    if (sdcard::hostReadSide(kOurs, back, sizeof(back)) != 10) {
-      printf("CROSSPOINT FAIL: our own directory stopped being written\n");
-      abort();
-    }
-    printf("crosspoint round trip ok (their place wins, both files kept current)\n");
-    g_dumpEnabled = true;
-  }
+
 
   // --- a cover from an older firmware is rebuilt ------------------------------
   // Books covered before full-size covers moved to the card have the strip
@@ -4939,7 +8405,7 @@ int main() {
         printf("REBUILD FAIL: no thumbnail to start from\n");
         abort();
       }
-      char big[48];
+      char big[bstore::PATH_CAP];
       bthumb::bigPath(kOld, big, sizeof(big));
       sdcard::hostPutCardFile(big, "", 0);  // truncate the full-size cover away
     }
@@ -5035,13 +8501,20 @@ int main() {
     }
     static marks::Mark mbuf[marks::MAX];
     const int marksWere = marks::load(stickyHost, "/books/wind.epub", mbuf);
-    toybox.onButton(SideBtn::Ok);  // the panel
-    const int W = 480, rowReset = stickyHost.typefaceCount() > 1 ? 5 : 4;
+    // More > Settings > Start again: the bar at the foot asks; its button is
+    // the second tap.
+    auto openStart = [&]() {
+      const TRect mc = rmenu::moreCorner(480);
+      toybox.onTap(mc.x + mc.w / 2, mc.y + mc.h / 2);
+      tapRect(rmenu::moreTile(4, 480, 800));
+      tapRect(rmenu::moreSetTile(3, 480, 800));
+    };
+    openStart();
     g_dumpEnabled = true;
     setScreen("epub_start_again_armed");
-    toybox.onTap(240, rmenu::rootRect(rowReset, W).y + 40);  // asks
+    stickyHost.refresh(true);
     g_dumpEnabled = false;
-    if (er->hostMenu() == 0 || er->hostSpine() != spineWas) {
+    if (er->hostMenu() != (int)rmenu::Page::StartBar || er->hostSpine() != spineWas) {
       printf("RESET FAIL: the first tap did something (menu %d, s%d)\n", er->hostMenu(),
              er->hostSpine());
       abort();
@@ -5049,14 +8522,13 @@ int main() {
     // A tap somewhere else takes the question away rather than leaving it
     // armed under a thumb: into Text, back out, and the next tap on the row
     // must only ASK again.
-    toybox.onTap(240, rmenu::rootRect(2, W).y + 40);  // Text
-    toybox.onTap(20, 20);                             // back to the root
-    toybox.onTap(240, rmenu::rootRect(rowReset, W).y + 40);  // asks (not confirms)
-    if (er->hostSpine() != spineWas) {
+    toybox.onTap(240, 300);  // the page: the bar goes, nothing else
+    if (er->hostMenu() != 0 || er->hostSpine() != spineWas) {
       printf("RESET FAIL: the question survived a trip to another screen\n");
       abort();
     }
-    toybox.onTap(240, rmenu::rootRect(rowReset, W).y + 40);  // and confirms
+    openStart();
+    tapRect(rmenu::startGo(480, 800));  // and confirms
     if (er->hostMenu() != 0) {
       printf("RESET FAIL: the panel stayed up after starting again\n");
       abort();
@@ -5165,9 +8637,8 @@ int main() {
         auto* ec = static_cast<EpubTool*>(toybox.hostActive());
         char file[128];
         ec->hostFile(0, file, sizeof(file));
-        char dir[96], path[128];
-        epubc::cacheDir(file, dir, sizeof(dir));
-        snprintf(path, sizeof(path), "%s/toybox.pos", dir);
+        char path[bstore::PATH_CAP];
+        bstore::file(file, "place.txt", path, sizeof(path));
         // 40 bytes, the longest a chapter name may be.
         const char* kLong = "Chapter 12: The Longest Name In This Boo";
         char note[96];
@@ -5236,111 +8707,72 @@ int main() {
       }
     }
 
-    // The same row in the .tbk reader, where a position is a setting rather
-    // than a file on the card. Row 3 there: Go to page, Bookmarks, Page
-    // turns, Start again, Close.
-    toybox.open(false, 9, false);
-    auto* br = static_cast<BookTool*>(toybox.hostActive());
-    // Straight to a book: the top of this shelf is a series folder, so a tap
-    // at the first row would open the folder rather than anything to read.
-    if (!br->openDirect("/books/One Piece/one-piece-v1.tbk")) {
-      printf("RESET FAIL: the .tbk book did not open\n");
-      abort();
-    }
-    for (int k = 0; k < 3; k++) toybox.onButton(SideBtn::Down);
-    if (br->hostPage() == 0) {
-      printf("RESET FAIL: the .tbk reader would not leave page one\n");
-      abort();
-    }
-    toybox.onButton(SideBtn::Ok);                     // the panel
-    toybox.onTap(240, rmenu::rootRect(3, W).y + 40);  // asks
-    if (br->hostPage() == 0) {
-      printf("RESET FAIL: the .tbk first tap reset it\n");
-      abort();
-    }
-    toybox.onTap(240, rmenu::rootRect(3, W).y + 40);  // confirms
-    if (br->hostMenu() != 0 || br->hostPage() != 0) {
-      printf("RESET FAIL: the .tbk book is at page %lu (menu %d)\n",
-             (unsigned long)br->hostPage(), br->hostMenu());
-      abort();
-    }
-    // Closing and reopening still starts at page one.
-    toybox.onButton(SideBtn::Ok);
-    toybox.onTap(240, rmenu::rootRect(4, W).y + 40);  // close
-    br->openDirect("/books/One Piece/one-piece-v1.tbk");  // and open it again
-    if (br->hostPage() != 0) {
-      printf("RESET FAIL: the .tbk book reopened at page %lu\n", (unsigned long)br->hostPage());
-      abort();
-    }
     toybox.goHub();
-    printf("tbk start again ok (asks first, page one, and it sticks)\n");
     g_dumpEnabled = true;
   }
 
-  // --- artwork prepared as .bmp ---------------------------------------------
-  // The one format, inside the book too: chapter three's illustration is a
-  // 1-bit 480x800 BMP (chapter one's is still a .tbi, so both routes stay
-  // walked). The fixture builds the BMP from the .tbi's own bits, so "did it
-  // draw" is the same question, with the same answer: a frame, two diagonals
-  // and a blob. A BMP read as if it were top-down would put the picture on
-  // the panel upside down -- which the blob, sitting above the middle, is
-  // there to catch.
+  // --- landscape artwork on the panel -----------------------------------------
+  // Chapter three's picture is landscape, so its first page is the whole
+  // picture turned a quarter clockwise. Checked where it matters, in the
+  // panel's own buffer through the panel's own mapping: the fixture's dark
+  // band (the picture's TOP) must run down the page's RIGHT edge, and the
+  // left edge stay light. Drawn as the one-bit version, since the host has
+  // no grey.
   {
     g_dumpEnabled = false;
     toybox.goHub();
     toybox.open(false, 10, false);
     auto* eb = static_cast<EpubTool*>(toybox.hostActive());
     if (!eb->openDirect("/books/wind.epub")) {
-      printf("BMP ART FAIL: the book did not open\n");
+      printf("WIDE ART FAIL: the book did not open\n");
       abort();
     }
-    // Walk to chapter three, which is the picture-only one.
+    // Walk to chapter three, the picture-only one; it opens on part 0.
     for (int k = 0; k < 30 && eb->hostSpine() != 2; k++) toybox.onButton(SideBtn::Down);
-    if (eb->hostSpine() != 2 || strcmp(eb->hostPageImage(), "OEBPS/images/art2.png") != 0) {
-      printf("BMP ART FAIL: never reached the .bmp illustration (s%d img '%s')\n",
-             eb->hostSpine(), eb->hostPageImage());
+    if (eb->hostSpine() != 2 || strcmp(eb->hostPageImage(), "OEBPS/images/art2.png") != 0 ||
+        eb->hostPageImagePart() != 0) {
+      printf("WIDE ART FAIL: never reached the landscape picture (s%d img '%s' part %d)\n",
+             eb->hostSpine(), eb->hostPageImage(), eb->hostPageImagePart());
       abort();
     }
     g_dumpEnabled = true;
-    setScreen("tool_epub_art_bmp");
+    setScreen("tool_epub_art_wide");
     stickyHost.refresh(true);
     g_dumpEnabled = false;
-    int ink = 0;
-    for (uint32_t i = 0; i < EPD_BUF_SIZE; i++) ink += __builtin_popcount((uint8_t)~epd.fb()[i]);
-    int inkRows = 0;
-    for (int y = 0; y < 480; y++)
-      for (int xb = 0; xb < 100; xb++)
-        if ((uint8_t)~epd.fb()[(size_t)y * 100 + xb]) {
-          inkRows++;
-          break;
-        }
-    if (ink < 9000 || inkRows < 400) {
-      printf("BMP ART FAIL: the .bmp illustration drew %d px over %d rows\n", ink, inkRows);
-      abort();
-    }
-    // Right way up. A BMP stores its rows bottom-first, so reading one as if
-    // it were top-down flips the picture -- and the fixture's frame, X and
-    // centred blob are symmetric enough that a flip would look identical.
-    // The BMP therefore carries a solid mark near its TOP (rows 60-100), and
-    // the mirror of that band must be empty.
-    auto bandInk = [&](int y0, int y1) {
-      long n = 0;
+    auto boxInk = [&](int x0, int y0, int x1, int y1) {
+      long n = 0, all = 0;
       for (int y = y0; y < y1; y++)
-        for (int x = 40; x < 120; x++) {
+        for (int x = x0; x < x1; x++, all++) {
           int px = 0, py = 0;
           epdMapPixel(0, epd.panelFlipX(), epd.panelFlipY(), x, y, px, py);
           if (!(epd.fb()[(size_t)py * 100 + (px >> 3)] & (0x80 >> (px & 7)))) n++;
         }
-      return n;
+      return (int)(n * 100 / all);  // percent inked
     };
-    const long topBand = bandInk(60, 100), bottomBand = bandInk(700, 740);
-    if (topBand < 2000 || bottomBand > topBand / 4) {
-      printf("BMP ART FAIL: mark %ld at the top, %ld at the bottom -- rows upside down\n",
-             topBand, bottomBand);
+    const int right = boxInk(410, 100, 470, 700), left = boxInk(10, 100, 70, 700);
+    if (right < 60 || left > 20) {
+      printf("WIDE ART FAIL: turned picture: right edge %d%% inked, left %d%%\n", right, left);
+      abort();
+    }
+    // One page on: the first slice, upright, the black square in it.
+    toybox.onButton(SideBtn::Down);
+    if (eb->hostPageImagePart() != 1) {
+      printf("WIDE ART FAIL: DOWN from the turned picture gave part %d\n",
+             eb->hostPageImagePart());
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_epub_art_slice");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    const int sliceTop = boxInk(0, 0, 480, 120);
+    if (sliceTop < 60) {
+      printf("WIDE ART FAIL: the first slice's top band is %d%% inked\n", sliceTop);
       abort();
     }
     toybox.goHub();
-    printf("bmp artwork ok (%d px, %d rows, right way up)\n", ink, inkRows);
+    printf("wide artwork ok (turned: right %d%% left %d%%; slice top %d%%)\n", right, left,
+           sliceTop);
     g_dumpEnabled = true;
   }
 
@@ -5511,7 +8943,7 @@ int main() {
     }
     toybox.open(false, 11);  // fresh entry: the card is up again
     auto* rt = static_cast<RecipeTool*>(toybox.hostActive());
-    toybox.onTap(240, 650);  // GOT IT
+    tapRect(help::OK_BTN);  // Got it
     if (rt->hostCount() != 1) {
       printf("RECIPE FAIL: the card recipe did not list (%d)\n", rt->hostCount());
       abort();
@@ -5556,8 +8988,169 @@ int main() {
     }
     toybox.onTap(50, 26);  // back to the list
 
+    // A step longer than the screen goes on over a second one, and none of
+    // it is lost (owner: a 400-character step stopped mid-word).
+    {
+      std::string longStep;
+      while (longStep.size() < 900) longStep += "While stirring, slowly pour in half the stock and keep going. ";
+      std::string json = std::string("{\"@type\":\"Recipe\",\"name\":\"Country Pork Meatballs with Onion Gravy and a Very Long Name\",\"recipeInstructions\":[\"Short first.\",\"") +
+                         longStep + "END.\",\"Last.\"]}";
+      g_dumpEnabled = false;
+      if (!rt->hostCook(json.c_str()) || (int)strlen(rt->hostRecipe().steps[1]) < 880) {
+        printf("RECIPE FAIL: a 900-character step was not kept whole (%d)\n", (int)strlen(rt->hostRecipe().steps[1]));
+        abort();
+      }
+      rt->hostForward();  // to step 2
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_long_step");
+      stickyHost.refresh(true);
+      if (!rt->hostMore()) {
+        printf("RECIPE FAIL: a long step did not say it goes on\n");
+        abort();
+      }
+      int parts = 1;
+      g_dumpEnabled = false;
+      while (rt->hostMore() && parts < 8) {
+        rt->hostForward();
+        stickyHost.refresh(true);
+        parts++;
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_long_step_end");
+      stickyHost.refresh(true);
+      if (rt->hostStep() != 1 || rt->hostMore()) {
+        printf("RECIPE FAIL: long step parts %d, step %d\n", parts, rt->hostStep());
+        abort();
+      }
+      g_dumpEnabled = false;
+      rt->hostForward();
+      if (rt->hostStep() != 2) {
+        printf("RECIPE FAIL: after the long step's last part, forward did not reach step 3\n");
+        abort();
+      }
+      toybox.onTap(50, 26);  // cooking -> the recipe
+      toybox.onTap(50, 26);  // -> the list again, as the tests below expect
+      g_dumpEnabled = true;
+      printf("recipe long step ok (%d screens)\n", parts);
+    }
+
+    // d58 (owner): a time in a step offers a timer; the countdown stays in
+    // the recipe while the steps go on, and rings until a tap.
+    {
+      const char* json =
+          "{\"@type\":\"Recipe\",\"name\":\"French Onion Pot Roast\",\"recipeInstructions\":["
+          "\"Add the olive oil and onions to a large pan and cook over medium-low heat until golden, about 25 to 30 minutes.\","
+          "\"Add the sherry wine and cook for 1-2 minutes. Then cook on low for 8 hours or high for 4 hours.\","
+          "\"Slice the roast and serve with the onions.\"]}";
+      g_dumpEnabled = false;
+      if (!rt->hostCook(json)) {
+        printf("RECIPE FAIL: timer recipe did not open\n");
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_offer");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      rt->hostForward();
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_two");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onButton(SideBtn::Up);  // back to step 1
+      stickyHost.refresh(true);
+      if (rt->hostStep() != 0) {
+        printf("RECIPE FAIL: Up did not go back to step 1\n");
+        abort();
+      }
+      const TRect b = rt->hostTimerBtn(0);
+      toybox.onTap(b.x + b.w / 2, b.y + b.h / 2);
+      if (!rt->hostTimerRunning() || rt->hostTimerSec() != 25 * 60) {
+        printf("RECIPE FAIL: the 25 min button did not start a 25 min timer (%u)\n", (unsigned)rt->hostTimerSec());
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_running");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      rt->hostForward();
+      stickyHost.refresh(true);
+      rt->hostForward();
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_later_step");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      if (!rt->hostTimerRunning() || rt->hostStep() != 2) {
+        printf("RECIPE FAIL: the timer did not carry on to a later step\n");
+        abort();
+      }
+      rt->hostTimerSkip(0);
+      toybox.tick();
+      if (!rt->hostTimerRinging() || rt->hostTimerRunning()) {
+        printf("RECIPE FAIL: the timer did not ring at zero\n");
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_timer_up");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, 300);
+      if (rt->hostTimerRinging() || rt->hostStep() != 2) {
+        printf("RECIPE FAIL: a tap did not quiet the timer (or it also turned the page)\n");
+        abort();
+      }
+      toybox.onTap(50, 26);  // cooking -> the recipe
+      toybox.onTap(50, 26);  // -> the list
+      // d76 (owner): leaving Recipes with a timer running asks first.
+      {
+        rt->hostCook(json);
+        const TRect tb = rt->hostTimerBtn(0);
+        toybox.onTap(tb.x + tb.w / 2, tb.y + tb.h / 2);
+        toybox.onTap(50, 26);  // cooking -> the recipe
+        toybox.onTap(50, 26);  // -> the list
+        toybox.onTap(BACK_W / 2, TOPBAR_H / 2);  // out of Recipes...
+        if (!rt->hostLeaveAsk() || !toybox.hostInApp()) {
+          printf("RECIPE FAIL: leaving with a timer running did not ask first\n");
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_recipe_leave_ask");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        const TRect st = rt->hostLeaveStay();
+        toybox.onTap(st.x + st.w / 2, st.y + st.h / 2);  // ...Stay
+        if (rt->hostLeaveAsk() || !toybox.hostInApp() || !rt->hostTimerRunning()) {
+          printf("RECIPE FAIL: Stay did not keep the recipe and its timer\n");
+          abort();
+        }
+        rt->hostTimerSkip(0);
+        toybox.tick();
+        toybox.onTap(240, 300);  // quiet it
+      }
+      g_dumpEnabled = true;
+      printf("recipe timer ok\n");
+    }
+
     // The phone route, through the same store the real page posts to.
+    // d37: first with the Wi-Fi popup on -- no home Wi-Fi saved here -- shot,
+    // then a tap takes it down and leaves the pairing page as it was.
+    importui::g_hostWifiPopups = true;
     toybox.onTap(240, rcpui::PHONE_BTN.y + 20);
+    importui::g_hostWifiPopups = false;
+    if (!homenet::haveWifi(prefs) && importui::g_wifiPopup != 1) {
+      printf("RECIPE FAIL: no Wi-Fi popup with no home Wi-Fi saved\n");
+      abort();
+    }
+    if (importui::g_wifiPopup) {
+      g_dumpEnabled = true;
+      setScreen("tool_recipe_phone_nowifi");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      toybox.onTap(240, 400);
+      if (importui::g_wifiPopup || rt->hostScreen() != 3) {
+        printf("RECIPE FAIL: a tap did not take the Wi-Fi popup down\n");
+        abort();
+      }
+    }
     if (rt->hostScreen() != 3) {
       printf("RECIPE FAIL: the phone button did not open pairing\n");
       abort();
@@ -5598,7 +9191,7 @@ int main() {
       sdcard::hostPutCardFile("/recipes/pizza.json", kPizza, (int)strlen(kPizza));
       toybox.open(false, 11);  // a fresh entry re-reads /recipes
       rt = static_cast<RecipeTool*>(toybox.hostActive());
-      toybox.onTap(240, 650);  // GOT IT, the help card again
+      tapRect(help::OK_BTN);  // Got it, the help card again
       bool found = false;
       for (int k = 0; k < rcpui::LIST_PER && !found; k++) {
         toybox.onTap(240, rcpui::LIST_Y0 + k * rcpui::LIST_ROW + 20);
@@ -5737,6 +9330,7 @@ int main() {
     }
 
     toybox.onTap(50, 26);  // back to the list
+    toybox.onHold(240, rcpui::LIST_Y0 + 30);                          // hold it: Delete
     toybox.onTap(rcpui::delRect(0).x + 20, rcpui::delRect(0).y + 20);  // delete it
     if (rt->hostCount() != 2) {  // the two on the card, which no x can remove
       printf("RECIPE FAIL: delete left %d recipes\n", rt->hostCount());
@@ -5770,18 +9364,87 @@ int main() {
     g_dumpEnabled = true;
     setScreen("tool_epub_footer_long");
     toybox.onTap(240, 400);  // the middle toggles the footer
+    // The top-right corner opens More (v2): a card of six tiles over the
+    // page; a tap outside it closes it again.
+    {
+    const int MW = stickyHost.sharedCanvas().width(), MH = stickyHost.sharedCanvas().height();
+    setScreen("tool_epub_more");
+    toybox.onTap(MW - 30, 20);
+    if (!static_cast<EpubTool*>(toybox.hostActive())->hostMoreOpen()) {
+      printf("MORE FAIL: the top-right corner did not open More\n");
+      abort();
+    }
     g_dumpEnabled = false;
-    toybox.onTap(240, 400);  // and away again
+    toybox.onTap(240, 790);  // below the card: closed
+    if (static_cast<EpubTool*>(toybox.hostActive())->hostMoreOpen()) {
+      printf("MORE FAIL: a tap outside the card did not close it\n");
+      abort();
+    }
+    toybox.onTap(240, 400);  // and the footer away again
+    // Settings tile: the book settings list.
+    toybox.onTap(MW - 30, 20);
+    tapRect(rmenu::moreTile(4, MW, MH));
+    g_dumpEnabled = true;
+    setScreen("tool_epub_book_settings");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    toybox.onButton(SideBtn::Ok);  // and down onto the page
+    // Rotation tile: freed, the page turns with the device by itself (tick),
+    // wears TAP TO LOCK, and the plate locks it. More then opens landscape.
+    {
+      EpubTool* ep = static_cast<EpubTool*>(toybox.hostActive());
+      sensors::hostSetImu(true);
+      sensors::hostSetOrientation(0);
+      toybox.onTap(MW - 30, 20);
+      tapRect(rmenu::moreTile(3, MW, MH));
+      sensors::hostSetOrientation(1);
+      g_dumpEnabled = true;
+      setScreen("tool_epub_follow");
+      for (int k = 0; k < 3 && ep->hostRot() != 1; k++) {
+        g_millis += 500;
+        toybox.tick();
+      }
+      g_dumpEnabled = false;
+      if (ep->hostRot() != 1 || !ep->hostFollowing()) {
+        printf("ROTATION FAIL: following did not take angle 1 by itself (rot %d)\n", ep->hostRot());
+        abort();
+      }
+      tapRect(rmenu::lockPlate(stickyHost.sharedCanvas().width()));
+      if (ep->hostFollowing()) {
+        printf("ROTATION FAIL: the plate did not lock\n");
+        abort();
+      }
+      const int LW = stickyHost.sharedCanvas().width(), LH = stickyHost.sharedCanvas().height();
+      g_dumpEnabled = true;
+      setScreen("tool_epub_more_landscape");
+      toybox.onTap(LW - 30, 20);
+      g_dumpEnabled = false;
+      if (!ep->hostMoreOpen() || stickyHost.canvasRotation() != 1) {
+        printf("ROTATION FAIL: More did not open at the landscape angle\n");
+        abort();
+      }
+      // Back to locked portrait for the checks after this one.
+      tapRect(rmenu::moreTile(3, LW, LH));  // free again
+      sensors::hostSetOrientation(0);
+      for (int k = 0; k < 3 && ep->hostRot() != 0; k++) {
+        g_millis += 500;
+        toybox.tick();
+      }
+      tapRect(rmenu::lockPlate(stickyHost.sharedCanvas().width()));
+      if (ep->hostRot() != 0 || ep->hostFollowing()) {
+        printf("ROTATION FAIL: could not get back to locked portrait (rot %d)\n", ep->hostRot());
+        abort();
+      }
+      sensors::hostSetImu(false);
+    }
+    }
+    printf("more popup ok (opens in the middle, closes outside, settings tile, rotation follows)\n");
 
-    char dir[96];
-    epubc::cacheDir(
-        "/books/A Book With The Kind Of Very Long Release Filename Publishers Actually Use Vol 01.epub",
-        dir, sizeof(dir));
-    char pp[128];
-    snprintf(pp, sizeof(pp), "%s/progress.bin", dir);
+    const char* pp = posOf(
+        "/books/A Book With The Kind Of Very Long Release Filename Publishers Actually Use Vol 01.epub");
     uint8_t buf[16];
     if (stickyHost.sdReadFile(pp, buf, sizeof(buf)) != 10) {
-      printf("LONGPATH FAIL: progress not written under the full-path hash\n");
+      printf("LONGPATH FAIL: progress not written in the book's folder\n");
       abort();
     }
     toybox.onButton(SideBtn::Ok);
@@ -5868,11 +9531,18 @@ int main() {
   prefs.putBool("h_wrd", true);
   toybox.openSettings();  // the routing walk left us on the hub: go back in
   // The cards row lives on the apps page now, which is the page about apps.
-  tapRect(setui::actionRect(setui::ACT_APPS));
+  tapAct(setui::ACT_APPS);
   tapRect(setui::appsCardsRect());
   toybox.hostSettings().back();
-  tapRect(setui::actionRect(setui::ACT_RESET));  // armed again
-  tapRect(setui::actionRect(setui::ACT_RESET));  // ...and confirmed
+  // Reset lives on the apps page now (d18), beside the cards button.
+  tapAct(setui::ACT_APPS);
+  tapRect(setui::appsResetRect());  // armed
+  g_dumpEnabled = true;
+  setScreen("settings_apps_reset_armed");
+  stickyHost.refresh(true);
+  g_dumpEnabled = false;
+  tapRect(setui::appsResetRect());  // ...and confirmed
+  toybox.hostSettings().back();
   // Cleared means gone, not zeroed: a sentinel default proves the key itself
   // was removed, so a fresh device and a reset one read identically.
   if (prefs.getInt("w_games", -1) != -1 || prefs.getUInt("c_heads", 99) != 99 ||
@@ -5887,20 +9557,10 @@ int main() {
   {
     g_dumpEnabled = false;
     toybox.openSettings();
-    tapRect(setui::actionRect(setui::ACT_FONT));
-    if (toybox.hostSettings().hostPage() != 7) {
-      printf("FONT PAGE FAIL: the row did not open the page\n");
-      abort();
-    }
-    g_dumpEnabled = true;
-    setScreen("settings_font_who");
-    stickyHost.refresh(true);
-    g_dumpEnabled = false;
-
-    // The device's own face first: row 0 of the five.
-    tapRect(setui::fontWhoRect(ToolsHost::FONT_DEVICE));
+    tapAct(setui::ACT_FONT);
+    // d29: one page -- tabs, a preview, the faces -- opened on The device.
     if (toybox.hostSettings().hostPage() != 8) {
-      printf("FONT PAGE FAIL: the device row did not open the family list\n");
+      printf("FONT PAGE FAIL: the row did not open the page\n");
       abort();
     }
     g_dumpEnabled = true;
@@ -5908,8 +9568,34 @@ int main() {
     stickyHost.refresh(true);
     g_dumpEnabled = false;
 
-    // Row 0 is the built-in face; the card's families follow it.
+    // The built-in faces come first, by name; the default is ticked.
+    // Choosing Prompt dresses the device at once -- no card involved --
+    // and is remembered by name.
     tapRect(setui::fontRect(1));
+    {
+      char plex[32] = "";
+      prefs.getString("font_uni", plex, sizeof(plex));
+      if (gfx::typeface() != 1 || strcmp(plex, "Prompt") != 0 ||
+          gfx::cardFaceLive(false)) {
+        printf("FONT PAGE FAIL: Prompt did not take (face %d, kept '%s')\n",
+               gfx::typeface(), plex);
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("settings_font_plex");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      // v1 called the default DejaVu; a device that chose it by name wakes up
+      // in Noto Sans rather than looking for a card family called DejaVu.
+      tapRect(setui::fontRect(0));
+      if (gfx::typeface() != 0 || stickyHost.fontFor(ToolsHost::FONT_DEVICE)[0]) {
+        printf("FONT PAGE FAIL: the default did not come back from Plex\n");
+        abort();
+      }
+    }
+
+    // Then the card's families, after the built-ins.
+    tapRect(setui::fontRect(stickyHost.typefaceCount()));
     if (!gfx::cardFaceLive(false) || !stickyHost.fontFor(ToolsHost::FONT_DEVICE)[0]) {
       printf("FONT PAGE FAIL: choosing a family did not take\n");
       abort();
@@ -5938,9 +9624,12 @@ int main() {
 
     // An app's face is a different slot, remembered under its own key, and it
     // must NOT become the device's face -- the whole point of the split.
-    toybox.hostSettings().back();  // back to the five rows
-    tapRect(setui::fontWhoRect(ToolsHost::FONT_READER));
-    tapRect(setui::fontRect(1));
+    tapRect(setui::fontWhoRect(ToolsHost::FONT_READER));  // the Books tab
+    g_dumpEnabled = true;
+    setScreen("settings_font_books");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(setui::fontRect(stickyHost.typefaceCount()));
     char forBooks[32] = "";
     prefs.getString("font_ep", forBooks, sizeof(forBooks));
     if (!forBooks[0] || stickyHost.fontFor(ToolsHost::FONT_DEVICE)[0] ||
@@ -5949,19 +9638,18 @@ int main() {
              stickyHost.fontFor(ToolsHost::FONT_DEVICE));
       abort();
     }
-    // Choosing it does not load it -- an app's face arrives when the app does.
+    // The preview wears it while the page is up; leaving the page lets it
+    // go -- an app's face then arrives when the app does.
+    toybox.hostSettings().back();
     if (gfx::cardFaceLive(true)) {
-      printf("FONT PAGE FAIL: the book face loaded before any book was opened\n");
+      printf("FONT PAGE FAIL: the preview's face stayed loaded after the page\n");
       abort();
     }
-    // ...and the shell loads it when the reader opens, then drops it on the
-    // way back to the hub.
-    toybox.hostSettings().back();
     toybox.goHub();
     toybox.hostHub().goHome();
     toybox.onTap(80 + 2 * 160, hubui::DOCK_Y + 30);  // the STUDY drawer
-    toybox.onTap(3 * EPD_W / 4, hubui::FOLDER_TOP + hubui::TILE / 2);  // EPUB
-    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "EPUB") != 0) {
+    toybox.onTap(hubui::cellCx(0), hubui::cellTop(0) + hubui::ROW_STEP / 2);  // EPUB, first cell
+    if (!toybox.hostInApp() || strcmp(toybox.activeTitle(), "BOOKS") != 0) {
       printf("FONT PAGE FAIL: could not open the reader to check its face\n");
       abort();
     }
@@ -6022,47 +9710,154 @@ int main() {
   setScreen("help_wordle");
   toybox.open(true, 0);
   g_dumpEnabled = false;
-  toybox.onTap(240, 653);  // GOT IT
-  auto wordleKey = [&](char ch) {
-    const char* r1 = "QWERTYUIOP";
-    const char* r2 = "ASDFGHJKL";
-    const char* r3 = "ZXCVBNM";
-    for (int i = 0; r1[i]; i++)
-      if (r1[i] == ch) return toybox.onTap(2 + i * 48 + 22, 628 + 26);
-    for (int i = 0; r2[i]; i++)
-      if (r2[i] == ch) return toybox.onTap(26 + i * 48 + 22, 686 + 26);
-    for (int i = 0; r3[i]; i++)
-      if (r3[i] == ch) return toybox.onTap(6 + 64 + 4 + i * 48 + 22, 744 + 26);
-  };
+  tapRect(help::OK_BTN);  // GOT IT
+  auto wordleKey = [&](char ch) { tapRect(wordui::keyRect(ch)); };
+  // Today's word is the date's: the same on every open, and a game left
+  // half-played is the one that comes back.
+  const std::string daily = static_cast<WordleApp*>(toybox.hostActive())->hostAnswer();
+  if (!static_cast<WordleApp*>(toybox.hostActive())->hostDaily()) {
+    printf("WORDLE FAIL: with a clock it did not open on today's word\n");
+    abort();
+  }
   for (const char* p = "CRANE"; *p; p++) wordleKey(*p);
   g_dumpEnabled = true;
   setScreen("wordle");
-  toybox.onTap(6 + 32, 744 + 26);  // ENTER
-
-  // Play it out so the end-of-game plaque is rendered rather than assumed. The
-  // last ENTER is the frame we want, so everything before it is silent.
+  tapRect(wordui::ENTER);
   g_dumpEnabled = false;
+  toybox.goHub();
+  toybox.open(true, 0);
+  if (daily != static_cast<WordleApp*>(toybox.hostActive())->hostAnswer()) {
+    printf("WORDLE FAIL: leaving and coming back changed today's word\n");
+    abort();
+  }
+  tapRect(help::OK_BTN);  // the card again: this visit only
+  for (const char* p = "SLO"; *p; p++) wordleKey(*p);
+  g_dumpEnabled = true;
+  setScreen("wordle_typing");
+  wordleKey('T');
+  setScreen("wordle_short");
+  tapRect(wordui::ENTER);  // four letters: "too short"
+  g_dumpEnabled = false;
+  tapRect(wordui::DEL);
+  for (int i = 0; i < 4; i++) tapRect(wordui::DEL);
+
+  // Play it out so the end screen is rendered rather than assumed. The last
+  // ENTER is the frame we want, so everything before it is silent.
   for (int g = 0; g < 4; g++) {
     for (const char* p = "CRANE"; *p; p++) wordleKey(*p);
-    toybox.onTap(6 + 32, 744 + 26);
+    tapRect(wordui::ENTER);
   }
   for (const char* p = "CRANE"; *p; p++) wordleKey(*p);
   g_dumpEnabled = true;
   setScreen("wordle_over");
-  toybox.onTap(6 + 32, 744 + 26);  // ENTER: the sixth guess ends it
+  tapRect(wordui::ENTER);  // the sixth guess ends it: the result screen
+  setScreen("wordle_board_over");
+  tapRect(gk::RES_LEFT);   // Close: the finished board
+  setScreen("wordle_more");
+  toybox.onTap(EPD_W - 28, 20);  // More
+  g_dumpEnabled = false;
+  tapRect(gk::menuRect(1));  // New word
+  if (static_cast<WordleApp*>(toybox.hostActive())->hostDaily() ||
+      daily == static_cast<WordleApp*>(toybox.hostActive())->hostAnswer()) {
+    printf("WORDLE FAIL: New word did not give an extra word\n");
+    abort();
+  }
+  // Solve one for the "solved in" screen: type the answer itself.
+  {
+    const std::string ans = static_cast<WordleApp*>(toybox.hostActive())->hostAnswer();
+    for (const char* p = "CRANE"; *p; p++) wordleKey(*p);
+    tapRect(wordui::ENTER);
+    for (char ch : ans) wordleKey(ch);
+    g_dumpEnabled = true;
+    setScreen("wordle_solved");
+    tapRect(wordui::ENTER);
+  }
+  printf("wordle ok (today's word by date, kept on reopen; New word is another; result screen)\n");
 
-  setScreen("help_nonogram");
+  // --- mines ----------------------------------------------------------------
+  setScreen("help_mines");
+  prefs.remove("ms_state");
   toybox.open(true, 1);
-  setScreen("nonogram");
-  toybox.onTap(240, 653);  // GOT IT, which repaints the board
-
-  setScreen("nonogram_solved");
-  static_cast<NonogramApp*>(toybox.hostActive())->hostSetWon(412);
+  g_dumpEnabled = false;
+  tapRect(help::OK_BTN);
+  g_dumpEnabled = true;
+  setScreen("mines_new");
+  stickyHost.refresh(true);
+  {
+    auto* m = static_cast<MinesApp*>(toybox.hostActive());
+    auto cellTap = [&](int k) { tapRect(minesui::cellRect(k)); };
+    g_dumpEnabled = false;
+    cellTap(4 * mns::N + 4);  // the middle: always safe, always a patch
+    mns::Board& b = m->hostBoard();
+    if (b.mine[40] || mns::count(b, 40) != 0 || b.st[40] != mns::OPEN) {
+      printf("MINES FAIL: the first tap was not a safe, open patch\n");
+      abort();
+    }
+    // Flag a mine next to the open patch with a hold, the way a finger does.
+    int flagged = -1;
+    for (int k = 0; k < mns::CELLS && flagged < 0; k++) {
+      if (!b.mine[k] || b.st[k] != mns::HIDDEN) continue;
+      bool edge = false;
+      mns::around(k, [&](int j) { edge |= b.st[j] == mns::OPEN; });
+      if (edge) flagged = k;
+    }
+    if (flagged >= 0) {
+      const TRect r = minesui::cellRect(flagged);
+      toybox.onHold(r.x + r.w / 2, r.y + r.h / 2);
+      if (b.st[flagged] != mns::FLAG) {
+        printf("MINES FAIL: a hold did not plant a flag\n");
+        abort();
+      }
+      cellTap(flagged);  // a tap on a flag must not dig it
+      if (b.st[flagged] != mns::FLAG || mns::lost(b)) {
+        printf("MINES FAIL: a tap dug through a flag\n");
+        abort();
+      }
+    }
+    if (toybox.holdMs() == 0 || toybox.holdMs() > 600) {
+      printf("MINES FAIL: Mines did not ask for a quick hold (%d ms)\n", toybox.holdMs());
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("mines_play");
+    stickyHost.refresh(false);
+    // Lose on purpose: dig a mine that has no flag.
+    g_dumpEnabled = false;
+    int boom = -1;
+    for (int k = 0; k < mns::CELLS && boom < 0; k++)
+      if (b.mine[k] && b.st[k] == mns::HIDDEN) boom = k;
+    g_dumpEnabled = true;
+    setScreen("mines_lost");
+    cellTap(boom);
+    if (!mns::lost(b)) {
+      printf("MINES FAIL: digging a mine did not end the game\n");
+      abort();
+    }
+    // A new game, then win it by digging every safe square.
+    g_dumpEnabled = false;
+    tapRect(minesui::NEW);
+    cellTap(0);
+    for (int k = 0; k < mns::CELLS; k++)
+      if (!b.mine[k] && b.st[k] == mns::HIDDEN) cellTap(k);
+    g_dumpEnabled = true;
+    if (!mns::won(b)) {
+      printf("MINES FAIL: every safe square dug, and not won\n");
+      abort();
+    }
+    setScreen("mines_won");
+    stickyHost.refresh(true);
+    setScreen("mines_board_won");
+    tapRect(gk::RES_LEFT);
+    setScreen("mines_more");
+    toybox.onTap(EPD_W - 28, 20);
+    printf("mines ok (first tap safe, hold flags at %d ms, flags guard, lose, win)\n",
+           toybox.holdMs());
+  }
 
   setScreen("help_2048");
   toybox.open(true, 2);
   g_dumpEnabled = false;
-  toybox.onTap(240, 653);  // GOT IT
+  tapRect(help::OK_BTN);  // GOT IT
   toybox.onSwipe(-120, 10);
   g_dumpEnabled = true;
   setScreen("g2048_merge");
@@ -6072,77 +9867,263 @@ int main() {
   // made it rather than to a timer.
   setScreen("g2048");
   toybox.onSwipe(10, 120);
+  setScreen("g2048_button");
+  toybox.onButton(SideBtn::Up);  // the upper side button slides the board up
+
+  // A late board, every tile style on it: plain, striped and solid.
+  {
+    struct Saved {
+      uint8_t b[4][4], prev[4][4];
+      int32_t score, prevScore;
+      uint8_t canUndo, over, reached, pad[2];
+    } sv{};
+    const uint8_t late[16] = {1, 2, 3, 1, 4, 5, 2, 0, 7, 8, 4, 2, 10, 9, 6, 3};
+    memcpy(sv.b, late, 16);
+    sv.score = 20116;
+    prefs.putBytes("t_state", &sv, sizeof(sv));
+    g_dumpEnabled = false;
+    toybox.goHub();
+    g_dumpEnabled = true;
+    help::suppress(prefs, "g20");  // straight to the board
+    setScreen("g2048_tiles");
+    toybox.open(true, 2);
+  }
 
   setScreen("g2048_win");
   static_cast<G2048App*>(toybox.hostActive())->hostSetOver(true);
   setScreen("g2048_over");
   static_cast<G2048App*>(toybox.hostActive())->hostSetOver(false);
+  setScreen("g2048_more");
+  g_dumpEnabled = false;
+  tapRect(gk::RES_LEFT);
+  g_dumpEnabled = true;
+  toybox.onTap(EPD_W - 28, 20);
+  g_dumpEnabled = false;
+  toybox.onTap(BACK_W / 2, TOPBAR_H / 2);  // back from More to the board
+  g_dumpEnabled = true;
 
-  // --- XO: classic vs HARD, then the 3-mark variant -----------------------
+  // --- XO: vs the Sticky, then the 3-mark rule ------------------------------
   setScreen("help_xo");
+  prefs.putInt("x_foe", 1);
   toybox.open(true, 3);
   g_dumpEnabled = false;
-  toybox.onTap(240, 653);  // GOT IT
-  auto xoTap = [&](int cell) { toybox.onTap(42 + (cell % 3) * 132 + 66, 120 + (cell / 3) * 132 + 66); };
+  tapRect(help::OK_BTN);  // GOT IT
+  auto xoTap = [&](int cell) {
+    toybox.onTap(xoui::BX + (cell % 3) * xoui::CELL + xoui::CELL / 2,
+                 xoui::BY + (cell / 3) * xoui::CELL + xoui::CELL / 2);
+  };
+  // The Sticky's replies depend on the dice, so each move goes to the first
+  // free square of a list rather than to a fixed one.
+  auto xoFree = [&](std::initializer_list<int> order) {
+    auto* xo = static_cast<XoApp*>(toybox.hostActive());
+    for (int k : order)
+      if (!xo->hostCell(k)) return xoTap(k);
+  };
   xoTap(4);  // centre; the machine answers in the same frame
   g_dumpEnabled = true;
   setScreen("xo");
-  xoTap(0);
+  xoFree({0, 2, 6, 8, 1, 3, 5, 7});
 
   setScreen("xo_three");
   g_dumpEnabled = false;
-  toybox.onTap(42 + 110, 602 + 27);  // rule toggle -> 3 MARKS
-  xoTap(4);
-  xoTap(0);
-  xoTap(8);
+  toybox.onTap(EPD_W - 28, 20);  // More
+  tapRect(gk::menuRect(3));      // Rule -> 3 marks
+  toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+  xoFree({4, 0, 8, 2});
+  xoFree({0, 8, 2, 6});
+  xoFree({8, 2, 6, 1});
   g_dumpEnabled = true;
-  xoTap(2);
+  xoFree({2, 6, 1, 3, 5, 7});
 
-  // Pass-and-play, taken to a win, so the result plaque gets rendered.
+  setScreen("xo_more");
+  toybox.onTap(EPD_W - 28, 20);
+
+  // Pass-and-play, taken to a win, so the result line gets rendered.
   setScreen("xo_won");
   g_dumpEnabled = false;
-  toybox.onTap(42 + 110, 602 + 27);   // back to CLASSIC
-  toybox.onTap(15 + 2 * 155 + 70, 536 + 27);  // 2 PLAYER
+  tapRect(gk::menuRect(3));  // back to Classic
+  toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+  tapRect(xoui::CHIP_FRIEND);  // vs a friend
   xoTap(0);
   xoTap(3);
   xoTap(1);
   xoTap(4);
   g_dumpEnabled = true;
   xoTap(2);  // X takes the top row
+  g_dumpEnabled = false;
+  tapRect(xoui::CHIP_AI);  // leave it as the record guard below expects
+  g_dumpEnabled = true;
 
   // --- tools -------------------------------------------------------------
   setScreen("tool_coin");
   g_dumpEnabled = false;
   toybox.open(false, 0);
     g_dumpEnabled = true;
-  toybox.onTap(240, 410 + 42);  // FLIP
+  tapRect(coinui::FLIP1);  // Flip
 
   setScreen("tool_coin_multi");
-  toybox.onTap(250 + 85, 506 + 28);  // FLIP x10
+  tapRect(coinui::FLIP10);  // x10
+  {
+    // The coin repeats the last kind of flip; the third box opens History.
+    CoinTool* coin = static_cast<CoinTool*>(toybox.hostActive());
+    g_dumpEnabled = false;
+    const int before = coin->hostFlips();
+    tapRect(coinui::COIN);
+    if (coin->hostBatch() != 10 || coin->hostFlips() != before + 10) {
+      printf("COIN FAIL: tapping the coin after x10 flipped %d\n", coin->hostFlips() - before);
+      abort();
+    }
+    tapRect(coinui::FLIP1);
+    tapRect(coinui::FLIP5);
+    tapRect(coinui::HIST_BOX);
+    if (!coin->hostHistory()) {
+      printf("COIN FAIL: the history box did not open History\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_coin_history");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    toybox.onTap(0, 0);  // back to the coin
+    g_dumpEnabled = true;
+  }
 
   setScreen("tool_dice");
   g_dumpEnabled = false;
   toybox.open(false, 1);
-    quietTap(40 + 5 * 80, 50 + 44);  // D20, last of the six wireframes
-  quietTap(380 + 20, 166 + 20);          // count +
-  quietTap(380 + 20, 166 + 20);
-  quietTap(380 + 20, 212 + 20);  // mod +
-  quietTap(380 + 20, 212 + 20);
+  tapRect(diceui::typeRect(5));  // D20
+  tapRect(diceui::CNT_UP);
+  tapRect(diceui::CNT_UP);
+  tapRect(diceui::MOD_UP);
+  tapRect(diceui::MOD_UP);
   g_dumpEnabled = true;
   toybox.onTap(240, 262 + 38);  // ROLL
 
   setScreen("tool_dice_d6");
   g_dumpEnabled = false;
-  quietTap(40 + 1 * 80, 50 + 44);  // D6
+  tapRect(diceui::typeRect(1));  // D6
   g_dumpEnabled = true;
   toybox.onTap(240, 262 + 38);
 
   setScreen("tool_timer");
   g_dumpEnabled = false;
   toybox.open(false, 2);
-    quietTap(20 + 112 + 52, 372 + 26);  // 25 min preset (row 1, col 1)
+    tapRect(timerui::presetRect(5));  // 25 min preset (row 1, col 1)
   g_dumpEnabled = true;
   tapRect(timerui::CD_START);
+
+  // The time typed on a keypad, and kept as a preset (owner, 24 Nov).
+  {
+    g_dumpEnabled = false;
+    auto* tt = static_cast<TimerTool*>(toybox.hostActive());
+    tapRect(timerui::CD_START);  // pause, so the time can be typed
+    auto key = [&](int k) { tapRect(numpad::key(k)); };
+    tapRect(timerui::TIME_TAP);
+    key(1);  // 2
+    key(2);  // 3
+    key(numpad::ZERO);
+    g_dumpEnabled = true;
+    setScreen("tool_timer_keypad");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    key(numpad::DONE);
+    if (tt->hostTyping() || tt->hostSetSec() != 150) {
+      printf("TIMER FAIL: 2 3 0 set %d s (want 150)\n", tt->hostSetSec());
+      abort();
+    }
+    // 9 0 is a minute and a half; 3 alone is too short and stays on the keypad.
+    tapRect(timerui::TIME_TAP);
+    key(2);  // 3
+    key(numpad::DONE);
+    if (!tt->hostTyping() || tt->hostSetSec() != 150) {
+      printf("TIMER FAIL: 3 s was taken\n");
+      abort();
+    }
+    key(numpad::CLEAR);
+    key(8);  // 9
+    key(numpad::ZERO);
+    key(numpad::DONE);
+    if (tt->hostSetSec() != 90) {
+      printf("TIMER FAIL: 9 0 set %d s (want 90)\n", tt->hostSetSec());
+      abort();
+    }
+    // d22: twelve slots, eight taken: 1:30 goes straight in.
+    g_dumpEnabled = true;
+    setScreen("tool_timer_free");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(timerui::SAVE_BTN);
+    if (tt->hostPresets() != 9 || tt->hostPreset(1) != 90) {
+      printf("TIMER FAIL: 1:30 not saved into a free slot (%d, [1]=%d)\n", tt->hostPresets(), tt->hostPreset(1));
+      abort();
+    }
+    // Fill the last three: 2, 4 and 6 minutes.
+    for (const int d : {2, 4, 6}) {
+      tapRect(timerui::TIME_TAP);
+      key(d - 1);
+      key(numpad::ZERO);
+      key(numpad::ZERO);
+      key(numpad::DONE);
+      // d23: the last one by tapping a free "+" slot instead of Save.
+      tapRect(d == 6 ? timerui::presetRect(11) : timerui::SAVE_BTN);
+    }
+    if (tt->hostPresets() != 12) {
+      printf("TIMER FAIL: %d presets after filling (want 12)\n", tt->hostPresets());
+      abort();
+    }
+    // Full: 1:45 asks which one to replace, and the tapped chip gives way.
+    tapRect(timerui::TIME_TAP);
+    key(0);  // 1
+    key(3);  // 4
+    key(4);  // 5
+    key(numpad::DONE);
+    if (tt->hostSetSec() != 105) {
+      printf("TIMER FAIL: 1 4 5 set %d s\n", tt->hostSetSec());
+      abort();
+    }
+    tapRect(timerui::SAVE_BTN);
+    if (tt->hostPresets() != 12) {
+      printf("TIMER FAIL: a thirteenth preset was saved\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_timer_full");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(timerui::presetRect(11));  // 60 min goes
+    if (tt->hostPresets() != 12 || tt->hostPreset(2) != 105 || tt->hostPreset(11) != 30 * 60) {
+      printf("TIMER FAIL: presets after replace: %d, [2]=%d [11]=%d\n", tt->hostPresets(), tt->hostPreset(2),
+             tt->hostPreset(11));
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_timer_saved");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    // Hold still removes one.
+    {
+      const TRect r = timerui::presetRect(0);  // 1 min
+      toybox.onHold(r.x + r.w / 2, r.y + r.h / 2);
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_timer_remove");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(timerui::presetRect(0));
+    if (tt->hostPresets() != 11 || tt->hostPreset(0) != 90) {
+      printf("TIMER FAIL: hold + Remove left %d, [0]=%d\n", tt->hostPresets(), tt->hostPreset(0));
+      abort();
+    }
+    toybox.goHub();
+    toybox.open(false, 2);
+    tt = static_cast<TimerTool*>(toybox.hostActive());
+    if (tt->hostPresets() != 11 || tt->hostPreset(0) != 90 || tt->hostSetSec() != 105) {
+      printf("TIMER FAIL: presets not kept across a restart\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    printf("timer keypad ok (typed 2:30 and 1:30, 3 s refused, full presets replace one, hold removes, kept)\n");
+  }
 
   // The other half of the same tool. It had never been rendered here, so the
   // lap list below the clock had never been looked at at all.
@@ -6162,7 +10143,34 @@ int main() {
   g_dumpEnabled = false;
   toybox.open(false, 3);
     g_dumpEnabled = true;
-  toybox.onTap(240 + 100, 560 + 31);  // DRAW
+  // From typed on the keypad: 5, then To 50; No repeats on.
+  {
+    stickyHost.refresh(true);  // the fresh screen, presets and all
+    g_dumpEnabled = false;
+    RandomTool* rnd = static_cast<RandomTool*>(toybox.hostActive());
+    tapRect(randui::FROM_BOX);
+    tapRect(numpad::key(4));  // 5
+    tapRect(numpad::key(numpad::DONE));
+    tapRect(randui::TO_BOX);
+    tapRect(numpad::key(4));  // 5
+    tapRect(numpad::key(numpad::ZERO));
+    g_dumpEnabled = true;
+    setScreen("tool_random_keypad");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(numpad::key(numpad::DONE));
+    tapRect(randui::UNIQUE);
+    if (rnd->hostMin() != 5 || rnd->hostMax() != 50 || !rnd->hostUnique()) {
+      printf("RANDOM FAIL: typed 5 to 50 with no repeats, got %d to %d (%d)\n", rnd->hostMin(), rnd->hostMax(),
+             rnd->hostUnique());
+      abort();
+    }
+    tapRect(randui::DRAW_NUM);
+    tapRect(randui::DRAW_NUM);
+    g_dumpEnabled = true;
+    setScreen("tool_random_norepeat");
+  }
+  tapRect(randui::DRAW_NUM);  // Draw
 
   setScreen("tool_card");
   g_dumpEnabled = false;
@@ -6179,42 +10187,93 @@ int main() {
   setScreen("tool_picker_kb");
   g_dumpEnabled = false;
   toybox.open(false, 4);
-    auto typeItem = [&](const char* s) {
-    quietTap(20 + 107, 452 + 25);  // ADD ITEM
-    for (const char* p = s; *p; p++) {
-      const char* r1 = "QWERTYUIOP";
-      const char* r2 = "ASDFGHJKL";
-      const char* r3 = "ZXCVBNM";
-      int kx = -1, ky = -1;
-      if (*p == ' ') { quietTap(160 + 80, 540 + 28); continue; }
-      for (int i = 0; r1[i]; i++)
-        if (r1[i] == *p) kx = 2 + i * 48 + 22, ky = 340 + 28;
-      for (int i = 0; r2[i]; i++)
-        if (r2[i] == *p) kx = 26 + i * 48 + 22, ky = 404 + 28;
-      for (int i = 0; r3[i]; i++)
-        if (r3[i] == *p) kx = 74 + i * 48 + 22, ky = 468 + 28;
-      if (kx >= 0) quietTap(kx, ky);
+  PickerTool* pk = static_cast<PickerTool*>(toybox.hostActive());
+  tapRect(pickui::LIST_BTN);
+  // Types with the shared keyboard: finds each letter's key, shifting first
+  // for capitals (the keyboard starts shifted on an empty line).
+  auto oskType = [&](const char* text, osk::State& st) {
+    for (const char* p = text; *p; p++) {
+      bool hit = false;
+      for (int attempt = 0; attempt < 2 && !hit; attempt++) {
+        for (int row = 0; row < osk::ROWS && !hit; row++)
+          for (int col = 0;; col++) {
+            TRect r;
+            int code;
+            if (!osk::keyAt(st, row, col, r, code)) break;
+            if (code == (unsigned char)*p || (*p == ' ' && code == osk::K_SPACE)) {
+              toybox.onTap(r.x + r.w / 2, r.y + r.h / 2);
+              if (*p != ' ') st.shift = false;
+              hit = true;
+              break;
+            }
+          }
+        if (!hit) {
+          TRect r;
+          int code;
+          osk::keyAt(st, 2, 0, r, code);  // shift
+          toybox.onTap(r.x + r.w / 2, r.y + r.h / 2);
+          st.shift = !st.shift;
+        }
+      }
+      if (!hit) {
+        printf("PICKER FAIL: no key for '%c'\n", *p);
+        abort();
+      }
     }
   };
-  const int PK_DEL_X = 330 + 65, PK_DEL_Y = 540 + 28;
-  const int PK_OK_X = 20 + 220, PK_OK_Y = 540 + 72 + 32;
-  typeItem("ALICE");
+  auto oskDone = [&](const osk::State& st) {
+    for (int row = 0; row < osk::ROWS; row++)
+      for (int col = 0;; col++) {
+        TRect r;
+        int code;
+        if (!osk::keyAt(st, row, col, r, code)) break;
+        if (code == osk::K_DONE) {
+          toybox.onTap(r.x + r.w / 2, r.y + r.h / 2);
+          return;
+        }
+      }
+  };
+  const char* names[3] = {"Alice", "Bob", "Charlie"};
+  for (int i = 0; i < 3; i++) {
+    tapRect(pickui::ADD_BTN);
+    osk::State st;
+    st.shift = true;
+    oskType(names[i], st);
+    if (i == 2) {
+      g_dumpEnabled = true;
+      stickyHost.refresh(true);  // the keyboard, mid-word
+      g_dumpEnabled = false;
+    }
+    oskDone(st);
+  }
+  if (pk->hostCount() != 3) {
+    printf("PICKER FAIL: typed 3 choices, list has %d\n", pk->hostCount());
+    abort();
+  }
   g_dumpEnabled = true;
-  toybox.onTap(2 + 22, 340 + 28);  // one more key, to capture the keyboard
+  setScreen("tool_picker_list");
+  stickyHost.refresh(true);
   g_dumpEnabled = false;
-  quietTap(PK_DEL_X, PK_DEL_Y);  // DEL the stray key
-  quietTap(PK_OK_X, PK_OK_Y);    // OK
-  typeItem("BOB");
-  quietTap(PK_OK_X, PK_OK_Y);
-  typeItem("CHARLIE");
-  quietTap(PK_OK_X, PK_OK_Y);
+  toybox.onTap(0, 0);  // back to the reel
+  tapRect(pickui::SPIN);
+  for (int i = 0; i < 20 && pk->hostRolling(); i++) {
+    g_millis += 200;
+    toybox.tick();
+  }
+  if (pk->hostRolling() || pk->hostPicked() < 0) {
+    printf("PICKER FAIL: the reel did not stop on a pick\n");
+    abort();
+  }
   g_dumpEnabled = true;
   setScreen("tool_picker");
-  toybox.onTap(20 + 220, 676 + 35);  // PICK ONE
+  stickyHost.refresh(true);
 
   // The picker can also take its list from a phone.
+  g_dumpEnabled = false;
+  tapRect(pickui::LIST_BTN);
+  g_dumpEnabled = true;
   setScreen("tool_picker_phone");
-  toybox.onTap(245 + 107, 444 + 23);  // FROM PHONE
+  tapRect(pickui::PHONE_BTN);
 
   setScreen("tool_picker_phone_done");
   g_dumpEnabled = false;
@@ -6225,6 +10284,45 @@ int main() {
 
   setScreen("tool_picker_after");
   tapRect(pickui::DONE_BTN);  // DONE -> back to the list
+
+  // With a home Wi-Fi saved the phone page moves onto it (toybox.local),
+  // the Sticky's own access point one tap away as the backup; and when the
+  // router does not answer, the backup is what comes up.
+  {
+    g_dumpEnabled = false;
+    homenet::saveWifi(stickyHost.prefs(), "Home-2.4", "secret123");
+    homenet::g_hostNet = homenet::Result::Ok;
+    tapRect(pickui::PHONE_BTN);
+    if (!pk->hostNetHome()) {
+      printf("PICKER FAIL: a saved home Wi-Fi did not carry the phone page\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_picker_home");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(pickui::ALT_BTN);  // the backup
+    if (pk->hostNetHome() || !pk->hostNetUp()) {
+      printf("PICKER FAIL: 'Use the Sticky's own Wi-Fi' did not switch to the access point\n");
+      abort();
+    }
+    tapRect(pickui::DONE_BTN);
+    homenet::g_hostNet = homenet::Result::NotFound;  // the router is away
+    tapRect(pickui::PHONE_BTN);
+    if (pk->hostNetHome() || !pk->hostNetUp()) {
+      printf("PICKER FAIL: no fallback to the access point when home did not answer\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_picker_home_fallback");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(pickui::DONE_BTN);
+    homenet::forgetWifi(stickyHost.prefs());
+    homenet::g_hostNet = homenet::Result::Ok;
+    g_dumpEnabled = true;
+    printf("home wifi ok (phone page on toybox.local, own access point as backup)\n");
+  }
 
   {
     // What arrives from the phone has to arrive whole. This used to fold every
@@ -6257,6 +10355,149 @@ int main() {
       q = r;
     }
     printf("picker text ok (UTF-8 survives, the cut falls between characters)\n");
+  }
+
+  // Named lists, 50 choices a list in pages, and a no-repeats round per list
+  // (owner, 24 Nov: "B with named lists").
+  {
+    g_dumpEnabled = false;
+    toybox.goHub();
+    toybox.open(false, 4);
+    pk = static_cast<PickerTool*>(toybox.hostActive());
+    if (pk->hostLists() != 1 || strcmp(pk->hostListName(0), "My list") != 0) {
+      printf("PICKER FAIL: %d lists, the first \"%s\" (want 1, My list)\n", pk->hostLists(), pk->hostListName(0));
+      abort();
+    }
+    auto spin = [&] {
+      tapRect(pickui::SPIN);
+      for (int i = 0; i < 20 && pk->hostRolling(); i++) {
+        g_millis += 200;
+        toybox.tick();
+      }
+    };
+    std::string many;
+    for (int i = 1; i <= 55; i++) many += "Choice " + std::to_string(i) + "\n";
+    pk->hostPhoneSave(many.c_str(), -2, "");
+    if (pk->hostCount() != 50) {
+      printf("PICKER FAIL: 55 sent, %d kept (want 50)\n", pk->hostCount());
+      abort();
+    }
+    tapRect(pickui::LIST_BTN);
+    g_dumpEnabled = true;
+    setScreen("tool_picker_page1");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    toybox.onButton(SideBtn::Down);
+    toybox.onSwipe(-200, 0);
+    if (pk->hostPage() != 2) {
+      printf("PICKER FAIL: DOWN and a swipe left went to page %d (want 3)\n", pk->hostPage() + 1);
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_picker_page3");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(pickui::PG_PREV);
+    if (pk->hostPage() != 1) {
+      printf("PICKER FAIL: < went to page %d (want 2)\n", pk->hostPage() + 1);
+      abort();
+    }
+    // The name in the bar opens the lists; a new one comes onto the screen.
+    tapRect(pickui::BAR_TAP);
+    tapRect(pickui::NEW_BTN);
+    pk->hostTypeName("Lunch");
+    oskDone(osk::State{});
+    if (pk->hostLists() != 2 || pk->hostCur() != 1 || pk->hostCount() != 0 ||
+        strcmp(pk->hostListName(1), "Lunch") != 0) {
+      printf("PICKER FAIL: new list: %d lists, on %d, %d choices\n", pk->hostLists(), pk->hostCur(), pk->hostCount());
+      abort();
+    }
+    pk->hostPhoneSave("Pizza\nSushi\nTacos\n", -2, "");
+    toybox.onTap(0, 0);  // the reel
+    g_dumpEnabled = true;
+    setScreen("tool_picker_lunch");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    // A round is its list's own.
+    tapRect(pickui::NOREP_BTN);
+    spin();
+    spin();
+    if (pk->hostRemaining() != 1) {
+      printf("PICKER FAIL: two no-repeat spins left %d of 3\n", pk->hostRemaining());
+      abort();
+    }
+    tapRect(pickui::BAR_TAP);
+    tapRect(pickui::lrowRect(0));
+    spin();
+    if (pk->hostCur() != 0 || pk->hostRemaining() != 49) {
+      printf("PICKER FAIL: the first list's round: on %d, %d left (want 0, 49)\n", pk->hostCur(), pk->hostRemaining());
+      abort();
+    }
+    tapRect(pickui::BAR_TAP);
+    tapRect(pickui::lrowRect(1));
+    toybox.goHub();
+    toybox.open(false, 4);
+    pk = static_cast<PickerTool*>(toybox.hostActive());
+    if (pk->hostCur() != 1 || pk->hostRemaining() != 1) {
+      printf("PICKER FAIL: back on Lunch after a restart: on %d, %d left (want 1, 1)\n", pk->hostCur(),
+             pk->hostRemaining());
+      abort();
+    }
+    tapRect(pickui::KEEP_BTN);  // back to any of them
+    // Hold a list: Rename and Delete.
+    tapRect(pickui::BAR_TAP);
+    {
+      const TRect r = pickui::lrowRect(1);
+      toybox.onHold(r.x + 40, r.y + r.h / 2);
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_picker_lists");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(pickui::lrenRect(1));
+    pk->hostTypeName("Dinner");
+    oskDone(osk::State{});
+    if (strcmp(pk->hostListName(1), "Dinner") != 0 || pk->hostCount() != 3) {
+      printf("PICKER FAIL: rename gave \"%s\" with %d choices\n", pk->hostListName(1), pk->hostCount());
+      abort();
+    }
+    {
+      const TRect r = pickui::lrowRect(1);
+      toybox.onHold(r.x + 40, r.y + r.h / 2);
+    }
+    tapRect(pickui::ldelRect(1));
+    if (pk->hostLists() != 1 || pk->hostCur() != 0 || pk->hostCount() != 50) {
+      printf("PICKER FAIL: delete left %d lists, on %d with %d\n", pk->hostLists(), pk->hostCur(), pk->hostCount());
+      abort();
+    }
+    // A new list straight from the phone, by name.
+    const auto sv = pk->hostPhoneSave("Chess\nGo\n", -1, "Games");
+    const String js = pk->hostListsJson();
+    if (sv.list != 1 || sv.n != 2 || pk->hostCur() != 1 || strstr(js.c_str(), "\"name\":\"Games\",\"n\":2") == nullptr) {
+      printf("PICKER FAIL: phone new list: went to %d with %d; lists %s\n", sv.list, sv.n, js.c_str());
+      abort();
+    }
+    toybox.onTap(0, 0);
+    g_dumpEnabled = true;
+    setScreen("tool_picker_lists_after");
+    tapRect(pickui::BAR_TAP);
+    g_dumpEnabled = false;
+    toybox.goHub();
+    // The list from before named lists becomes "My list".
+    tfs::remove("/picker/0.txt");
+    tfs::remove("/picker/1.txt");
+    stickyHost.prefs().putString("pk_items", "Old one\nOld two\n");
+    toybox.open(false, 4);
+    pk = static_cast<PickerTool*>(toybox.hostActive());
+    if (pk->hostLists() != 1 || pk->hostCount() != 2 || strcmp(pk->hostListName(0), "My list") != 0 ||
+        stickyHost.prefs().isKey("pk_items")) {
+      printf("PICKER FAIL: migration: %d lists, %d choices, \"%s\"\n", pk->hostLists(), pk->hostCount(),
+             pk->hostListName(0));
+      abort();
+    }
+    toybox.goHub();
+    g_dumpEnabled = true;
+    printf("picker lists ok (50 a list in pages, named lists, a round per list, old list migrated)\n");
   }
 
   // --- flashcards --------------------------------------------------------
@@ -6340,6 +10581,15 @@ int main() {
     g_dumpEnabled = true;
     printf("side buttons ok (grade a card, and nothing anywhere else)\n");
   }
+  {
+    // Through the deck: one put back, the rest known, to the session's end.
+    g_dumpEnabled = false;
+    tapRect(fcui::AGAIN_BTN);
+    for (int i = 0; i < 12; i++) tapRect(fcui::GOOD_BTN);
+    g_dumpEnabled = true;
+    setScreen("tool_flash_session_done");
+    stickyHost.refresh(true);
+  }
 
   setScreen("tool_flash_import");
   g_dumpEnabled = false;
@@ -6368,92 +10618,1022 @@ int main() {
 
   // Deleting the last deck is the only way to see an empty list: the sample
   // deck is recreated on enter(), not on every paint. It had never been drawn.
-  setScreen("tool_flash_empty");
   g_dumpEnabled = false;
   tapRect(fcui::DONE_BTN);
   {
     using namespace fcard;
     DeckInfo d[MAX_DECKS];
     for (int n = listDecks(d, MAX_DECKS); n > 0; n = listDecks(d, MAX_DECKS))
+    {
+      const TRect r = fcui::rowRect(0, n);
+      toybox.onHold(r.x + 40, r.y + r.h / 2);  // hold a deck: it offers Delete
+      if (n == 1) {
+        g_dumpEnabled = true;
+        setScreen("tool_flash_delete");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+      }
       tapRect(fcui::delRect(0, n));
+    }
   }
   g_dumpEnabled = true;
+  setScreen("tool_flash_empty");
   stickyHost.refresh(true);
 
-  // --- battleship (solo) --------------------------------------------------
+  // 300 cards, and the longest faces whole (owner, 24 Nov): a 128-character
+  // front and a 256-character back, in English and in Thai, never cut.
+  {
+    std::string body;
+    const char* enF = "Which process in the leaves of green plants turns sunlight, water and carbon dioxide into sugar and oxygen for the whole plant?";
+    const char* enB = "Photosynthesis. In the chloroplasts, chlorophyll captures light energy, which splits water and releases oxygen; that energy is then used in the Calvin cycle to fix carbon dioxide into glucose, which the plant stores as starch or burns for growth and repair";
+    const char* thF = "กระบวนการใดในใบของพืชสีเขียวที่เปลี่ยนแสงแดด น้ำ และคาร์บอนไดออกไซด์ ให้เป็นน้ำตาลและออกซิเจนสำหรับพืชทั้งต้นได้อย่างไรกันนะครับ";
+    const char* thB = "การสังเคราะห์ด้วยแสง ในคลอโรพลาสต์ คลอโรฟิลล์จะดูดกลืนพลังงานแสง ซึ่งใช้แยกน้ำและปล่อยออกซิเจนออกมา จากนั้นพลังงานนั้นถูกใช้ในวัฏจักรคัลวินเพื่อตรึงคาร์บอนไดออกไซด์ให้เป็นกลูโคส ซึ่งพืชเก็บไว้เป็นแป้งหรือใช้เพื่อการเจริญเติบโตและซ่อมแซมเซลล์ต่างๆ ภายในต้น";
+    auto chars = [](const char* t) {
+      int n = 0;
+      for (const char* p = t; *p;) {
+        uni::next(p);
+        n++;
+      }
+      return n;
+    };
+    printf("  flash: en %d/%d chars, th %d/%d chars\n", chars(enF), chars(enB), chars(thF), chars(thB));
+    for (int i = 0; i < 300; i++) {
+      body += (i % 2) ? thF : enF;
+      body += '\t';
+      body += (i % 2) ? thB : enB;
+      body += '\n';
+    }
+    char saved[fcard::NAME_LEN + 1];
+    const int got = fcard::importDeck("long cards", body.c_str(), saved);
+    fcard::Card* deck = (fcard::Card*)malloc(sizeof(fcard::Card) * fcard::MAX_CARDS);
+    const int n = fcard::loadDeck("long cards", deck, fcard::MAX_CARDS);
+    const bool whole = n == 300 && strcmp(deck[0].front, enF) == 0 && strcmp(deck[0].back, enB) == 0 &&
+                       strcmp(deck[1].front, thF) == 0 && strcmp(deck[1].back, thB) == 0;
+    free(deck);
+    if (got != 300 || !whole) {
+      printf("FLASH LONG FAIL: imported %d, loaded %d, whole %d\n", got, n, whole);
+      abort();
+    }
+    g_dumpEnabled = false;
+    toybox.goHub();
+    toybox.open(false, 5);
+    auto* ft = static_cast<FlashTool*>(toybox.hostActive());
+    if (ft->hostHelp()) tapRect(help::OK_BTN);
+    fcard::DeckInfo d[fcard::MAX_DECKS];
+    const int nd = fcard::listDecks(d, fcard::MAX_DECKS);
+    int row = -1;
+    for (int i = 0; i < nd; i++)
+      if (strcmp(d[i].name, "long cards") == 0) row = i;
+    tapRect(fcui::rowRect(row, nd));
+    if (ft->hostCardCount() != 300) {
+      printf("FLASH LONG FAIL: the deck opened with %d cards\n", ft->hostCardCount());
+      abort();
+    }
+    bool seenEn = false, seenTh = false;
+    for (int k = 0; k < 8; k++) {
+      const bool th = strcmp(ft->hostFace(false), thF) == 0;
+      const bool dump = th ? !seenTh : !seenEn;
+      g_dumpEnabled = dump;
+      if (dump) setScreen(th ? "tool_flash_long_th_front" : "tool_flash_long_en_front");
+      stickyHost.refresh(true);
+      if (!FlashTool::hostFitAll() || FlashTool::hostFitSize() < TS_MED) {
+        printf("FLASH LONG FAIL: %s front cut or too small (size %d)\n", th ? "Thai" : "English",
+               FlashTool::hostFitSize());
+        abort();
+      }
+      if (dump) setScreen(th ? "tool_flash_long_th_back" : "tool_flash_long_en_back");
+      toybox.onTap(240, 300);  // flip
+      if (!FlashTool::hostFitAll() || FlashTool::hostFitSize() < TS_MED) {
+        printf("FLASH LONG FAIL: %s back cut or too small (size %d)\n", th ? "Thai" : "English",
+               FlashTool::hostFitSize());
+        abort();
+      }
+      (th ? seenTh : seenEn) = true;
+      g_dumpEnabled = false;
+      tapRect(fcui::GOOD_BTN);
+    }
+    if (!seenEn || !seenTh) {
+      printf("FLASH LONG FAIL: did not meet both kinds of card\n");
+      abort();
+    }
+    toybox.goHub();
+    fcard::deleteDeck("long cards");
+    g_dumpEnabled = true;
+    printf("flash long ok (300 cards, 128/256-character faces whole at TS_MED or larger)\n");
+  }
+
+  // --- ships (solo) --------------------------------------------------------
   setScreen("help_ships");
   toybox.open(false, 7);
   setScreen("tool_sea_menu");
-  toybox.onTap(240, 653);  // GOT IT
+  tapRect(help::OK_BTN);  // GOT IT
+  {
+    auto* sea = static_cast<SeaTool*>(toybox.hostActive());
+    setScreen("tool_sea_setup");
+    tapRect(seaui::SOLO_ROW);  // Against the Sticky: the empty board, Carrier in hand
 
-  setScreen("tool_sea_setup");
-  toybox.onTap(240, 200 + 46);  // PLAY THE DEVICE
+    // Place the Carrier by hand: tap a square (striped preview), turn it, put it down.
+    setScreen("tool_sea_setup_aim");
+    tapRect(seaui::setCell(sea::cellAt(1, 2)));
+    setScreen("tool_sea_setup_turn");
+    tapRect(seaui::TURN_BTN);
+    g_dumpEnabled = false;
+    tapRect(seaui::PLACE_BTN);
+    if (!sea::placed(sea->hostMine(), 0)) {
+      printf("SHIPS FAIL: Place did not put the Carrier down\n");
+      abort();
+    }
+    // Two more by hand, leaving two in hand for the picture.
+    tapRect(seaui::setCell(sea::cellAt(4, 0)));
+    tapRect(seaui::PLACE_BTN);
+    tapRect(seaui::setCell(sea::cellAt(4, 6)));
+    tapRect(seaui::PLACE_BTN);
+    // A square where the ship would overlap is refused, not placed.
+    tapRect(seaui::setCell(sea::cellAt(1, 4)));
+    g_dumpEnabled = true;
+    setScreen("tool_sea_setup_overlap");
+    tapRect(seaui::PLACE_BTN);
+    g_dumpEnabled = false;
+    tapRect(seaui::SHUFFLE_BTN);  // the rest at random: all five down
+    if (!sea::fleetPlaced(sea->hostMine())) {
+      printf("SHIPS FAIL: Shuffle did not put the whole fleet down\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_sea_setup_done");
+    stickyHost.refresh(false);
 
-  setScreen("tool_sea_play");
-  g_dumpEnabled = false;
-  toybox.onTap(250 + 95, 552 + 34);  // READY
-  // Fire a diagonal so the board shows a mix of hits and misses.
-  for (int k = 0; k < 6; k++) {
-    const int cx = 40 + k * 50 + 25, cy = 100 + k * 50 + 25;
-    toybox.onTap(cx, cy);          // select
-    toybox.onTap(240, 512 + 30);   // FIRE
+    setScreen("tool_sea_play");
+    g_dumpEnabled = false;
+    tapRect(seaui::PLACE_BTN);  // Start
+    // Fire a diagonal (aim, then fire) so the board shows hits and misses.
+    for (int k = 0; k < 6; k++) {
+      const TRect r = seaui::enemyCell(sea::cellAt(k, k));
+      tapRect(r);
+      tapRect(r);
+    }
+    const int shots = sea->hostShots();
+    if (shots < 1) {
+      printf("SHIPS FAIL: aim-then-tap-again did not fire\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    tapRect(seaui::enemyCell(sea::cellAt(2, 7)));  // leave one square aimed at
+
+    // Wreckage: sink one enemy ship outright and show what that looks like.
+    setScreen("tool_sea_sunk");
+    sea->hostSinkShip(0);
+    stickyHost.refresh(false);
+
+    // Fire at every square in turn; the game ends one way or the other.
+    setScreen("tool_sea_over");
+    g_dumpEnabled = false;
+    for (int k = 0; k < sea::CELLS && sea->hostScreen() == 3; k++) {
+      if (sea->hostEnemy().shot[k] != sea::UNSHOT) continue;
+      tapRect(seaui::enemyCell(k));
+      tapRect(seaui::enemyCell(k));
+    }
+    g_dumpEnabled = true;
+    stickyHost.refresh(true);
+    if (sea->hostScreen() != 4) {
+      printf("SHIPS FAIL: firing at every square did not end the game\n");
+      abort();
+    }
+    setScreen("tool_sea_more");
+    toybox.onTap(EPD_W - 28, 20);
+    g_dumpEnabled = false;
+    toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+    g_dumpEnabled = true;
+    printf("ships ok (placed by hand, overlap refused, shuffle, aim then fire, game over)\n");
   }
-  toybox.onTap(40 + 25, 100 + 3 * 50 + 25);  // leave one square selected
-  g_dumpEnabled = true;
-  toybox.onTap(40 + 2 * 50 + 25, 100 + 5 * 50 + 25);
-
-  // Wreckage: sink one enemy ship outright and show what that looks like.
-  setScreen("tool_sea_sunk");
-  static_cast<SeaTool*>(toybox.hostActive())->hostSinkShip(0);
-  stickyHost.refresh(false);
-
-  // Fire at every square in turn; the game ends one way or the other, and the
-  // end screen is what we came for.
-  setScreen("tool_sea_over");
-  g_dumpEnabled = false;
-  for (int k = 0; k < sea::CELLS; k++) {
-    toybox.onTap(40 + sea::xOf(k) * 50 + 25, 100 + sea::yOf(k) * 50 + 25);
-    toybox.onTap(240, 512 + 30);
-    // Halfway down the board something has always gone under by now: catch the
-    // wreckage marks before the game finishes.
-  }
-  g_dumpEnabled = true;
-  stickyHost.refresh(true);
 
   setScreen("tool_sea_pair");
   g_dumpEnabled = false;
   toybox.open(false, 7);
   tapRect(help::OK_BTN);     // reopening brings the rules card back
-  tapRect(seaui::DUEL_BTN);  // TWO DEVICES
+  tapRect(seaui::DUEL_ROW);  // Two Stickies
   g_dumpEnabled = true;
   tapRect(seaui::HOST_BTN);  // HOST A GAME
 
   // --- sudoku -------------------------------------------------------------
-  // Which cells are givens depends on the generated puzzle, so rather than
-  // guess coordinates, sweep a row and a column: taps on givens are refused and
-  // whichever empty cell was touched last stays selected.
   setScreen("help_sudoku");
+  prefs.remove("sd_state");
   toybox.open(false, 8);
   g_dumpEnabled = false;
-  toybox.onTap(240, 653);  // GOT IT
-  auto sudCell = [](int r, int c) { toybox.onTap(24 + c * 48 + 24, 80 + r * 48 + 24); };
-  auto sudKey = [](int i) { toybox.onTap(10 + (i % 5) * 94 + 42, (i < 5 ? 524 : 602) + 34); };
-  for (int c = 0; c < 9; c++) {  // some of these land, some are refused
-    sudCell(0, c);
-    sudKey(c % 9);
+  tapRect(help::OK_BTN);  // GOT IT
+  {
+    auto* sd = static_cast<SudokuTool*>(toybox.hostActive());
+    int empty[4], ne = 0;
+    for (int k = 0; k < sud::CELLS && ne < 4; k++)
+      if (!sd->hostGiven(k)) empty[ne++] = k;
+    // A right digit, a wrong one, and pencil notes in a third.
+    tapRect(sdui::cellRect(empty[0]));
+    tapRect(sdui::keyRect(sd->hostSolution(empty[0]) - 1));
+    tapRect(sdui::cellRect(empty[1]));
+    tapRect(sdui::keyRect(sd->hostSolution(empty[1]) % 9));  // wrong on purpose
+    tapRect(sdui::cellRect(empty[2]));
+    tapRect(sdui::btnRect(sdui::B_NOTES));
+    tapRect(sdui::keyRect(1));
+    tapRect(sdui::keyRect(4));
+    tapRect(sdui::keyRect(6));
+    tapRect(sdui::btnRect(sdui::B_NOTES));
+    tapRect(sdui::cellRect(empty[3]));
+    tapRect(sdui::cellRect(empty[3]));  // re-tapping keeps it selected
+    if (sd->hostSel() != empty[3]) {
+      printf("SUDOKU FAIL: a second tap on the selected cell cleared it\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_sudoku");
+    stickyHost.refresh(false);
+    setScreen("tool_sudoku_check");
+    tapRect(sdui::btnRect(sdui::B_CHECK));
   }
-  for (int r = 1; r < 5; r++) {
-    sudCell(r, 4);
-    sudKey((r + 2) % 9);
-  }
-  for (int r = 0; r < 9; r++) sudCell(r, 2);  // leave one empty cell selected
-  g_dumpEnabled = true;
-  setScreen("tool_sudoku");
-  sudKey(4);  // enter a digit into it
 
   setScreen("tool_sudoku_solved");
   static_cast<SudokuTool*>(toybox.hostActive())->hostSolve();
   stickyHost.refresh(true);
+  setScreen("tool_sudoku_more");
+  g_dumpEnabled = false;
+  tapRect(gk::RES_LEFT);
+  g_dumpEnabled = true;
+  toybox.onTap(EPD_W - 28, 20);
+  g_dumpEnabled = false;
+  toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+  g_dumpEnabled = true;
+
+  // --- C4 games (tool indexes 14..19) -------------------------------------------
+  {
+    auto more = [] { toybox.onTap(EPD_W - 28, 20); };
+    auto back = [] { toybox.onTap(BACK_W / 2, TOPBAR_H / 2); };
+    auto inTool = [](int idx) { return toybox.hostInApp() && !toybox.hostIsGame() && toybox.hostIdx() == idx; };
+
+    // ---- Four in a Row ----
+    for (const char* k : {"c4_game", "c4_mode", "c4_lvl", "c4_who", "c4_next", "h_c4"}) prefs.remove(k);
+    setScreen("help_fourrow");
+    toybox.open(false, 14);
+    auto* fr = static_cast<FourRowTool*>(toybox.hostActive());
+    if (!fr->hostInRules()) {
+      printf("FOUR ROW FAIL: the rules card did not open first\n");
+      abort();
+    }
+    setScreen("tool_fourrow");
+    tapRect(help::OK_BTN);
+    {
+      c4::Game& g = fr->hostGame();
+      // Take turns: you open the first game.
+      if (g.moves != 0 || c4::toMove(g) != 0) {
+        printf("FOUR ROW FAIL: the first game did not open with you (moves %d)\n", g.moves);
+        abort();
+      }
+      g_dumpEnabled = false;
+      tapRect(c4ui::colRect(3));
+      tapRect(c4ui::colRect(2));
+      if (g.moves != 4 || c4::toMove(g) != 0) {
+        printf("FOUR ROW FAIL: two drops gave %d discs (want 4: each answered)\n", g.moves);
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_fourrow_play");
+      tapRect(c4ui::colRect(4));
+      // Undo takes back the pair.
+      const int before = g.moves;
+      setScreen("tool_fourrow_undo");
+      tapRect(c4ui::UNDO);
+      if (g.moves != before - 2 || c4::toMove(g) != 0) {
+        printf("FOUR ROW FAIL: Undo left %d discs (want %d), turn %d\n", g.moves, before - 2,
+               c4::toMove(g));
+        abort();
+      }
+      // A win: three of yours on the bottom row with the fourth open.
+      g_dumpEnabled = false;
+      c4::reset(g, 0);
+      for (int col : {0, 6, 1, 6, 2, 5}) c4::play(g, col);
+      g_dumpEnabled = true;
+      const int wonBefore = prefs.getInt("c4_w1", 0);
+      setScreen("tool_fourrow_won");
+      tapRect(c4ui::colRect(3));
+      if (c4::winner(g) != 0 || prefs.getInt("c4_w1", 0) != wonBefore + 1) {
+        printf("FOUR ROW FAIL: the four did not win or was not recorded\n");
+        abort();
+      }
+      // Undo is shut once the result is written.
+      tapRect(c4ui::UNDO);
+      if (c4::winner(g) != 0) {
+        printf("FOUR ROW FAIL: Undo reopened a finished game\n");
+        abort();
+      }
+      // The board starts the next game; the Sticky opens it (take turns).
+      setScreen("tool_fourrow_sticky_opens");
+      tapRect(c4ui::colRect(0));
+      if (g.moves != 1 || g.first != 1) {
+        printf("FOUR ROW FAIL: the second game did not open with the Sticky's disc\n");
+        abort();
+      }
+      if (!fr->hostVsSticky()) abort();
+      // Its opening disc cannot be undone.
+      tapRect(c4ui::UNDO);
+      if (g.moves != 1) {
+        printf("FOUR ROW FAIL: Undo removed the Sticky's opening disc\n");
+        abort();
+      }
+      // Two players: a full column refuses.
+      setScreen("tool_fourrow_2p");
+      tapRect(c4ui::CHIP_FRIEND);
+      g_dumpEnabled = false;
+      for (int i = 0; i < 6; i++) tapRect(c4ui::colRect(0));
+      const int full = g.moves;
+      tapRect(c4ui::colRect(0));
+      if (full != 6 || g.moves != 6) {
+        printf("FOUR ROW FAIL: a full column took a disc (%d -> %d)\n", full, g.moves);
+        abort();
+      }
+      // Undo in two-player takes one disc back.
+      tapRect(c4ui::UNDO);
+      if (g.moves != 5) {
+        printf("FOUR ROW FAIL: two-player Undo took %d back\n", 6 - g.moves);
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("tool_fourrow_buttons");
+      toybox.onButton(SideBtn::Up);   // the pointer appears
+      g_dumpEnabled = false;
+      toybox.onButton(SideBtn::Ok);   // and drops
+      if (g.moves != 6) {
+        printf("FOUR ROW FAIL: OK did not drop at the pointer\n");
+        abort();
+      }
+      g_dumpEnabled = true;
+    }
+    setScreen("tool_fourrow_more");
+    more();
+    if (!fr->hostInMenu()) abort();
+    g_dumpEnabled = false;
+    back();
+    tapRect(c4ui::CHIP_AI);  // back to the Sticky for the next visit
+    back();
+    if (toybox.hostInApp()) {
+      printf("FOUR ROW FAIL: Back did not leave for the hub\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    printf("four in a row ok (drop and answer, undo pair, win recorded, full column, 2 players)\n");
+
+    // ---- Blackjack ----
+    for (const char* k : {"bj_tab", "bj_bet", "h_bj"}) prefs.remove(k);
+    setScreen("help_blackjack");
+    toybox.open(false, 15);
+    auto* bjt = static_cast<BlackjackTool*>(toybox.hostActive());
+    setScreen("tool_blackjack");
+    tapRect(help::OK_BTN);
+    {
+      bj::Table& t = bjt->hostTable();
+      if (t.chips != bj::START_CHIPS || t.phase != bj::BETTING) {
+        printf("BLACKJACK FAIL: a new table has %ld chips, phase %d\n", (long)t.chips, t.phase);
+        abort();
+      }
+      g_dumpEnabled = false;
+      // Deal until a hand is in play (a natural settles at once).
+      for (int i = 0; i < 20 && t.phase != bj::PLAYING; i++) tapRect(bjui::DEAL);
+      g_dumpEnabled = true;
+      if (t.phase != bj::PLAYING) {
+        printf("BLACKJACK FAIL: twenty deals and never a hand to play\n");
+        abort();
+      }
+      setScreen("tool_blackjack_hand");
+      stickyHost.refresh(false);
+      const int cardsBefore = t.you.n;
+      setScreen("tool_blackjack_hit");
+      tapRect(bjui::HIT);
+      if (t.you.n != cardsBefore + 1) {
+        printf("BLACKJACK FAIL: Hit did not add a card\n");
+        abort();
+      }
+      // The hit may have ended the hand: deal on until there is one to stand on.
+      g_dumpEnabled = false;
+      for (int i = 0; i < 30 && t.phase != bj::PLAYING; i++) tapRect(bjui::DEAL);
+      g_dumpEnabled = true;
+      if (t.phase == bj::PLAYING) {
+        setScreen("tool_blackjack_dealer");
+        tapRect(bjui::STAND);
+        if (t.phase != bj::DEALER && t.phase != bj::DONE) abort();
+      }
+      if (t.phase == bj::DEALER) {
+        tapRect(bjui::DEAL);  // nothing answers during the dealer's turn
+        if (t.phase != bj::DEALER) {
+          printf("BLACKJACK FAIL: a tap cut the dealer's turn short\n");
+          abort();
+        }
+        g_dumpEnabled = false;
+        for (int i = 0; i < bjui::DEALER_BEAT - 1; i++) toybox.tick();
+        g_dumpEnabled = true;
+        setScreen("tool_blackjack_dealer_draw");
+        bjt->hostDealerDone();
+      }
+      if (t.phase != bj::DONE) {
+        printf("BLACKJACK FAIL: Stand did not settle the hand\n");
+        abort();
+      }
+      const int won = prefs.getInt("bj_w", 0), lost = prefs.getInt("bj_l", 0),
+                push = prefs.getInt("bj_p", 0);
+      if (won + lost + push < 1) {
+        printf("BLACKJACK FAIL: the settled hand was not recorded\n");
+        abort();
+      }
+      // The bet button walks 5 / 10 / 25.
+      tapRect(bjui::BET);
+      if (prefs.getInt("bj_bet", 1) != 2) {
+        printf("BLACKJACK FAIL: Bet did not move to 25\n");
+        abort();
+      }
+      // Out of chips: the one button left starts again with 100.
+      t.chips = 3;
+      setScreen("tool_blackjack_broke");
+      stickyHost.refresh(false);
+      tapRect(bjui::DEAL);  // Deal is gone; the whole row restarts
+      if (t.chips != bj::START_CHIPS || t.phase != bj::BETTING) {
+        printf("BLACKJACK FAIL: Start again did not refill the chips\n");
+        abort();
+      }
+    }
+    setScreen("tool_blackjack_more");
+    more();
+    g_dumpEnabled = false;
+    back();
+    back();
+    g_dumpEnabled = true;
+    printf("blackjack ok (deal, hit, stand, recorded, bet, out of chips)\n");
+
+    // ---- Higher or Lower ----
+    for (const char* k : {"hl_state", "h_hl"}) prefs.remove(k);
+    setScreen("help_hilo");
+    toybox.open(false, 16);
+    auto* hl = static_cast<HiLoTool*>(toybox.hostActive());
+    setScreen("tool_hilo");
+    tapRect(help::OK_BTN);
+    {
+      // Guess right three times (the next card is known here), then wrong.
+      g_dumpEnabled = false;
+      int right = 0;
+      for (int i = 0; i < 40 && right < 3; i++) {
+        const int a = cards::highValue(hl->hostShown()), b = cards::highValue(hl->hostNext());
+        if (a == b) {
+          tapRect(hlui::HIGHER);  // a push: the run goes on
+          continue;
+        }
+        tapRect(b > a ? hlui::HIGHER : hlui::LOWER);
+        right++;
+      }
+      g_dumpEnabled = true;
+      if (hl->hostStreak() != 3 || hl->hostOver()) {
+        printf("HILO FAIL: three right guesses gave a streak of %d\n", hl->hostStreak());
+        abort();
+      }
+      setScreen("tool_hilo_right");
+      stickyHost.refresh(false);
+      g_dumpEnabled = false;
+      for (int i = 0; i < 40 && !hl->hostOver(); i++) {
+        const int a = cards::highValue(hl->hostShown()), b = cards::highValue(hl->hostNext());
+        if (a == b) {
+          tapRect(hlui::HIGHER);
+          continue;
+        }
+        g_dumpEnabled = true;
+        setScreen("tool_hilo_over");
+        tapRect(b > a ? hlui::LOWER : hlui::HIGHER);
+      }
+      g_dumpEnabled = true;
+      if (!hl->hostOver() || prefs.getInt("hl_best", 0) != 3) {
+        printf("HILO FAIL: the wrong guess did not end the run (best %d)\n",
+               prefs.getInt("hl_best", 0));
+        abort();
+      }
+      setScreen("tool_hilo_again");
+      tapRect(hlui::AGAIN);
+      if (hl->hostOver() || hl->hostStreak() != 0) abort();
+    }
+    g_dumpEnabled = false;
+    back();
+    g_dumpEnabled = true;
+    printf("higher or lower ok (right, push, wrong ends the run, best kept)\n");
+
+    // ---- Codebreaker ----
+    for (const char* k : {"cb_state", "cb_lvl", "h_cb"}) prefs.remove(k);
+    setScreen("help_code");
+    toybox.open(false, 17);
+    auto* cbt = static_cast<CodeTool*>(toybox.hostActive());
+    setScreen("tool_code");
+    tapRect(help::OK_BTN);
+    {
+      cb::Game& g = cbt->hostGame();
+      // Two wrong-ish tries, then the code itself.
+      g_dumpEnabled = false;
+      for (int r = 0; r < 2; r++) {
+        for (int i = 0; i < g.slots; i++) {
+          int sym = (g.secret[i] + 1 + r + i) % cb::SYMS;
+          // Easy refuses a symbol twice in a row: take the next one allowed.
+          while (!cb::allowed(g, i, sym)) sym = (sym + 1) % cb::SYMS;
+          tapRect(cbui::palRect(sym));
+        }
+        tapRect(cbui::CHECK);
+      }
+      if (g.row != 2) {
+        printf("CODE FAIL: two checked rows gave row %d\n", g.row);
+        abort();
+      }
+      // A half-filled row: Check refuses.
+      tapRect(cbui::palRect(g.secret[0]));
+      tapRect(cbui::CHECK);
+      if (g.row != 2) abort();
+      g_dumpEnabled = true;
+      setScreen("tool_code_play");
+      stickyHost.refresh(false);
+      g_dumpEnabled = false;
+      tapRect(cbui::DEL);
+      for (int i = 0; i < g.slots; i++) tapRect(cbui::palRect(g.secret[i]));
+      g_dumpEnabled = true;
+      setScreen("tool_code_won");
+      tapRect(cbui::CHECK);
+      if (g.done != 1 || prefs.getInt("cb_w0", 0) != 1 || prefs.getInt("cb_b0", 0) != 3) {
+        printf("CODE FAIL: the code was not broken in 3 (done %d, best %d)\n", g.done,
+               prefs.getInt("cb_b0", 0));
+        abort();
+      }
+      // Hard: five slots.
+      g_dumpEnabled = false;
+      more();
+      tapRect(gk::menuRect(2));  // Level -> Normal
+      tapRect(gk::menuRect(2));  // -> Hard
+      tapRect(gk::menuRect(1));  // New game
+      g_dumpEnabled = true;
+      if (g.slots != 5) {
+        printf("CODE FAIL: Hard did not hide five\n");
+        abort();
+      }
+      setScreen("tool_code_hard");
+      g_dumpEnabled = false;
+      for (int i = 0; i < 3; i++) tapRect(cbui::palRect(i));
+      g_dumpEnabled = true;
+      stickyHost.refresh(false);
+    }
+    setScreen("tool_code_more");
+    more();
+    g_dumpEnabled = false;
+    back();
+    back();
+    g_dumpEnabled = true;
+    printf("codebreaker ok (scored rows, half row refused, broken in 3, hard has five)\n");
+
+    // ---- Tower of Hanoi (landscape) ----
+    for (const char* k : {"hn_state", "hn_n", "h_hn"}) prefs.remove(k);
+    setScreen("help_hanoi");
+    toybox.open(false, 18);
+    auto* hnt = static_cast<HanoiTool*>(toybox.hostActive());
+    if (stickyHost.canvasRotation() != 1 && stickyHost.canvasRotation() != 3) {
+      printf("HANOI FAIL: opened at rotation %d, not on its side\n", stickyHost.canvasRotation());
+      abort();
+    }
+    setScreen("tool_hanoi");
+    tapRect(help::OK_WIDE);
+    {
+      hn::Game& g = hnt->hostGame();
+      auto peg = [](int p) { toybox.onTap(hnui::pegX(p), 300); };
+      setScreen("tool_hanoi_lift");
+      peg(0);
+      if (g.held != 0) {
+        printf("HANOI FAIL: a tap on the left peg did not lift its disc\n");
+        abort();
+      }
+      g_dumpEnabled = false;
+      peg(2);  // smallest to the goal
+      peg(0);
+      peg(2);  // the next one onto it: refused
+      if (g.moves != 1 || g.n[2] != 1) {
+        printf("HANOI FAIL: a bigger disc went on a smaller (moves %d)\n", g.moves);
+        abort();
+      }
+      peg(1);  // put it on the middle instead
+      g_dumpEnabled = true;
+      setScreen("tool_hanoi_two");
+      stickyHost.refresh(false);
+      setScreen("tool_hanoi_undo");
+      tapRect(hnui::UNDO);
+      if (g.moves != 1 || g.n[0] != 3) {
+        printf("HANOI FAIL: Undo did not put the disc back\n");
+        abort();
+      }
+      // Solve it the textbook way from the start: 15 moves for four discs.
+      // All but the last move off camera; the last one lands on the frame.
+      tapRect(hnui::RESTART);
+      std::vector<std::pair<int, int>> mv;
+      std::function<void(int, int, int, int)> solve = [&](int n, int a, int b, int c) {
+        if (!n) return;
+        solve(n - 1, a, c, b);
+        mv.push_back({a, c});
+        solve(n - 1, b, a, c);
+      };
+      solve(4, 0, 1, 2);
+      g_dumpEnabled = false;
+      for (size_t i = 0; i + 1 < mv.size(); i++) {
+        peg(mv[i].first);
+        peg(mv[i].second);
+      }
+      peg(mv.back().first);
+      g_dumpEnabled = true;
+      setScreen("tool_hanoi_solved");
+      peg(mv.back().second);
+      if (!hn::solved(g) || prefs.getInt("hn_b4", 0) != 15) {
+        printf("HANOI FAIL: the textbook solution did not solve in 15 (best %d, moves %d)\n",
+               prefs.getInt("hn_b4", 0), g.moves);
+        abort();
+      }
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_hanoi_more");
+    toybox.onTap(800 - 28, 20);
+    if (!hnt->hostInMenu()) {
+      printf("HANOI FAIL: More in the landscape corner did not open\n");
+      abort();
+    }
+    g_dumpEnabled = false;
+    back();
+    back();
+    g_dumpEnabled = true;
+    if (toybox.hostInApp() || stickyHost.canvasRotation() != 0) {
+      printf("HANOI FAIL: leaving did not stand the panel back up (rotation %d)\n",
+             stickyHost.canvasRotation());
+      abort();
+    }
+    printf("hanoi ok (sideways, lift and place, bigger-on-smaller refused, undo, 15 moves)\n");
+
+    // ---- Memory ----
+    for (const char* k : {"mp_state", "mp_size", "h_mp"}) prefs.remove(k);
+    setScreen("help_memory");
+    toybox.open(false, 19);
+    auto* mpt = static_cast<MemoryTool*>(toybox.hostActive());
+    setScreen("tool_memory");
+    tapRect(help::OK_BTN);
+    {
+      mp::Game& g = mpt->hostGame();
+      // Two that do not match.
+      int a = 0, b = 1;
+      while (g.sym[b] == g.sym[a]) b++;
+      g_dumpEnabled = false;
+      tapRect(mpui::cellRect(g.size, a));
+      g_dumpEnabled = true;
+      setScreen("tool_memory_miss");
+      tapRect(mpui::cellRect(g.size, b));
+      if (g.a != a || g.b != b) abort();
+      // The next tap turns them back and turns its own card.
+      int c = 2;
+      while (c == a || c == b) c++;
+      g_dumpEnabled = false;
+      tapRect(mpui::cellRect(g.size, c));
+      if (g.st[a] != mp::DOWN || g.st[b] != mp::DOWN || g.st[c] != mp::UP) {
+        printf("MEMORY FAIL: the odd pair did not go back on the next tap\n");
+        abort();
+      }
+      // Now find every pair: the card left up first, then the rest in order.
+      for (int guard = 0; guard < 64 && !mp::won(g); guard++) {
+        int k = g.a;
+        if (k < 0)
+          for (int i = 0; i < mp::cellsFor(g.size) && k < 0; i++)
+            if (!mp::isBlank(g, i) && g.st[i] == mp::DOWN) k = i;
+        int j = -1;
+        for (int i = 0; i < mp::cellsFor(g.size) && j < 0; i++)
+          if (i != k && g.sym[i] == g.sym[k]) j = i;
+        if (g.st[k] == mp::DOWN) tapRect(mpui::cellRect(g.size, k));
+        if (mp::pairsFor(g.size) - g.found == 1) {
+          g_dumpEnabled = true;
+          setScreen("tool_memory_done");
+        }
+        tapRect(mpui::cellRect(g.size, j));
+      }
+      g_dumpEnabled = true;
+      if (!mp::won(g) || !mpt->hostResult() || prefs.getInt("mp_w1", 0) != 1) {
+        printf("MEMORY FAIL: every pair found but no result (found %d)\n", g.found);
+        abort();
+      }
+      setScreen("tool_memory_board");
+      tapRect(gk::RES_LEFT);  // Close: the finished board
+      // 5x5, with its blank middle.
+      g_dumpEnabled = false;
+      toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
+      toybox.open(false, 19);
+      mpt = static_cast<MemoryTool*>(toybox.hostActive());
+      tapRect(help::OK_BTN);  // the card comes back on every open until "don't show"
+      more();
+      tapRect(gk::menuRect(2));  // Grid -> 5 x 5 (nothing turned: at once)
+      g_dumpEnabled = true;
+      setScreen("tool_memory_5x5");
+      back();
+      if (mpt->hostGame().size != 2 || !mp::isBlank(mpt->hostGame(), 12)) {
+        printf("MEMORY FAIL: 5 x 5 did not deal with a blank centre (size %d, sym12 %d, flips %d, mp_size %d)\n", mpt->hostGame().size, mpt->hostGame().sym[12], mpt->hostGame().flips, prefs.getInt("mp_size", -1));
+        abort();
+      }
+      g_dumpEnabled = false;
+      more();
+      tapRect(gk::menuRect(2));  // -> 3 x 4
+      g_dumpEnabled = true;
+      setScreen("tool_memory_3x4");
+      back();
+    }
+    setScreen("tool_memory_more");
+    more();
+    g_dumpEnabled = false;
+    back();
+    back();
+    g_dumpEnabled = true;
+    if (inTool(19)) abort();
+    printf("memory ok (odd pair back on the next tap, all pairs, 5x5 blank, 3x4)\n");
+  }
+
+
+  // --- C5: Level and Climate (tool indexes 20, 21) --------------------------------
+  {
+    auto more = [] { toybox.onTap(EPD_W - 28, 20); };
+    auto back = [] { toybox.onTap(BACK_W / 2, TOPBAR_H / 2); };
+    // ---- Level ----
+    for (const char* k : {"lv_ox", "lv_oy", "lv_oe", "lv_rate", "h_lv"}) prefs.remove(k);
+    sensors::hostSetImu(true);
+    sensors::hostSetAccel(0, 0, 16384);  // flat on a table, dead level
+    setScreen("help_level");
+    toybox.open(false, 20);
+    auto* lv = static_cast<LevelTool*>(toybox.hostActive());
+    setScreen("tool_level_flat");
+    tapRect(help::OK_BTN);
+    if (lv->hostReading().mode != lvl::FLAT || !lvl::isLevel(lv->hostReading())) {
+      printf("LEVEL FAIL: flat and level did not read as such\n");
+      abort();
+    }
+    sensors::hostSetAccel(900, -600, 16300);  // tilted a few degrees
+    setScreen("tool_level_flat_tilt");
+    lv->hostSample();
+    lv->hostSample();
+    if (lvl::isLevel(lv->hostReading())) {
+      printf("LEVEL FAIL: a 3 degree tilt read as level\n");
+      abort();
+    }
+    setScreen("tool_level_zero");
+    tapRect(lvui::zeroRect(EPD_W, EPD_H));
+    if (!prefs.isKey("lv_ox")) {
+      printf("LEVEL FAIL: Set zero kept nothing\n");
+      abort();
+    }
+    // Standing on its bottom edge (portrait), a degree off.
+    sensors::hostSetAccel(290, -16380, 0);
+    setScreen("tool_level_edge");
+    lv->hostSample();
+    lv->hostSample();
+    lv->hostSample();
+    if (lv->hostReading().mode != lvl::EDGE || stickyHost.canvasRotation() != 0) {
+      printf("LEVEL FAIL: standing upright did not read as an edge (rot %d)\n",
+             stickyHost.canvasRotation());
+      abort();
+    }
+    // On a long edge: the screen turns to match.
+    sensors::hostSetAccel(-16380, 200, 0);
+    setScreen("tool_level_edge_long");
+    for (int i = 0; i < 4; i++) lv->hostSample();
+    if (stickyHost.canvasRotation() != 1) {
+      printf("LEVEL FAIL: on its long edge the screen did not turn (rot %d)\n",
+             stickyHost.canvasRotation());
+      abort();
+    }
+    setScreen("tool_level_more");
+    toybox.onTap(800 - 28, 20);
+    if (!lv->hostInMenu()) {
+      printf("LEVEL FAIL: More did not open on its side\n");
+      abort();
+    }
+    g_dumpEnabled = false;
+    tapRect(gk::menuRect(1, 800));  // Redraw every -> 1 s
+    if (prefs.getInt("lv_rate", 0) != 1) {
+      printf("LEVEL FAIL: the redraw setting did not move\n");
+      abort();
+    }
+    back();
+    back();
+    g_dumpEnabled = true;
+    if (toybox.hostInApp() || stickyHost.canvasRotation() != 0) {
+      printf("LEVEL FAIL: leaving did not stand the panel back up\n");
+      abort();
+    }
+    sensors::hostSetImu(false);
+    g_dumpEnabled = false;
+    toybox.open(false, 20);
+    g_dumpEnabled = true;
+    setScreen("tool_level_none");
+    tapRect(help::OK_BTN);
+    g_dumpEnabled = false;
+    back();
+    g_dumpEnabled = true;
+    sensors::hostSetAccel(0, -16384, 0);
+    printf("level ok (flat, tilt, zero kept, upright edge, long edge turns the screen, rate, no sensor)\n");
+
+    // ---- Climate ----
+    const bool hadWifi = homenet::haveWifi(prefs);
+    for (const char* k : {"cl_unit", "cl_off", "h_cl", wx::K_CITY, wx::K_GEO, wx::K_NOW})
+      prefs.remove(k);
+    sensors::hostSetClimate(true, 252, 48);
+    sensors::hostSetBatteryTemp(true, 291);
+    setScreen("help_climate");
+    toybox.open(false, 21);
+    auto* cl = static_cast<ClimateTool*>(toybox.hostActive());
+    g_dumpEnabled = false;
+    tapRect(help::OK_BTN);
+    // Half an hour of a warming room.
+    for (int i = 0; i < 90; i++) {
+      sensors::hostSetClimate(true, 245 + (i * 13) / 90 + (i % 7 == 0 ? 2 : 0), 48 + i / 30);
+      cl->hostRead(1);
+    }
+    g_dumpEnabled = true;
+    if (cl->hostPoints() != 31) {  // the reading on opening, then 90 more
+      printf("CLIMATE FAIL: 90 readings made %d graph points (want 31)\n", cl->hostPoints());
+      abort();
+    }
+    setScreen("tool_climate");
+    stickyHost.refresh(false);
+    // Refresh with nowhere to look: it says so.
+    if (!hadWifi) homenet::saveWifi(prefs, "HomeNet", "password1");
+    setScreen("tool_climate_no_place");
+    tapRect(clui::REFRESH);
+    if (prefs.isKey(wx::K_NOW)) abort();
+    // The place from the phone (owner): More > Outdoor place serves the page
+    // on the home Wi-Fi.
+    g_dumpEnabled = false;
+    more();
+    g_dumpEnabled = true;
+    setScreen("tool_climate_phone");
+    tapRect(gk::menuRect(2));  // Outdoor place
+    if (!cl->hostPhone() || !cl->hostPhoneHome()) {
+      printf("CLIMATE FAIL: Outdoor place did not open the home Wi-Fi page\n");
+      abort();
+    }
+    setScreen("tool_climate_phone_saved");
+    // Picked from the suggestions: the coordinates come with it, so the
+    // fetch below must not need a lookup of its own.
+    if (!cl->hostPhonePick("Bangkok", 137540, 1005014, "Bangkok, Thailand") || !wx::haveCity(prefs) ||
+        !prefs.isKey(wx::K_GEO)) {
+      printf("CLIMATE FAIL: the phone's place was not kept\n");
+      abort();
+    }
+    g_dumpEnabled = false;
+    tapRect(importui::DONE_BTN);
+    g_dumpEnabled = true;
+    if (cl->hostPhone()) abort();
+    setScreen("tool_climate_outdoor");
+    tapRect(clui::REFRESH);
+    if (!prefs.isKey(wx::K_NOW) || !prefs.isKey(wx::K_GEO)) {
+      printf("CLIMATE FAIL: a fetch kept no reading\n");
+      abort();
+    }
+    // d42 (owner): a failed fetch says why, beside the last reading.
+    wx::g_hostResult = wx::Result::NoAnswer;
+    wx::g_lastCode = -11;
+    setScreen("tool_climate_outdoor_error");
+    tapRect(clui::REFRESH);
+    wx::g_hostResult = wx::Result::Ok;
+    g_dumpEnabled = false;
+    tapRect(clui::REFRESH);
+    g_dumpEnabled = true;
+    // Battery: read the room every 30 s, and the outside every 10 min on
+    // its own while Climate is open.
+    g_dumpEnabled = false;
+    more();
+    tapRect(gk::menuRect(1));  // Read the room every -> 30 s
+    tapRect(gk::menuRect(3));  // Update outside -> every 10 min
+    back();
+    if (prefs.getInt("cl_int", 0) != 1 || prefs.getInt("cl_out", 0) != 1) {
+      printf("CLIMATE FAIL: the interval rows did not move\n");
+      abort();
+    }
+    {
+      const int before = wx::g_hostFetches;
+      for (int i = 0; i < 10 * 60 * 50 + 5; i++) toybox.tick();
+      if (wx::g_hostFetches != before + 1) {
+        printf("CLIMATE FAIL: ten minutes made %d fetches (want 1)\n", wx::g_hostFetches - before);
+        abort();
+      }
+    }
+    more();
+    tapRect(gk::menuRect(3));  // -> every 30 min
+    tapRect(gk::menuRect(3));  // -> manual
+    // Fahrenheit, through More.
+    tapRect(gk::menuRect(4));  // Units
+    back();
+    g_dumpEnabled = true;
+    setScreen("tool_climate_f");
+    stickyHost.refresh(false);
+    setScreen("tool_climate_more");
+    more();
+    g_dumpEnabled = false;
+    tapRect(gk::menuRect(4));  // back to C
+    back();
+    back();
+    g_dumpEnabled = true;
+    // No sensor at all.
+    sensors::hostSetClimate(false);
+    g_dumpEnabled = false;
+    toybox.open(false, 21);
+    g_dumpEnabled = true;
+    setScreen("tool_climate_none");
+    tapRect(help::OK_BTN);
+    g_dumpEnabled = false;
+    back();
+    g_dumpEnabled = true;
+    sensors::hostSetBatteryTemp(false);
+    for (const char* k : {wx::K_CITY, wx::K_GEO, wx::K_NOW}) prefs.remove(k);
+    if (!hadWifi) homenet::forgetWifi(prefs);
+    printf("climate ok (readings, graph points, no place, fetch kept, F, no sensor)\n");
+  }
+
+  // --- World clock (d38) ---------------------------------------------------------
+  // Here is Bangkok (the phone's zone, ICT-7) at 09:41 on 10 Aug 2026. London
+  // is on summer time (03:41), New York the day before (22:41), Tokyo 11:41,
+  // Sydney 12:41 -- each by its own rule. Tap a row, pick a city; a custom
+  // city from the phone lands under More and in that row.
+  {
+    char hadTz[homenet::TZ_MAX];
+    homenet::tz(prefs, hadTz, sizeof(hadTz));
+    homenet::saveTz(prefs, "ICT-7");
+    for (const char* k : {"wc0", "wc1", "wc2", "wc3", "wcn0", "wcz0", "h_wc"}) prefs.remove(k);
+    setScreen("help_worldclock");
+    toybox.open(false, 22);
+    auto* wc = static_cast<WorldClockTool*>(toybox.hostActive());
+    g_dumpEnabled = false;
+    tapRect(help::OK_BTN);
+    {
+      const int64_t here = wclock::wallMs(2026, 8, 10, 9, 41);
+      const time_t utc = wclock::utcOf(here, "ICT-7");
+      struct { int city; int hh, mm; int dayDiff; } want[] = {
+          {17, 3, 41, 0}, {32, 22, 41, -1}, {10, 11, 41, 0}, {47, 12, 41, 0}};
+      for (const auto& w : want) {
+        const int64_t t = homenet::localEpochMs(utc, wclock::CITIES[w.city].tz);
+        const int m = (int)((t / 60000) % 1440);
+        const int dd = (int)(t / 86400000LL - here / 86400000LL);
+        if (m != w.hh * 60 + w.mm || dd != w.dayDiff) {
+          printf("WORLD CLOCK FAIL: %s shows %02d:%02d (day %+d), want %02d:%02d (%+d)\n",
+                 wclock::CITIES[w.city].name, m / 60, m % 60, dd, w.hh, w.mm, w.dayDiff);
+          abort();
+        }
+      }
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(wclock::rowRect(1));  // New York's row: the picker, on Americas
+    if (wc->hostPick() != 1) {
+      printf("WORLD CLOCK FAIL: a row tap did not open the city list\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock_pick");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(wclock::tabRect(3));  // More: the last row adds a custom city
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock_more");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(wclock::pickRect(10));  // after More's ten: "+ Custom city"
+    if (!wc->hostPhone()) {
+      printf("WORLD CLOCK FAIL: + Custom city did not open the phone page\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock_phone");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    if (wc->hostNet().hostSend("Bad", "LST-7;rm") || !wc->hostNet().hostSend("Chiang Mai", "LST-7")) {
+      printf("WORLD CLOCK FAIL: the phone page's checks\n");
+      abort();
+    }
+    toybox.tick();
+    if (wc->hostPhone() || wc->hostCity(1) != wclock::CUSTOM) {
+      printf("WORLD CLOCK FAIL: the custom city did not land in row 2 (%d)\n", wc->hostCity(1));
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_worldclock_custom");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    // An ordinary pick: row 4 -> Auckland.
+    tapRect(wclock::rowRect(3));
+    tapRect(wclock::tabRect(3));
+    tapRect(wclock::pickRect(4));
+    if (wc->hostCity(3) != 51 || prefs.getInt("wc3", -1) != 51) {
+      printf("WORLD CLOCK FAIL: picking Auckland kept %d\n", wc->hostCity(3));
+      abort();
+    }
+    g_dumpEnabled = true;
+    toybox.goHub();
+    for (const char* k : {"wc0", "wc1", "wc2", "wc3", "wcn0", "wcz0"}) prefs.remove(k);
+    if (hadTz[0]) homenet::saveTz(prefs, hadTz);
+    else prefs.remove(homenet::K_TZ);
+    printf("world clock ok (summer time, yesterday, picker, custom city from the phone)\n");
+  }
 
   // --- notes -------------------------------------------------------------
   {
@@ -6475,11 +11655,19 @@ int main() {
     note::save("house", kNote2, strlen(kNote2));
   }
 
-  setScreen("tool_note_list");
+  // d18: the how-to is a card now, shown the first time; "don't show again".
+  setScreen("help_notes");
   toybox.open(false, 6);
+  tapRect(help::NEVER_BTN);
+  setScreen("tool_note_list");
+  tapRect(help::OK_BTN);
+  if (!help::suppressed(stickyHost.prefs(), "nt")) {
+    printf("NOTES FAIL: the card's switch did not stick\n");
+    abort();
+  }
 
   setScreen("tool_note_view");
-  toybox.onTap(20 + 180, 56 + 46 + 20);  // open the richer note
+  tapRect(nui::rowRect(1));  // open the richer note
 
   // Aim at the lines the tool itself laid out rather than at remembered
   // coordinates: the bands move with the text metrics, and this same guard runs
@@ -6641,7 +11829,7 @@ int main() {
     // The last guard left the tool on the pairing screen; walk to a note's
     // view and pin from there, which is the other door into this step.
     toybox.onTap(nui::DONE_BTN.x + 10, nui::DONE_BTN.y + 10);  // out of pairing
-    toybox.onTap(20 + 180, 56 + 46 + 20);                      // open the richer note
+    tapRect(nui::rowRect(1));                                  // open the richer note
     NoteTool* ntool = static_cast<NoteTool*>(toybox.hostActive());
     toybox.onTap(nui::PIN_BTN.x + 10, nui::PIN_BTN.y + 10);  // PIN -- or UNPIN if it was pinned
     if (stickyHost.canvasRotation() != 1)
@@ -6663,27 +11851,17 @@ int main() {
       printf("ORIENT IMU FAIL: the note did not follow the device to 2\n");
       abort();
     }
-    // The size button rides this screen too: three taps cycle back to where
-    // they started, and none of them disturb the angle being chosen.
-    for (int i = 0; i < 3; i++) {
-      const int w = stickyHost.canvas().width(), h = stickyHost.canvas().height();
-      tapRect(nui::orientSizeRect(w, h));
-    }
-    if (stickyHost.prefs().getUInt("nt_size", 99) != 0 || stickyHost.canvasRotation() != 2) {
-      printf("ORIENT IMU FAIL: the size button cycled to %u and rotation %d\n",
-             stickyHost.prefs().getUInt("nt_size", 99), stickyHost.canvasRotation());
-      abort();
-    }
-    // The TURN button is gone: a tap where it was does nothing.
+    // d37 (owner): no size button while the note follows the device -- the
+    // plate is the only thing on it; a tap anywhere locks (checked below).
+    // TAP TO LOCK (owner, 27 Nov): the plate at the top, and a tap anywhere on
+    // the note keeps the angle it follows.
+    g_dumpEnabled = true;
+    setScreen("note_orient_tap_to_lock");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
     {
-      const int w = stickyHost.canvas().width(), h = stickyHost.canvas().height();
-      tapRect(nui::turnRect(w, h));
-      if (stickyHost.canvasRotation() != 2) {
-        printf("ORIENT IMU FAIL: the retired TURN button still turns\n");
-        abort();
-      }
-      // The confirmation stays a button: KEEP saves the followed angle.
-      tapRect(nui::keepRect(w, h));
+      const int w = stickyHost.canvas().width();
+      tapRect(rmenu::lockPlate(w));
     }
     if (lock::config().pinRotation != 2 || stickyHost.canvasRotation() != 0) {
       printf("ORIENT IMU FAIL: kept %d at rotation %d\n", lock::config().pinRotation,
@@ -6780,7 +11958,7 @@ int main() {
     g_dumpEnabled = false;  // the walk in refreshes on every step
     toybox.goHub();
     toybox.openSettings();
-    tapRect(setui::actionRect(setui::ACT_LOCK));  // into the lock page
+    tapAct(setui::ACT_LOCK);  // into the lock page
     g_dumpEnabled = true;
     setScreen("settings_lock_picture");
     epd.clear();
@@ -6833,6 +12011,42 @@ int main() {
       abort();
     }
     epd.displayFull();
+
+    // v2: the two covers over the page, drawn over a stand-in page of text
+    // faded the way the power-off path fades the reader's page.
+    for (const uint8_t m : {lock::EMPTY_COVER_ON_PAGE, lock::EMPTY_COVER_INK}) {
+      setScreen(m == lock::EMPTY_COVER_INK ? "lockscreen_cover_ink" : "lockscreen_cover_on_page");
+      epd.clear();
+      ToolsCanvas& lc = stickyHost.sharedCanvas();
+      for (int ly = 40, k = 0; ly < 760; ly += 34, k++)
+        lc.text(24, ly, k % 3 ? "The rain had not stopped since dusk. She" :
+                                "turned another page, and the little", TS_MED, true);
+      epd.dim(m == lock::EMPTY_COVER_ON_PAGE && lock::config().pageDim < 2 ? 2
+                                                                           : lock::config().pageDim);
+      if (!bthumb::drawOverPage(lc, m)) {
+        printf("COVER LOCK FAIL: mode %d did not draw over the page\n", m);
+        abort();
+      }
+      epd.displayFull();
+    }
+    // Owner, 27 Nov: a book read sideways keeps its sideways page, and the
+    // cover goes over it upright -- the way power-off now does it.
+    {
+      setScreen("lockscreen_cover_on_sideways_page");
+      epd.setRotation(3);
+      epd.clear();
+      ToolsCanvas& lc = stickyHost.sharedCanvas();
+      for (int ly = 30, k = 0; ly < 440; ly += 34, k++)
+        lc.text(24, ly, k % 3 ? "The rain had not stopped since dusk, and she kept on" :
+                                "turned another page, and the little lamp went", TS_MED, true);
+      epd.dim(2);
+      epd.setRotation(0);
+      if (!bthumb::drawOverPage(stickyHost.sharedCanvas(), lock::EMPTY_COVER_ON_PAGE)) {
+        printf("COVER LOCK FAIL: the cover did not go over a sideways page\n");
+        abort();
+      }
+      epd.displayFull();
+    }
     g_dumpEnabled = false;
 
     // With the setting on, a book open copies its own cover over the top...
@@ -6929,8 +12143,8 @@ int main() {
     {
       ToolsCanvas& c = stickyHost.sharedCanvas();
       const int right = PINNED_UNPIN.x + PINNED_UNPIN.w;
-      for (const char* t : {"tap a line to tick", "power puts it back"}) {
-        const int left = c.width() - 34 - c.textWidth(t, TS_SMALL);
+      for (const char* t : {PINNED_HINT, PINNED_LOCK}) {
+        const int left = c.width() - 34 - c.textWidth(t, TS_SMALL, t == PINNED_HINT);
         if (left < right + 8) {
           printf("PINNED FAIL: \"%s\" starts at %d, over a button ending at %d\n", t, left,
                  right);
@@ -6946,6 +12160,81 @@ int main() {
   setScreen("tool_note_list_pinned");
   g_dumpEnabled = true;
   stickyHost.refresh(false);
+
+  // d77 (owner): hold a note in the list -- Pin / Edit on phone / Delete --
+  // and the phone's "Pin on the Sticky" tick.
+  {
+    if (!toybox.hostActive() || strstr(toybox.activeTitle(), "NOTES") == nullptr) {
+      g_dumpEnabled = false;
+      toybox.goHub();
+      toybox.open(false, 6);
+      g_dumpEnabled = true;
+    }
+    NoteTool* n2 = static_cast<NoteTool*>(toybox.hostActive());
+    note::save("scratch", "# Scratch\n", 10);
+    n2->hostRefreshList();
+    auto holdRow = [&](const char* name) {
+      const int i = n2->hostListIndex(name);
+      if (i < 0) {
+        printf("NOTEMENU FAIL: %s is not in the list\n", name);
+        abort();
+      }
+      const TRect r = nui::rowRect(i);
+      toybox.onHold(r.x + 60, r.y + r.h / 2);
+      if (!n2->hostMenuUp()) {
+        printf("NOTEMENU FAIL: holding %s raised no menu\n", name);
+        abort();
+      }
+    };
+    setScreen("tool_note_hold_menu");
+    holdRow("house");
+    g_dumpEnabled = false;
+    // Edit on phone: the pairing screen, the page asked to open on "house".
+    setScreen("tool_note_edit_phone");
+    g_dumpEnabled = true;
+    tapRect(n2->hostMenuRect(1));
+    if (strcmp(n2->hostEditName(), "house") != 0) {
+      printf("NOTEMENU FAIL: Edit on phone named '%s'\n", n2->hostEditName());
+      abort();
+    }
+    // The phone sends with Pin on the Sticky ticked: pinned, no question.
+    setScreen("tool_note_phone_pinned");
+    n2->hostPhoneSave("house", 40, true);
+    toybox.tick();
+    if (!note::isPinned("house")) {
+      printf("NOTEMENU FAIL: Pin on the Sticky did not pin\n");
+      abort();
+    }
+    g_dumpEnabled = false;
+    tapRect(nui::DONE_BTN);
+    // Hold it again: the first button is Unpin now.
+    setScreen("tool_note_hold_menu_pinned");
+    g_dumpEnabled = true;
+    holdRow("house");
+    g_dumpEnabled = false;
+    tapRect(n2->hostMenuRect(0));
+    if (note::isPinned("house")) {
+      printf("NOTEMENU FAIL: Unpin from the menu did not unpin\n");
+      abort();
+    }
+    // A tap off the buttons only closes the menu.
+    holdRow("scratch");
+    toybox.onTap(240, 20);
+    if (n2->hostMenuUp() || n2->hostListIndex("scratch") < 0) {
+      printf("NOTEMENU FAIL: a tap off the menu did more than close it\n");
+      abort();
+    }
+    holdRow("scratch");
+    tapRect(n2->hostMenuRect(2));
+    String gone;
+    if (note::load("scratch", gone) || n2->hostListIndex("scratch") >= 0) {
+      printf("NOTEMENU FAIL: Delete from the menu left the note\n");
+      abort();
+    }
+    note::setPinned("shopping");  // as the screens after this expect
+    g_dumpEnabled = true;
+    printf("note hold menu ok (edit on phone, phone pin, unpin, close, delete)\n");
+  }
 
 
   // Tools are heap-allocated on select and freed on release, so open/close every
@@ -6996,7 +12285,7 @@ int main() {
   // front of "< HUB", so the only way out of a game you had just opened was to
   // find and press a button on the card first.
   for (int g = 0; g < 4; g++) {
-    static const char* kKeys[4] = {"h_wrd", "h_non", "h_g20", "h_xo"};
+    static const char* kKeys[4] = {"h_wrd", "h_mns", "h_g20", "h_xo"};
     prefs.remove(kKeys[g]);  // put the card back up
     toybox.open(true, g);
     toybox.onTap(BACK_W / 2, TOPBAR_H / 2);
@@ -7014,11 +12303,14 @@ int main() {
   // once refused, and the "?" raises it again.
   {
     g_dumpEnabled = false;
-    const int KEY_X = 2 + 22, KEY_Y = 628 + 26;   // a letter on Wordle's keyboard
-    const int OK_X = 240, OK_Y = 653;             // GOT IT
-    const int NEVER_X = 240, NEVER_Y = 730;       // DON'T SHOW AGAIN
-    const int HELP_X = EPD_W - 28, HELP_Y = 20;   // the ? in the top bar
+    const TRect q = wordui::keyRect('Q');
+    const int KEY_X = q.x + q.w / 2, KEY_Y = q.y + q.h / 2;  // a letter on Wordle's keyboard
+    const int OK_X = help::OK_BTN.x + help::OK_BTN.w / 2, OK_Y = help::OK_BTN.y + 20;  // Play
+    const int NEVER_X = help::NEVER_BTN.x + 40, NEVER_Y = help::NEVER_BTN.y + 20;     // the switch
+    const int HELP_X = EPD_W - 28, HELP_Y = 20;   // More, in the top bar
+    const TRect howTo = gk::menuRect(0);          // More > How to play
 
+    prefs.remove("w_state");  // a game in play, so a key tap paints
     prefs.putBool("h_wrd", false);
     toybox.open(true, 0);
     int before = g_paintCount;
@@ -7043,6 +12335,11 @@ int main() {
       abort();
     }
     toybox.onTap(NEVER_X, NEVER_Y);
+    if (help::suppressed(prefs, "wrd")) {
+      printf("HELP FAIL: the switch alone closed the card for good\n");
+      abort();
+    }
+    toybox.onTap(OK_X, OK_Y);
     if (!help::suppressed(prefs, "wrd")) {
       printf("HELP FAIL: DON'T SHOW AGAIN was not recorded\n");
       abort();
@@ -7054,12 +12351,13 @@ int main() {
       printf("HELP FAIL: the card came back after being refused\n");
       abort();
     }
-    // ...and the ? is the way back in.
+    // ...and More > How to play is the way back in.
     toybox.onTap(HELP_X, HELP_Y);
+    toybox.onTap(howTo.x + howTo.w / 2, howTo.y + howTo.h / 2);
     before = g_paintCount;
     toybox.onTap(KEY_X, KEY_Y);
     if (g_paintCount != before) {
-      printf("HELP FAIL: ? did not raise the card\n");
+      printf("HELP FAIL: More > How to play did not raise the card\n");
       abort();
     }
     g_dumpEnabled = true;
@@ -7071,7 +12369,9 @@ int main() {
   // nothing, and walking away from an armed button must disarm it.
   {
     g_dumpEnabled = false;
-    const int CX = EPD_W - 16 - 214 + 107, CY = 752 + 22;  // XO's CLEAR RECORD
+    // XO's Clear record, the last row of its More page.
+    const TRect clr = gk::menuRect(4);
+    const int CX = clr.x + clr.w / 2, CY = clr.y + clr.h / 2;
     prefs.putBool("h_xo", true);
     prefs.putInt("x_foe", 1);  // a preference, not a score: must survive
     prefs.putInt("x_w", 3);
@@ -7079,12 +12379,16 @@ int main() {
     prefs.putInt("x_d", 2);
 
     toybox.open(true, 3);
+    toybox.onTap(EPD_W - 28, 20);  // More
+    g_dumpEnabled = true;
+    setScreen("confirm_menu_armed");
     toybox.onTap(CX, CY);  // arms
+    g_dumpEnabled = false;
     if (prefs.getInt("x_w", -1) != 3) {
       printf("RECORD FAIL: one tap cleared XO\n");
       abort();
     }
-    toybox.onTap(240, 66);  // somewhere else: disarms
+    toybox.onTap(240, 700);  // somewhere else on the page: disarms
     toybox.onTap(CX, CY);   // arms again, does not confirm the stale one
     if (prefs.getInt("x_w", -1) != 3) {
       printf("RECORD FAIL: an armed clear survived a tap elsewhere\n");
@@ -7102,6 +12406,149 @@ int main() {
     }
     g_dumpEnabled = true;
     printf("record clears ok (two taps, disarms, app-local)\n");
+  }
+
+  // --- v2 Wake to Book: the book read last opens at its place; with none,
+  // the caller is told and stays home.
+  {
+    const bool wasDump = g_dumpEnabled;
+    g_dumpEnabled = false;
+    recents::Entry rec[recents::MAX];
+    const int n = recents::list(prefs, rec);
+    toybox.hostGoHome();
+    homestyle::set(prefs, homestyle::TODAY);  // the banner over a styled home
+    g_dumpEnabled = true;
+    setScreen("wake_opening_book");
+    const bool opened = toybox.openLastBook();
+    g_dumpEnabled = false;
+    homestyle::set(prefs, homestyle::WALL);
+    if (n > 0 && (!opened || !toybox.hostInApp())) {
+      printf("WAKE FAIL: Wake to Book did not open \"%s\"\n", rec[0].title);
+      abort();
+    }
+    if (n == 0 && (opened || toybox.hostInApp())) {
+      printf("WAKE FAIL: Wake to Book opened something with nothing read\n");
+      abort();
+    }
+    toybox.goHub();
+    printf("wake to book ok (%s)\n", n > 0 ? rec[0].title : "nothing read: home");
+    // Wake to Last app: a game reopens itself; a reader goes on into its book.
+    toybox.open(true, 3);  // XO
+    toybox.hostGoHome();
+    if (!toybox.openLastApp() || !toybox.hostInApp() || !toybox.hostIsGame() || toybox.hostIdx() != 3) {
+      printf("WAKE FAIL: Wake to Last app did not reopen XO\n");
+      abort();
+    }
+    toybox.goHub();
+    printf("wake to last app ok (XO)\n");
+    {  // the styled homes with a real cover (made on the book's first open)
+      static uint8_t tb[bthumb::BYTES];
+      const bool have = n > 0 && bthumb::load(rec[0].file, tb);
+      printf("home cover: %s\n", have ? "thumbnail in flash" : "none (stand-in drawn)");
+      if (n > 0 && (!bthumb::haveCover(bthumb::HOME_MID, rec[0].file) ||
+                    !bthumb::haveCover(bthumb::HOME_LARGE, rec[0].file))) {
+        printf("HOME FAIL: no 132x220 / 216x360 cover was made for \"%s\"\n", rec[0].title);
+        abort();
+      }
+      if (n > 0 && !bthumb::haveHome(rec[0].file)) {
+        printf("HOME FAIL: no sharp home cover was made for \"%s\"\n", rec[0].title);
+        abort();
+      }
+      // Where they were left, and a third book, as a week of reading would leave them.
+      recents::Entry all[recents::MAX];
+      int m = recents::list(prefs, all);
+      if (m > 0) recents::place(prefs, all[0].file, "Chapter 5: The Lizardmen and the Ogres", 42);
+      m = recents::list(prefs, all);
+      if (m >= 2) {
+        snprintf(all[1].chap, sizeof(all[1].chap), "%s", "Interlude");
+        all[1].pct = 78;
+        static const char* const more[3] = {"Mushoku Tensei - Volume 04", "Overlord 01", "Spice and Wolf"};
+        for (int k = 0; m < recents::MAX && k < 3; k++, m++) {
+          all[m] = recents::Entry{};
+          all[m].kind = recents::KIND_EPUB;
+          snprintf(all[m].file, sizeof(all[m].file), "/books/%s.epub", more[k]);
+          snprintf(all[m].title, sizeof(all[m].title), "%s", more[k]);
+          all[m].pct = 12;
+        }
+        recents::save(prefs, all, m);
+      }
+      recents::list(prefs, all);
+      if (all[0].pct != 42 || strcmp(all[0].chap, "Chapter 5: The Lizardmen and the Ogres") != 0) {
+        printf("HOME FAIL: the place did not stick (%d, %s)\n", all[0].pct, all[0].chap);
+        abort();
+      }
+      g_dumpEnabled = true;
+      toybox.hostGoHome();
+      homestyle::set(prefs, homestyle::BOOKS);
+      setScreen("home_books_cover");
+      stickyHost.refresh(true);
+      homestyle::set(prefs, homestyle::TODAY);
+      setScreen("home_today_cover");
+      stickyHost.refresh(true);
+      setScreen("home_after_covers");
+      stickyHost.refresh(true);
+      // The Books app's first page: the six read last as covers, blanks after.
+      EpubTool::g_hostRecentPage = true;
+      toybox.open(false, 10);
+      setScreen("tool_epub_read_last");
+      stickyHost.refresh(true);
+      setScreen("tool_epub_read_last_after");
+      toybox.onTap(240, 720);  // the help card's Got it, on a first open
+      setScreen("tool_epub_read_last_list");
+      toybox.onTap(240, 720);  // "more books >>" : the list, as before
+      EpubTool::g_hostRecentPage = false;
+      toybox.goHub();
+      g_dumpEnabled = false;
+      homestyle::set(prefs, homestyle::WALL);
+    }
+    g_dumpEnabled = wasDump;
+  }
+  // --- v2 Notes on the home Wi-Fi (as the Picker): toybox.local/write first,
+  // the Sticky's own access point one tap away.
+  {
+    homenet::saveWifi(stickyHost.prefs(), "Home-2.4", "secret123");
+    homenet::g_hostNet = homenet::Result::Ok;
+    toybox.open(false, 6);
+    auto* nt = static_cast<NoteTool*>(toybox.hostActive());
+    g_dumpEnabled = true;
+    setScreen("tool_note_pair_joining");  // the paint made while the radio looks
+    nt->openPairing();
+    g_dumpEnabled = false;
+    if (!nt->hostNetHome()) {
+      printf("NOTE FAIL: a saved home Wi-Fi did not carry the notes page\n");
+      abort();
+    }
+    g_dumpEnabled = true;
+    setScreen("tool_note_pair_home");
+    stickyHost.refresh(true);
+    g_dumpEnabled = false;
+    tapRect(nui::ALT_BTN);
+    if (nt->hostNetHome() || !nt->hostNetUp()) {
+      printf("NOTE FAIL: the backup did not switch to the access point\n");
+      abort();
+    }
+    tapRect(nui::DONE_BTN);
+    homenet::forgetWifi(stickyHost.prefs());
+    toybox.goHub();
+    printf("notes home wifi ok (toybox.local/write, own access point as backup)\n");
+    g_dumpEnabled = true;
+  }
+
+  // Every drawer carries More in its top-right corner, and it opens Settings.
+  {
+    g_dumpEnabled = false;
+    for (int f = 0; f < 3; f++) {
+      toybox.goHub();
+      toybox.onTap(f * (EPD_W / 3) + EPD_W / 6, EPD_H - 30);  // the dock: drawer f
+      toybox.onTap(EPD_W - 28, 20);                            // More
+      if (!toybox.hostInSettings()) {
+        printf("DRAWER FAIL: More in drawer %d did not open Settings\n", f);
+        abort();
+      }
+    }
+    toybox.goHub();
+    g_dumpEnabled = true;
+    printf("drawer More ok (all three open Settings)\n");
   }
 
   // --- importing from the card ---------------------------------------------
@@ -7276,7 +12723,7 @@ int main() {
     toybox.open(false, 6);
     // Open the intl note by its list row: the list is alphabetical, and
     // "intl" sits between "house" and "shopping".
-    toybox.onTap(20 + 180, 56 + 46 + 20);
+    tapRect(nui::rowRect(1));
     NoteTool* nt = static_cast<NoteTool*>(toybox.hostActive());
     if (strcmp(toybox.activeTitle(), "intl") != 0) {
       printf("INTL FAIL: opened \"%s\" instead of the intl note\n", toybox.activeTitle());
@@ -7310,11 +12757,11 @@ int main() {
         const int n = listDecks(d, MAX_DECKS);
         for (int row = 0; row < n; row++) {
           tapRect(fcui::rowRect(row, n));
-          if (strcmp(toybox.activeTitle(), "hanzi") == 0) break;
+          if (strcmp(static_cast<FlashTool*>(toybox.hostActive())->hostDeckName(), "hanzi") == 0) break;
           toybox.onTap(0, 0);  // back to the deck list
         }
       }
-      if (strcmp(toybox.activeTitle(), "hanzi") != 0) {
+      if (strcmp(static_cast<FlashTool*>(toybox.hostActive())->hostDeckName(), "hanzi") != 0) {
         printf("INTL FAIL: could not open the CJK deck\n");
         abort();
       }
@@ -7376,6 +12823,53 @@ int main() {
     } else {
       printf("font pack SKIPPED (no /tmp/packs/ko_full.tfp -- run make_font_pack.py)\n");
     }
+  }
+
+  // --- damaged packs ----------------------------------------------------------
+  // A pack comes from a flash partition or a card: it is data, and a bad one
+  // must be refused whole, never half-registered or read past its end. Every
+  // cut of the base pack, and a few corrupted block tables, go through the
+  // real loader (run this build under -fsanitize=address to see the reads).
+  {
+    std::string good = tfs::hostFs()["/fonts/base_font.tfp"];
+    const int before = gfx::loadedFaceCount();
+    int refused = 0, tries = 0;
+    auto offer = [&](const std::string& blob) {
+      char name[32];
+      snprintf(name, sizeof(name), "/fonts/bad%d.tfp", tries++);
+      tfs::hostFs()[name] = blob;
+      gfx::loadFontPacks();
+      tfs::hostFs().erase(name);
+      if (gfx::loadedFaceCount() == before) refused++;
+    };
+    // Cuts: inside the header, the cps, the glyph table, the block tables, the stream.
+    for (size_t cut : {size_t(3), size_t(9), size_t(30), size_t(5000), size_t(100000),
+                       size_t(110000), good.size() / 2, good.size() - 5})
+      offer(good.substr(0, cut));
+    // Not a base pack any more (flags 0) but every face truncated: refused.
+    // A block claiming more raw bytes than a slot holds: refused.
+    {
+      std::string b = good;
+      const uint32_t count = *(const uint32_t*)&b[12 + 8];
+      const uint32_t nblk = *(const uint32_t*)&b[12 + 12];
+      size_t at = 12 + 20 + count * 2;
+      at = (at + 3) & ~(size_t)3;
+      at += (size_t)count * 12;
+      uint32_t* zraw = (uint32_t*)&b[at];
+      zraw[1] = zraw[0] + 9000;  // > INTL_ZBLOCK_MAX
+      b[8] = 0;                  // offer it as a language pack
+      offer(b);
+      std::string c = good;
+      uint32_t* zoff = (uint32_t*)&c[at + (nblk + 1) * 4];
+      zoff[1] = 0x7fffffff;      // stream offset far past the end
+      c[8] = 0;
+      offer(c);
+    }
+    if (refused != tries) {
+      printf("PACK GUARD FAIL: %d of %d damaged packs accepted\n", tries - refused, tries);
+      abort();
+    }
+    printf("damaged packs refused (%d of %d)\n", refused, tries);
   }
 
   // --- accented Latin in the baked faces ------------------------------------
@@ -7446,7 +12940,7 @@ int main() {
       abort();
     }
     // ...and NEW GAME still means new.
-    toybox.onTap(40 + 90, 660 + 30);
+    tapRect(g2048ui::NEW);
     const uint8_t* fresh = static_cast<G2048App*>(toybox.hostActive())->hostBoard();
     int tiles = 0;
     for (int i = 0; i < 16; i++)
@@ -7561,9 +13055,260 @@ int main() {
     welcome::render(stickyHost.sharedCanvas(), false);
     epd.displayFull();
 
+    // d40: the two new lock faces, drawn as the device draws them going to sleep.
+    {
+      const bool wasDump = g_dumpEnabled;
+      g_dumpEnabled = true;
+      setScreen("lock_reading");
+      epd.clear();
+      if (!lockface::reading(stickyHost.sharedCanvas(), stickyHost)) {
+        printf("LOCK FAIL: the reading card had no book to show\n");
+        abort();
+      }
+      epd.displayFull();
+      // A few days of calendar, today's date from the host clock.
+      int cy = 0, cm = 0, cd = 0;
+      stickyHost.clockDate(cy, cm, cd);
+      cal::Store* was = new cal::Store;
+      cal::load(*was);
+      cal::Store* st = new cal::Store;
+      st->n = 0;
+      auto add = [&](int dayOff, int hh, int mm, bool allDay, const char* t) {
+        cal::Item it{};
+        int yy, mo, dd;
+        cal::fromDayNum(cal::dayNum(cy, cm, cd) + dayOff, yy, mo, dd);
+        it.year = (uint16_t)yy; it.month = (uint8_t)mo; it.day = (uint8_t)dd;
+        it.hour = (uint8_t)hh; it.minute = (uint8_t)mm; it.allDay = allDay ? 1 : 0;
+        snprintf(it.title, sizeof(it.title), "%s", t);
+        cal::add(*st, it);
+      };
+      add(0, 0, 0, true, "Mum's birthday");
+      add(0, 18, 30, false, "Pick up the dry cleaning");
+      add(1, 9, 0, false, "Dentist");
+      add(3, 14, 0, false, "Team review");
+      add(3, 19, 30, false, "Dinner with Ploy");
+      add(6, 7, 0, false, "Flight to Chiang Mai");
+      cal::save(*st);
+      setScreen("lock_coming");
+      epd.clear();
+      if (!lockface::comingUp(stickyHost.sharedCanvas(), stickyHost)) {
+        printf("LOCK FAIL: coming up had no date\n");
+        abort();
+      }
+      epd.displayFull();
+      cal::save(*was);
+      delete st;
+      delete was;
+      {
+        // d47 (owner): Tones at 4 greys -- the covers and the picture in the
+        // panel's greys, built on the canvas and painted through the grey path.
+        auto g2file = [](const char* path, int kind) {
+          std::vector<uint8_t> f(tbg2::FILE_SIZE, 0);
+          const uint8_t h[8] = {'T', 'B', 'G', '1', 480 & 255, 480 >> 8, 800 & 255, 800 >> 8};
+          memcpy(f.data(), h, 8);
+          for (int y = 0; y < 800; y++)
+            for (int x = 0; x < 480; x++) {
+              const int lv = kind == 0 ? y * 4 / 800 : (x / 60 + y / 100) % 4;
+              f[8 + (size_t)y * 120 + (x >> 2)] |= (uint8_t)(lv << (6 - 2 * (x & 3)));
+            }
+          tfs::write(path, (const char*)f.data(), f.size());
+        };
+        auto keep = [](const char* path, std::vector<char>& out) {
+          size_t n = 0;
+          char* b = tfs::readAlloc(path, n);
+          out.assign(b, b ? b + n : b);
+          free(b);
+        };
+        std::vector<char> was1, wasG;
+        keep(lockimg::PATH, was1);
+        keep(lockimg::G2_PATH, wasG);
+        const bool wasHostGrey = g_hostGrey;
+        g_hostGrey = true;
+        ToolsCanvas& gc = stickyHost.sharedCanvas();
+        g2file(bthumb::LOCK_G2, 1);
+        int greys = g_greyCount;
+        setScreen("lock_reading_grey");
+        epd.clear();
+        if (!lockface::reading(gc, stickyHost) ||
+            !sgrey::paintWith(epd, bthumb::LOCK_G2, lockface::COVER_X, lockface::COVER_Y, 3, 5,
+                              bthumb::lockTrim(3, 5)) ||
+            g_greyCount != greys + 1) {
+          printf("LOCK FAIL: the Reading card did not paint in greys\n");
+          abort();
+        }
+        setScreen("lock_onpage_grey");
+        epd.clear();
+        for (int i = 0; i < 26; i++)
+          gc.text(24, 20 + i * 30, "The rain had not stopped for three days", TS_MED, true);
+        epd.dim(1);
+        bthumb::drawOverPage(gc, lock::EMPTY_COVER_ON_PAGE);
+        if (!sgrey::paintWith(epd, bthumb::LOCK_G2, 96, 140, 3, 5)) {
+          printf("LOCK FAIL: On page did not paint in greys\n");
+          abort();
+        }
+        // d72 (owner): a wide cover, letterboxed when it was stored -- the
+        // Reading card and On page leave its white bands off, in black and
+        // white and in greys.
+        {
+          std::vector<char> wasTbi, wasG2;
+          keep(bthumb::LOCK_PATH, wasTbi);
+          keep(bthumb::LOCK_G2, wasG2);
+          std::vector<uint8_t> f(tbimg::FILE_SIZE, 0xFF);
+          const uint8_t h[8] = {'T', 'B', 'I', '1', 480 & 255, 480 >> 8, 800 & 255, 800 >> 8};
+          memcpy(f.data(), h, 8);
+          const int band = 180;  // a 480 x 440 cover in the 480 x 800 frame
+          for (int y = band; y < 800 - band; y++)
+            for (int x = 0; x < 480; x++)
+              if (((x / 40) + (y / 40)) & 1) f[8 + (size_t)y * 60 + (x >> 3)] &= (uint8_t)~(0x80 >> (x & 7));
+          tfs::write(bthumb::LOCK_PATH, (const char*)f.data(), f.size());
+          if (tbimg::blankBand(bthumb::LOCK_PATH) != band || bthumb::lockTrim(3, 5) != band * 3 / 5) {
+            printf("LOCK FAIL: the letterbox measured %d rows (trim %d), not %d\n",
+                   tbimg::blankBand(bthumb::LOCK_PATH), bthumb::lockTrim(3, 5), band);
+            abort();
+          }
+          // a white row in the middle of a cover is not a band
+          memset(f.data() + 8 + (size_t)400 * 60, 0xFF, 60);
+          tfs::write(bthumb::LOCK_PATH, (const char*)f.data(), f.size());
+          if (tbimg::blankBand(bthumb::LOCK_PATH) != band) {
+            printf("LOCK FAIL: a white row inside the cover changed the band\n");
+            abort();
+          }
+          g_hostGrey = false;
+          setScreen("lock_reading_wide");
+          epd.clear();
+          lockface::reading(gc, stickyHost);
+          epd.displayFull();
+          setScreen("lock_onpage_wide");
+          epd.clear();
+          for (int i = 0; i < 26; i++)
+            gc.text(24, 20 + i * 30, "The rain had not stopped for three days", TS_MED, true);
+          epd.dim(1);
+          bthumb::drawOverPage(gc, lock::EMPTY_COVER_ON_PAGE);
+          epd.displayFull();
+          g_hostGrey = true;
+          g2file(bthumb::LOCK_G2, 1);
+          setScreen("lock_reading_wide_grey");
+          epd.clear();
+          lockface::reading(gc, stickyHost);
+          if (!sgrey::paintWith(epd, bthumb::LOCK_G2, lockface::COVER_X,
+                                lockface::COVER_Y + bthumb::lockTrim(3, 5), 3, 5, bthumb::lockTrim(3, 5))) {
+            printf("LOCK FAIL: the wide Reading card did not paint in greys\n");
+            abort();
+          }
+          tfs::write(bthumb::LOCK_PATH, wasTbi.data(), wasTbi.size());
+          tfs::write(bthumb::LOCK_G2, wasG2.data(), wasG2.size());
+          if (wasTbi.empty()) tfs::remove(bthumb::LOCK_PATH);
+          if (wasG2.empty()) tfs::remove(bthumb::LOCK_G2);
+        }
+        setScreen("lock_cover_grey");
+        if (!sgrey::paintFile(epd, bthumb::LOCK_G2)) {
+          printf("LOCK FAIL: the grey cover did not paint\n");
+          abort();
+        }
+        // Black and white: a grey lock picture dithered to one bit.
+        g2file(lockimg::G2_PATH, 0);
+        tfs::remove(lockimg::PATH);
+        setScreen("lock_picture_bw");
+        epd.clear();
+        if (!sgrey::picture1(gc)) {
+          printf("LOCK FAIL: a grey lock picture did not come out in black and white\n");
+          abort();
+        }
+        epd.displayFull();
+        tfs::remove(bthumb::LOCK_G2);
+        tfs::remove(lockimg::G2_PATH);
+        if (!was1.empty()) tfs::write(lockimg::PATH, was1.data(), was1.size());
+        if (!wasG.empty()) tfs::write(lockimg::G2_PATH, wasG.data(), wasG.size());
+        // Greys on Home: the wallpaper in greys, Home's own ink and boxes kept.
+        std::vector<char> wasW;
+        keep(wallimg::PATH, wasW);
+        {
+          std::vector<uint8_t> w1(tbimg::FILE_SIZE, 0xFF);
+          const uint8_t h[8] = {'T', 'B', 'I', '1', 480 & 255, 480 >> 8, 800 & 255, 800 >> 8};
+          memcpy(w1.data(), h, 8);
+          tfs::write(wallimg::PATH, (const char*)w1.data(), w1.size());
+        }
+        g2file(wallimg::G2_PATH, 0);
+        stickyHost.prefs().putBool("wp_grey", true);
+        const uint8_t wasStyle = homestyle::get(stickyHost.prefs());
+        homestyle::set(stickyHost.prefs(), homestyle::WALL);
+        toybox.hostGoHome();
+        greys = g_greyCount;
+        setScreen("home_grey");
+        stickyHost.refresh(true);
+        // ...and nowhere the wallpaper is covered: another home style.
+        homestyle::set(stickyHost.prefs(), homestyle::BOOKS);
+        stickyHost.refresh(true);
+        homestyle::set(stickyHost.prefs(), wasStyle);
+        if (g_greyCount != greys + 1) {
+          printf("LOCK FAIL: Home did not paint in greys (home %d, style %d, g2 %d, greys %d)\n",
+                 (int)toybox.atHubHome(), (int)homestyle::get(stickyHost.prefs()), (int)wallimg::haveG2(),
+                 g_greyCount - greys);
+          abort();
+        }
+        stickyHost.prefs().putBool("wp_grey", false);
+        tfs::remove(wallimg::G2_PATH);
+        if (!wasW.empty()) tfs::write(wallimg::PATH, wasW.data(), wasW.size());
+        else tfs::remove(wallimg::PATH);
+        g_hostGrey = wasHostGrey;
+      }
+      // The page-text row shows with a face over the page.
+      lock::Config lc = lock::config();
+      const uint8_t wasEmpty = lc.empty;
+      toybox.openSettings();
+      tapAct(setui::ACT_LOCK);
+      {
+        // d42: choosing a style says it is working while the page redraws.
+        const bool wasDump = g_dumpEnabled;
+        g_dumpEnabled = true;
+        setScreen("settings_lock_busy");
+        tapRect(setui::chipRect(lock::emptyIndexOf(lock::EMPTY_COVER)));
+        g_dumpEnabled = wasDump;
+      }
+      {
+        // d47: Tones, on the Cover style -- black and white, then back.
+        tapRect(setui::toneChip(0));
+        if (lock::config().grey) {
+          printf("LOCK FAIL: Tones B & W did not take\n");
+          abort();
+        }
+        setScreen("settings_lock_tones");
+        stickyHost.refresh(true);
+        tapRect(setui::toneChip(1));
+        if (!lock::config().grey) {
+          printf("LOCK FAIL: Tones 4 greys did not take\n");
+          abort();
+        }
+      }
+      tapRect(setui::coverSizeChip(2));  // See-thru
+      tapRect(setui::inkSrcChip(1));     // ...showing the picture
+      if (lock::config().empty != lock::EMPTY_COVER_INK || !lock::config().inkPicture) {
+        printf("LOCK FAIL: Size See-thru / Shows Picture did not take\n");
+        abort();
+      }
+      tapRect(setui::pageTextChip(2));
+      if (lock::config().pageDim != 2) {
+        printf("LOCK FAIL: the Half page-text chip did not take\n");
+        abort();
+      }
+      setScreen("settings_lock_page_text");
+      stickyHost.refresh(true);
+      tapRect(setui::inkSrcChip(0));
+      tapRect(setui::coverSizeChip(1));  // On page, then back to what it was
+      tapRect(setui::chipRect(lock::emptyIndexOf(wasEmpty)));
+      toybox.goHub();
+      g_dumpEnabled = wasDump;
+    }
     setScreen("welcome_updated");
     epd.clear();
-    welcome::render(stickyHost.sharedCanvas(), true);
+    welcome::render(stickyHost.sharedCanvas(), true, "v1.4.4-123-g4d2fb88");
+    {  // the BEFORE / NOW boxes take the short form
+      char sv[48];
+      ota::shortVersion("v1.4.4-123-g4d2fb88", sv, sizeof(sv));
+      if (strcmp(sv, "v1.4.4+123") != 0) { printf("WELCOME FAIL: short version %s\n", sv); abort(); }
+      ota::shortVersion("v2.0.0", sv, sizeof(sv));
+      if (strcmp(sv, "v2.0.0") != 0) { printf("WELCOME FAIL: a tag changed %s\n", sv); abort(); }
+    }
     epd.displayFull();
 
     // The four GETTING STARTED cards that follow it. Rendered here because
@@ -7762,6 +13507,8 @@ int main() {
     g_dumpEnabled = true;
   }
 
+  checkThaiLines();
+  checkDecorations();
   screenPaintCheck();  // the last screen has nothing after it to catch it
 
   if (gfx::g_overflowCount) {
@@ -7775,13 +13522,44 @@ int main() {
     printf("no text overflows\n");
   }
 
+  // The second built-in face on the device's own screens: the drawers and
+  // settings in Prompt, for judging its weight against Noto's.
+#ifndef TOYBOX_CP_FONTS
+  {
+    stickyHost.fontSet(ToolsHost::FONT_DEVICE, "Prompt");
+    toybox.goHub();
+    static const char* kKoho[3] = {"prompt_play", "prompt_utility", "prompt_study"};
+    for (int f = 0; f < 3; f++) {
+      g_dumpEnabled = false;
+      toybox.hostHub().goHome();
+      g_dumpEnabled = true;
+      setScreen(kKoho[f]);
+      toybox.onTap(80 + f * 160, hubui::DOCK_Y + hubui::DOCK_H / 2);
+    }
+    g_dumpEnabled = true;
+    setScreen("prompt_settings");
+    toybox.openSettings();
+    stickyHost.fontSet(ToolsHost::FONT_DEVICE, "");
+  }
+#endif
+
 #ifdef TOYBOX_CP_FONTS
   printf("%d guard%s failed under CrossPoint's fonts\n", g_softFails,
          g_softFails == 1 ? "" : "s");
 #endif
 
+  if (getenv("TOYBOX_FACE")) printf("%d checks missed under the forced face\n", g_faceSoftFails);
   printf("done\n");
   return 0;
 }
 
 static void tapRect(const TRect& r) { toybox.onTap(r.x + r.w / 2, r.y + r.h / 2); }
+// A root settings row lives in one tab (v2): open that tab, then the row.
+static void tapAct(int act) {
+  tapRect(setui::tabRect(setui::TAB_OF[act]));
+  tapRect(setui::actionRect(act));
+  // d37: Files and Clock may open under the Wi-Fi popup (no home Wi-Fi, or it
+  // did not connect); the checks below are about the page, so take it down.
+  if (!g_keepWifiPrompt && toybox.hostInSettings() && toybox.hostSettings().hostWifiPrompt())
+    toybox.onTap(240, 400);
+}

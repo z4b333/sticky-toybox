@@ -1,6 +1,6 @@
 // The standalone firmware's half of the seam: it draws with Epd + gfx, keeps
 // its settings in its own NVS namespace, and beeps with the on-board buzzer.
-// Everything above this file is shared with the CrossPoint port.
+// Everything above this file is the shared core (toybox-core).
 #pragma once
 #include <Preferences.h>
 
@@ -26,6 +26,8 @@ class StickyCanvas : public ToolsCanvas {
   void fillRect(int x, int y, int w, int h, bool black) override {
     epd.fillRect(x, y, w, h, black ? 0 : 1);
   }
+  void inkBits(const uint8_t* bits, int w, int h) override { epd.inkBits(bits, w, h); }
+  void fade() override { epd.dim(3); }
   void drawRect(int x, int y, int w, int h, int t, bool black) override {
     epd.drawRect(x, y, w, h, black ? 0 : 1, t);
   }
@@ -68,7 +70,7 @@ class StickyCanvas : public ToolsCanvas {
       // moved up one step the first time somebody actually held the device,
       // and the smallest moved again -- 16 to 18 -- when holding it closer
       // turned out to be how people were reading the sub-labels.
-      case TS_SMALL: return 18;
+      case TS_SMALL: return 20;  // 18 -> 20, one weight heavier (owner, 28 Nov)
       case TS_LARGE: return 32;
       case TS_HUGE: return 44;
       default: return 24;
@@ -84,13 +86,32 @@ class StickyHost : public ToolsHost {
 #ifdef TOYBOX_HOST
     _paints++;  // so a guard can count what a flow costs the panel
 #endif
+    const uint32_t t0 = millis();
+    // d47 (owner): "Greys on Home" -- a full paint of Home itself shows the
+    // wallpaper in four greys. Quick paints after it are 1-bit as ever (the
+    // driver makes the first of them a full one, which clears the greys).
+    if (full && greyHome()) {
+      char line[48];
+      snprintf(line, sizeof(line), "paint grey home %lu ms", (unsigned long)(millis() - t0));
+      perfLog(line);
+      return;
+    }
     epd.clear();
     toybox.render(_canvas);
+    const uint32_t t1 = millis();
     if (full)
       epd.displayFull();
     else
       epd.displayPartial();
+    const uint32_t t2 = millis();
+    char line[64];
+    snprintf(line, sizeof(line), "paint %s render %lu ms, panel %lu ms", full ? "full" : "partial",
+             (unsigned long)(t1 - t0), (unsigned long)(t2 - t1));
+    perfLog(line);
   }
+  bool greyHome();
+  uint32_t nowMs() override { return millis(); }
+  void perfLog(const char* line) override;
   // One full refresh every `cleanEvery` fast ones. The caller decides the
   // number -- it is a reading cadence and belongs to the reader, not here --
   // and the driver keeps its own backstop at forty partials, which is ghost
@@ -113,19 +134,31 @@ class StickyHost : public ToolsHost {
   void resetFastCount() { _fastCount = 0; }
   void beep(uint8_t kind) override;
   void goHub() override { toybox.goHub(); }
-  void goPairPicture() override { toybox.openPairPicture(); }
   void setCanvasRotation(int r) override {
     epd.setRotation(r);
     touch.setRotation(r);
   }
   int canvasRotation() const override { return epd.rotation(); }
+  // 0 is the default and what "" means; the order is stored nowhere (choices
+  // are kept by name), so a face can be added without moving anyone's.
+  // d24: two built in. Literata left the firmware (170 KB); a stored
+  // "Literata" now names a card family, which the card may carry.
   int typefaceCount() const override { return 2; }
-  const char* typefaceName(int n) const override { return n == 1 ? "Literata" : "DejaVu"; }
+  void typefaceDraw(int n) override;
+  bool sdPictureThumb(const char* name, uint8_t* out, int w, int h) override {
+    return sdcard::thumbByName(name, out, w, h);
+  }
+  // d25: the second is Prompt, in IBM Plex Sans's place; a stored "IBM Plex
+  // Sans" is read as Prompt (sticky_host.cpp).
+  const char* typefaceName(int n) const override { return n == 1 ? "Prompt" : "Noto Sans"; }
   int typeface() const override { return gfx::typeface(); }
   void setTypeface(int n) override { gfx::setTypeface(n); }
   int deviceOrientation() override {
     return sensors::imuPresent() ? sensors::orientation() : -1;
   }
+  bool accel3(int& x, int& y, int& z) override { return sensors::readAccel3(x, y, z); }
+  bool climate(int& tDeciC, int& rh) override { return sensors::readClimate(tDeciC, rh); }
+  bool batteryTemp(int& deciC) override { return sensors::batteryTemp(deciC); }
   void topBar(const char* t, bool withHelp, const char* backLabel, const char* corner) override {
     drawTopBar(_canvas, t, withHelp, backLabel, corner);
   }
@@ -134,6 +167,15 @@ class StickyHost : public ToolsHost {
   int contentTop() const override { return TOPBAR_H + 4; }
   int batteryPercent() const override { return sensors::batteryPercent(); }
   bool charging() const override { return sensors::charging(); }
+  bool batteryCare() const override;
+  void setBatteryCare(bool on) override;
+  bool chargeDash() const override;
+  void setChargeDash(bool on) override;
+  int chargePic() const override;
+  void setChargePic(int p) override;
+  bool chargePicBorder() const override;
+  void setChargePicBorder(bool on) override;
+  ota::Device* otaDevice() override;
   bool soundOn() const override { return buzzer::enabled(); }
   void setSoundOn(bool on) override;
   int soundLevel() const override { return (int)buzzer::level(); }
@@ -150,6 +192,16 @@ class StickyHost : public ToolsHost {
     if (!sensors::readClock(ck)) return false;
     hour = ck.hour;
     minute = ck.minute;
+    return true;
+  }
+  void fadeBehind() override { epd.dim(3); }
+  void showAsIs() override { epd.displayPartial(); }
+  bool clockDate(int& year, int& month, int& day) const override {
+    sensors::Clock ck;
+    if (!sensors::readClock(ck)) return false;
+    year = ck.year;
+    month = ck.month;
+    day = ck.day;
     return true;
   }
 
@@ -176,19 +228,8 @@ class StickyHost : public ToolsHost {
   int sdRecipes(char names[][RECIPE_NAME_LEN], int max) override;
   int sdTextFiles(const char* dir, char names[][RECIPE_NAME_LEN], int max) override;
   bool coverFromBmp(const char* file) override;
-  bool crossCoverGrab(const char* file) override;
-  bool crossCoverPut(const char* file) override;
   int shelfFolders(ShelfFolder* out, int max, const char* ext) override;
-  int bookList(BookInfo* out, int max, const char* dir) override;
-  bool bookOpen(const char* file) override;
-  bool bookPage(uint32_t idx, uint8_t* dst) override;
-  bool bookCover(uint8_t* dst) override { return sdcard::bookReadCover(dst); }
-  void bookClose() override;
   bool bookShowGrey(const uint8_t* packed2bpp) override { return epd.displayGrey2bpp(packed2bpp); }
-  bool bookShowGreyPaged(uint32_t idx) override;
-  bool bookPageSlice(uint32_t idx, uint32_t off, uint8_t* dst, uint32_t n) override {
-    return sdcard::bookReadPageSlice(idx, off, dst, n);
-  }
   int epubList(EpubInfo* out, int max, const char* dir) override;
   bool epubOpen(const char* path) override;
   int epubRead(uint32_t pos, void* dst, uint32_t n) override;
@@ -201,6 +242,8 @@ class StickyHost : public ToolsHost {
   bool sdMgrOpen() override { return sdcard::mgrOpen(); }
   void sdMgrClose() override { sdcard::mgrClose(); }
   int sdMgrList(SdFile* out, int max) override;
+  int sdMgrListIn(const char* dir, SdFile* out, int max) override;
+  int sdMgrCount(const char* dir) override { return sdcard::mgrCount(dir); }
   bool sdMgrDelete(const char* path) override { return sdcard::mgrDelete(path); }
   bool sdMgrRename(const char* path, const char* bare) override {
     return sdcard::mgrRename(path, bare);
@@ -213,6 +256,7 @@ class StickyHost : public ToolsHost {
   }
   bool sdMgrWriteClose(bool keep) override { return sdcard::mgrWriteClose(keep); }
   uint32_t sdMgrFreeMb() override { return sdcard::mgrFreeMb(); }
+  bool sdMgrExists(const char* path) override { return sdcard::mgrExists(path); }
   bool sdStreamOpen(const char* path) override { return sdcard::streamOpen(path); }
   bool sdStreamWrite(const uint8_t* d, uint32_t n) override { return sdcard::streamWrite(d, n); }
   bool sdStreamClose(bool keep) override { return sdcard::streamClose(keep); }
@@ -222,6 +266,9 @@ class StickyHost : public ToolsHost {
   int sdReadWhole(const char* path, void* dst, int max) override {
     return sdcard::readWhole(path, dst, max);
   }
+  bool sdMove(const char* from, const char* to) override { return sdcard::moveFile(from, to); }
+  bool sdRemove(const char* path) override { return sdcard::removeFile(path); }
+  bool sdRmdir(const char* path) override { return sdcard::removeDir(path); }
 
   ToolsCanvas& sharedCanvas() { return _canvas; }
   int _fastCount = 0;

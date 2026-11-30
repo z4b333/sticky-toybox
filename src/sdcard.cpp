@@ -5,10 +5,12 @@
 
 #ifdef TOYBOX_HOST
 #include <map>
+#include <vector>
 #include <string>
 #endif
 
 #include "bmp_gray.h"
+#include "tools/book_store.h"
 #include "tools/epub/epubcore.h"
 #include "tools/lock_image.h"
 #include "tools/tiny_fs.h"
@@ -20,44 +22,21 @@
 
 #include "board_pins.h"
 #include "epd.h"
+
+// Every read-side open goes through here. Opening a path that is not there
+// makes the core print "... does not exist, no permits for creation", and
+// asking "is it there?" by opening is how most of this file finds out --
+// a book's first open printed a line per picture. exists() is silent.
+static File sdOpenR(const char* p) { return SD.exists(p) ? SD.open(p, FILE_READ) : File(); }
+static File sdOpenR(const String& p) { return sdOpenR(p.c_str()); }
 #endif
 
 namespace sdcard {
 
-// --- the .tbk header, shared by both builds -----------------------------------
-// A PC-side converter has to agree with every rule in here, so it lives in one
-// place and the preview harness tests it directly rather than through a card.
-bool parseTbkBytes(const uint8_t h[64], BookMeta& out) {
-  constexpr uint32_t HDR = 64, COVER_BYTES = 48000;
-  constexpr uint8_t FLAG_RTL = 1, FLAG_COVER = 2;
-  if (memcmp(h, "TBK1", 4) != 0) return false;
-  const int w = h[4] | (h[5] << 8), ht = h[6] | (h[7] << 8);
-  const int bpp = h[8];
-  if (w != 480 || ht != 800 || (bpp != 1 && bpp != 2)) return false;
-  const uint32_t pageBytes = (uint32_t)h[16] | ((uint32_t)h[17] << 8) |
-                             ((uint32_t)h[18] << 16) | ((uint32_t)h[19] << 24);
-  if (pageBytes != 48000u * (uint32_t)bpp) return false;  // header lying about itself
-  out.bpp = (uint8_t)bpp;
-  out.rtl = (h[9] & FLAG_RTL) != 0;
-  out.cover = (h[9] & FLAG_COVER) != 0;
-  // dataOffset. Every file written before covers existed says 64, and the
-  // firmware used to assume it rather than read it, so a zero or a nonsense
-  // value is treated as 64 rather than refused -- there may be files out there
-  // whose converter never filled it in. A file that CLAIMS a cover, though,
-  // must leave room for one: otherwise page 0 would be read from inside it,
-  // and a book that opens on garbage is worse than one that opens plainly.
-  uint32_t data = (uint32_t)h[20] | ((uint32_t)h[21] << 8) | ((uint32_t)h[22] << 16) |
-                  ((uint32_t)h[23] << 24);
-  if (data < HDR) data = HDR;
-  if (out.cover && data < HDR + COVER_BYTES) out.cover = false;
-  out.dataOffset = data;
-  out.pages = (uint32_t)h[12] | ((uint32_t)h[13] << 8) | ((uint32_t)h[14] << 16) |
-              ((uint32_t)h[15] << 24);
-  memcpy(out.title, h + 24, 40);
-  out.title[40] = 0;
-  if (!out.title[0]) strncpy(out.title, "untitled", sizeof(out.title) - 1);
-  return out.pages > 0;
-}
+// d42 (owner): the folders the phone's Files page can see and write into --
+// where each app looks -- and the card's root last, for anything else.
+static const char* const kMgrDirs[] = {"/books", "/wallpapers", "/fonts", "/decks",
+                                       "/notes", "/recipes", "/"};
 
 // The reader's own note of where it stopped, written when it closes a book:
 //
@@ -65,8 +44,9 @@ bool parseTbkBytes(const uint8_t h[64], BookMeta& out) {
 //
 // Text, tab-separated, because it is the kind of file somebody will open on a
 // laptop while wondering why a shelf says what it says. It lives beside the
-// position, in the FNV directory (Toybox's own, and what current CrossPoint
-// builds also use); CrossPoint ignores files it does not know.
+// position, in the book's folder (book_store.h) as place.txt. Before v2 both
+// sat in /.crosspoint/epub_<hash>/ (progress.bin, toybox.pos); a book not
+// opened since still shows its old place here until the reader moves it.
 //
 // The leading 3 is a version. The first shape of this file held a chapter
 // NUMBER, which turned out to be unfixable -- a contents list that opens with
@@ -74,7 +54,7 @@ bool parseTbkBytes(const uint8_t h[64], BookMeta& out) {
 // those files right now. A reader that cannot tell which shape it is looking
 // at has to either guess or lie, so anything that is not a 3 is ignored and
 // the row stays blank until the book is closed here again.
-const char* const kPlaceFile = "/toybox.pos";
+const char* const kPlaceFile = "/toybox.pos";  // the old name, in the old folder
 
 // How much of that file is worth reading: a version, two numbers, three tabs,
 // the name, a newline, and the NUL. Tied to the field it fills rather than
@@ -82,6 +62,19 @@ const char* const kPlaceFile = "/toybox.pos";
 // for the numbers-only format it was written for, and cut every chapter name
 // at fifteen characters the day names arrived. "Chapter 7: Frie".
 constexpr int PLACE_FILE_MAX = 16 + (int)sizeof(EpubMeta::place);
+
+// A book's name from its file: the extension off, and three dots where a long
+// name had to be cut (d75), so a cut title never ends halfway through a word
+// with nothing to say so.
+void titleFromName(const char* bare, char* out, size_t cap) {
+  const char* dot = strrchr(bare, '.');
+  const size_t len = dot ? (size_t)(dot - bare) : strlen(bare);
+  if (len < cap) {
+    snprintf(out, cap, "%.*s", (int)len, bare);
+    return;
+  }
+  snprintf(out, cap, "%.*s...", (int)(cap - 4), bare);
+}
 
 bool parsePlace(const char* text, int n, EpubMeta& m) {
   int f = 0, start = 0, page = 0, pages = 0;
@@ -152,6 +145,20 @@ Report probe() {
 // rendered and its taps walked without a slot to put a card in.
 bool g_crossRoots = false;
 void hostSetCrossRoots(bool on) { g_crossRoots = on; }
+// More books on the invented card, each served from the same fixture zip:
+// series volumes for the shelf's grouping, downloads from Readest.
+std::vector<std::string> g_extraBooks;
+void hostAddBook(const char* path) {
+  for (const auto& b : g_extraBooks)
+    if (b == path) return;
+  g_extraBooks.push_back(path);
+}
+void hostClearBooks() { g_extraBooks.clear(); }
+bool hostHasBook(const char* path) {
+  for (const auto& b : g_extraBooks)
+    if (b == path) return true;
+  return false;
+}
 
 // The card's own little filesystem, for everything written by path rather
 // than by name: cover art, planted pictures, and whatever else learns to
@@ -243,61 +250,9 @@ void fakePageGrey(uint32_t idx, uint8_t* dst) {
 uint8_t g_fakeBpp = 1;
 }  // namespace
 
-// The invented shelf: two loose books at the top level, and a series folder
-// with enough volumes to need a second page.
-namespace {
-struct FakeBook {
-  const char* dir;
-  const char* file;
-  const char* title;
-  uint32_t pages;
-  bool rtl;
-  uint8_t bpp;
-  bool cover;  // carries a PC-made cover inside the file
-};
-const FakeBook kFakeBooks[] = {
-    {"/books", "walden.tbk", "Walden", 8, false, 1, false},
-    {"/books", "grey-test.tbk", "Grey test card", 3, false, 2, false},
-    // The one with a cover made on a PC: its thumbnail must come from that
-    // rather than from page 0, which is how every other book gets one.
-    {"/books/One Piece", "one-piece-v1.tbk", "One Piece vol 1", 12, true, 1, true},
-    {"/books/One Piece", "one-piece-v2.tbk", "One Piece vol 2", 10, true, 1, false},
-    {"/books/One Piece", "one-piece-v3.tbk", "One Piece vol 3", 11, true, 1, false},
-    {"/books/One Piece", "one-piece-v4.tbk", "One Piece vol 4", 9, true, 1, false},
-    {"/books/One Piece", "one-piece-v5.tbk", "One Piece vol 5", 12, true, 1, false},
-    {"/books/One Piece", "one-piece-v6.tbk", "One Piece vol 6", 10, true, 1, false},
-    {"/books/One Piece", "one-piece-v7.tbk", "One Piece vol 7", 11, true, 1, false},
-    {"/books/One Piece", "one-piece-v8.tbk", "One Piece vol 8", 13, true, 1, false},
-    {"/books/One Piece", "one-piece-v9.tbk", "One Piece vol 9", 12, true, 1, false},
-};
-}  // namespace
-
-int bookList(BookMeta* out, int max, const char* dir) {
-  int n = 0;
-  for (const FakeBook& b : kFakeBooks) {
-    if (n >= max || strcmp(b.dir, dir) != 0) continue;
-    BookMeta m{};
-    snprintf(m.file, sizeof(m.file), "%s/%s", b.dir, b.file);
-    strncpy(m.title, b.title, sizeof(m.title) - 1);
-    m.pages = b.pages;
-    m.rtl = b.rtl;
-    m.bpp = b.bpp;
-    m.cover = b.cover;
-    m.dataOffset = b.cover ? 64 + 48000 : 64;
-    out[n++] = m;
-  }
-  return n;
-}
 
 int shelfFolders(ShelfFolder* out, int max, const char* ext) {
   int n = 0;
-  if (strcasecmp(ext, ".tbk") == 0 && max > 0) {
-    ShelfFolder f{};
-    strncpy(f.name, "One Piece", sizeof(f.name) - 1);
-    for (const FakeBook& b : kFakeBooks)
-      if (strcmp(b.dir, "/books/One Piece") == 0) f.count++;
-    out[n++] = f;
-  }
   if (strcasecmp(ext, ".epub") == 0 && max > 0) {
     ShelfFolder f{};
     strncpy(f.name, "Uketsu", sizeof(f.name) - 1);
@@ -417,129 +372,13 @@ void put32(uint8_t* p, uint32_t v) {
   p[0] = v & 255; p[1] = (v >> 8) & 255; p[2] = (v >> 16) & 255; p[3] = (v >> 24) & 255;
 }
 
-// The pre-rendered artwork the reader is supposed to find: "TBI1", 480x800,
-// 1 = white, exactly what the PC app writes under toybox/. A frame, both
-// diagonals and a blob, so a picture drawn upside down or half a band out
-// looks wrong on the screenshot instead of merely dark.
-uint8_t* g_fakeTbi = nullptr;
-uint32_t fakeTbiBuild() {
-  const int W = 480, H = 800, STRIDE = W / 8;
-  const uint32_t len = 8u + (uint32_t)STRIDE * H;
-  if (g_fakeTbi) return len;
-  g_fakeTbi = (uint8_t*)malloc(len);
-  g_fakeTbi[0] = 'T'; g_fakeTbi[1] = 'B'; g_fakeTbi[2] = 'I'; g_fakeTbi[3] = '1';
-  put16(g_fakeTbi + 4, (uint32_t)W);
-  put16(g_fakeTbi + 6, (uint32_t)H);
-  uint8_t* bits = g_fakeTbi + 8;
-  memset(bits, 0xFF, (size_t)STRIDE * H);  // white
-  auto ink = [&](int x, int y) {
-    if (x < 0 || y < 0 || x >= W || y >= H) return;
-    bits[(size_t)y * STRIDE + (x >> 3)] &= (uint8_t)~(0x80 >> (x & 7));
-  };
-  for (int x = 20; x < W - 20; x++) { ink(x, 20); ink(x, 21); ink(x, H - 22); ink(x, H - 21); }
-  for (int y = 20; y < H - 20; y++) { ink(20, y); ink(21, y); ink(W - 22, y); ink(W - 21, y); }
-  for (int y = 0; y < H; y++) {
-    const int x = 20 + (y * (W - 40)) / H;
-    ink(x, y);
-    ink(W - 1 - x, y);
-  }
-  for (int y = 360; y < 440; y++)
-    for (int x = 200; x < 280; x++) ink(x, y);
-  return len;
-}
-// The same picture again, as the .bmp a converter writes now: 1 bpp, 480x800,
-// bottom-up with a black-then-white palette -- the shape the reader streams
-// straight to the glass. Built from the .tbi's bits so the two entries are the
-// same image, and a guard that measures ink can be pointed at either.
-uint8_t* g_fakeArtBmp = nullptr;
-uint32_t fakeArtBmpBuild() {
-  const int W = 480, H = 800, STRIDE = W / 8;
-  const uint32_t off = 62, len = off + (uint32_t)STRIDE * H;
-  if (g_fakeArtBmp) return len;
-  fakeTbiBuild();
-  g_fakeArtBmp = (uint8_t*)calloc(len, 1);
-  uint8_t* b = g_fakeArtBmp;
-  b[0] = 'B'; b[1] = 'M';
-  b[2] = (uint8_t)len; b[3] = (uint8_t)(len >> 8); b[4] = (uint8_t)(len >> 16);
-  b[10] = (uint8_t)off;
-  b[14] = 40;
-  b[18] = (uint8_t)(W & 255); b[19] = (uint8_t)(W >> 8);
-  b[22] = (uint8_t)(H & 255); b[23] = (uint8_t)(H >> 8);  // positive: bottom-up
-  b[26] = 1; b[28] = 1;                                   // one plane, one bit
-  b[46] = 2;                                              // two colours used
-  b[58] = b[59] = b[60] = 255;                            // 0 = black, 1 = white
-  // The .tbi's picture is very nearly symmetric top to bottom -- a frame, an
-  // X and a centred blob -- so a file read upside down would look identical.
-  // This copy gets a solid mark near the TOP, which is what makes the flip
-  // visible to a guard (and to an eye, on the screenshot).
-  static uint8_t top[(size_t)(480 / 8) * 800];
-  memcpy(top, g_fakeTbi + 8, sizeof(top));
-  for (int y = 60; y < 100; y++)
-    for (int x = 40; x < 120; x++)
-      top[(size_t)y * STRIDE + (x >> 3)] &= (uint8_t)~(0x80 >> (x & 7));
-  for (int r = 0; r < H; r++)  // the file's first row is the picture's last
-    memcpy(b + off + (size_t)r * STRIDE, top + (size_t)(H - 1 - r) * STRIDE, (size_t)STRIDE);
-  return len;
-}
-
-// A stand-in for the original image the book still carries. Nothing decodes
-// it in pass one; it is here so the entry the .tbi shadows actually exists.
-const uint8_t kFakePlatePng[] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-
-// A book that has been through CrossInk's optimizer carries every picture a
-// second time, already rendered for this panel: a .pxc of four grey levels,
-// and a manifest saying which belongs to which image. This is one of each.
-//
-// The level is BRIGHTNESS -- 0 black, 3 white -- which is the thing that was
-// got backwards first time and shipped every picture as its own negative. So
-// the fixture is mostly 3, the way a real page is mostly paper: a renderer
-// that inverts it fills the panel and blows through the ink bound below.
-//
-// 240x400, so it is scaled x2 on the way to the panel and a scaler that got
-// its arithmetic wrong shows up as a picture that is half the page or twice
-// it. All four levels are used -- an ordered dither turns 1 and 2 into
-// patterns, and a renderer that merely thresholded would show two flat blocks
-// instead. The solid mark sits near the top left, so a picture drawn upside
-// down or mirrored is wrong on the screenshot rather than merely dark.
-const char kFakeCrossManifest[] =
-    "{\n \"format\": \"crossink-optimizer\",\n \"version\": 1,\n"
-    " \"target\": { \"device\": \"sticky\", \"width\": 800, \"height\": 480,"
-    " \"grayscaleLevels\": 4 },\n"
-    " \"features\": { \"prebuiltPxc\": true },\n"
-    " \"images\": [\n"
-    "  { \"href\": \"OEBPS/images/missing.png\","
-    " \"pxc\": \"META-INF/crossink/pxc/0123456789abcdef0123.pxc\","
-    " \"width\": 240, \"height\": 400 },\n"
-    "  { \"href\": \"OEBPS/images/nowhere.png\","
-    " \"width\": 10, \"height\": 10 }\n"
-    " ]\n}\n";
-
-uint8_t* g_fakePxc = nullptr;
-uint32_t fakePxcBuild() {
-  const int W = 240, H = 400, STRIDE = (W + 3) / 4;
-  const uint32_t len = 4u + (uint32_t)STRIDE * H;
-  if (g_fakePxc) return len;
-  g_fakePxc = (uint8_t*)malloc(len);
-  put16(g_fakePxc + 0, (uint32_t)W);
-  put16(g_fakePxc + 2, (uint32_t)H);
-  uint8_t* bits = g_fakePxc + 4;
-  memset(bits, 0xFF, (size_t)STRIDE * H);  // 3 is white, which is most of it
-  auto set = [&](int x, int y, uint8_t v) {
-    if (x < 0 || y < 0 || x >= W || y >= H) return;
-    uint8_t& b2 = bits[(size_t)y * STRIDE + (x >> 2)];
-    const int sh = (3 - (x & 3)) * 2;
-    b2 = (uint8_t)((b2 & ~(3 << sh)) | ((v & 3) << sh));
-  };
-  for (int x = 10; x < W - 10; x++) { set(x, 10, 0); set(x, H - 11, 0); }
-  for (int y = 10; y < H - 10; y++) { set(10, y, 0); set(W - 11, y, 0); }
-  for (int y = 40; y < 140; y++)
-    for (int x = 30; x < 210; x++) set(x, y, 2);   // the lighter grey
-  for (int y = 160; y < 260; y++)
-    for (int x = 30; x < 210; x++) set(x, y, 1);   // the darker one
-  for (int y = 20; y < 36; y++)
-    for (int x = 20; x < 60; x++) set(x, y, 0);    // the top-left mark, solid
-  return len;
-}
+// The book's pictures are prepared on the device now (epub_art.h), from the
+// book's own files -- so the fixture carries real ones. plate.png is the
+// portrait cover JPEG again (one page), art2.png a landscape JPEG made for
+// the guards (part 0 turned, then upright slices), and missing.png only a PNG
+// signature: a picture that cannot be decoded, which must become the plate.
+#include "fake_epub_wide.inc"
+const uint8_t kFakeBrokenPng[] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
 
 void buildFakeEpub() {
   if (g_fakeEpub) return;
@@ -550,10 +389,7 @@ void buildFakeEpub() {
     uint16_t method;
     uint32_t lho;
   };
-  const uint32_t tbiLen = fakeTbiBuild();
-  const uint32_t artBmpLen = fakeArtBmpBuild();
-  const uint32_t pxcLen = fakePxcBuild();
-  E ents[14] = {
+  E ents[10] = {
       {"META-INF/container.xml", (const uint8_t*)kFakeContainer, (uint32_t)strlen(kFakeContainer),
        (uint32_t)strlen(kFakeContainer), 0, 0},
       {"OEBPS/content.opf", (const uint8_t*)kFakeOpf, (uint32_t)strlen(kFakeOpf),
@@ -565,26 +401,14 @@ void buildFakeEpub() {
        (uint32_t)strlen(kFakeCh3), 0, 0},
       {"OEBPS/cover.jpg", kFakeCoverJpeg, (uint32_t)sizeof(kFakeCoverJpeg),
        (uint32_t)sizeof(kFakeCoverJpeg), 0, 0},
-      // The illustration, and beside it the picture the device actually draws.
-      // Both stored, which is how the PC app is asked to write the .tbi: the
-      // device seeks straight to the pixels instead of inflating 48 KB.
-      {"OEBPS/images/plate.png", kFakePlatePng, (uint32_t)sizeof(kFakePlatePng),
-       (uint32_t)sizeof(kFakePlatePng), 0, 0},
-      {"toybox/OEBPS/images/plate.tbi", g_fakeTbi, tbiLen, tbiLen, 0, 0},
-      // The second illustration is prepared the new way, as a .bmp, so both
-      // routes into drawImagePage are walked by the guards.
-      {"OEBPS/images/art2.png", kFakePlatePng, (uint32_t)sizeof(kFakePlatePng),
-       (uint32_t)sizeof(kFakePlatePng), 0, 0},
-      {"toybox/OEBPS/images/art2.bmp", g_fakeArtBmp, artBmpLen, artBmpLen, 0, 0},
-      {"OEBPS/images/missing.png", kFakePlatePng, (uint32_t)sizeof(kFakePlatePng),
-       (uint32_t)sizeof(kFakePlatePng), 0, 0},
+      {"OEBPS/images/plate.png", kFakeCoverJpeg, (uint32_t)sizeof(kFakeCoverJpeg),
+       (uint32_t)sizeof(kFakeCoverJpeg), 0, 0},
+      {"OEBPS/images/art2.png", kFakeWideJpeg, (uint32_t)sizeof(kFakeWideJpeg),
+       (uint32_t)sizeof(kFakeWideJpeg), 0, 0},
+      {"OEBPS/images/missing.png", kFakeBrokenPng, (uint32_t)sizeof(kFakeBrokenPng),
+       (uint32_t)sizeof(kFakeBrokenPng), 0, 0},
       {"OEBPS/nav.xhtml", (const uint8_t*)kFakeNav, (uint32_t)strlen(kFakeNav),
        (uint32_t)strlen(kFakeNav), 0, 0},
-      // ...and the same book seen by CrossInk's optimizer: missing.png has no
-      // picture of ours, and this is where the one it left is.
-      {"META-INF/crossink/optimizer-v1.json", (const uint8_t*)kFakeCrossManifest,
-       (uint32_t)strlen(kFakeCrossManifest), (uint32_t)strlen(kFakeCrossManifest), 0, 0},
-      {"META-INF/crossink/pxc/0123456789abcdef0123.pxc", g_fakePxc, pxcLen, pxcLen, 0, 0},
   };
   uint32_t total = 22;
   for (const E& e : ents) total += 30 + 46 + 2 * (uint32_t)strlen(e.name) + e.csize;
@@ -627,24 +451,20 @@ void buildFakeEpub() {
   g_fakeEpubLen = (uint32_t)(p - g_fakeEpub);
 }
 
-// The sidecar store: enough of a filesystem for progress files. The harness
-// reads it back through readFileAt to check what a CrossPoint device would
-// find on the card.
+// The sidecar store: enough of a filesystem for the small files the reader
+// keeps about a book. The harness reads it back through readFileAt.
 struct FakeSide {
   char path[160];
-  // Big enough for the largest thing written beside a book: CrossPoint's
-  // progress.bin is ten bytes, the KOReader sidecar a couple of hundred, and
-  // the bookmarks file 1,670 -- sixteen marks carrying the sentences they
-  // were made from, at the 96-byte labels of TBM3.
-  uint8_t data[2048];
+  // Big enough for the largest thing kept about a book: the position is ten
+  // bytes, the chapter note under a hundred, and the highlights file 10,888
+  // (TBM4: sixty-four highlights with their Readest ids, and the burials).
+  uint8_t data[11264];
   int n = 0;
 };
-// Ten, not six: a book now carries a CrossPoint position, a KOReader sidecar
-// and a bookmarks file, and the harness opens more than one book.
-// Grew with the guards: each book leaves progress.bin twice (both hashes), a
-// KOReader sidecar, a bookmarks file and now the chapter note -- five slots per
-// book that gets read, and the walk reads four.
-FakeSide g_side[24];
+// Each book leaves a position, a chapter note and a bookmarks file, the
+// guards plant old-layout files to watch them move, and the harness opens
+// several books.
+FakeSide g_side[32];
 }  // namespace
 
 // The second invented book exists to exercise long paths: real release
@@ -666,27 +486,38 @@ int epubList(EpubMeta* out, int max, const char* dir) {
   const bool top = strcmp(dir, "/books") == 0;
   const char* files[3] = {"/books/wind.epub", kFakeLongPath, "/books/Uketsu/strange-houses.epub"};
   // The middle title is what the DEVICE would derive -- the bare filename
-  // minus its extension, cut to the 40 bytes the field holds. It used to read
+  // minus its extension, cut to the 60 bytes the field holds, with dots (d75). It used to read
   // "the long-named book", which is short, and a short title is precisely
   // what let a footer that could not fit a long one reach hardware.
-  const char* titles[3] = {"wind", "A Book With The Kind Of Very Long Releas", "Strange Houses"};
+  const char* titles[3] = {"wind", "(from the file name)", "Strange Houses"};
   for (int i = 0; i < 3 && n < max; i++) {
     // The first two sit loose at the top level; the third is inside a series.
     if ((i < 2) != top) continue;
     EpubMeta m{};
     strncpy(m.file, files[i], sizeof(m.file) - 1);
-    strncpy(m.title, titles[i], sizeof(m.title) - 1);
-    char cache[96];
-    epubc::cacheDir(m.file, cache, sizeof(cache));
-    strncat(cache, "/progress.bin", sizeof(cache) - strlen(cache) - 1);
+    if (i == 1) titleFromName(strrchr(files[i], '/') + 1, m.title, sizeof(m.title));
+    else strncpy(m.title, titles[i], sizeof(m.title) - 1);
+    // The book's folder first; the old folders for a book not moved yet.
+    char pos[bstore::PATH_CAP], place[160];
+    bstore::file(m.file, "position.bin", pos, sizeof(pos));
+    bstore::file(m.file, "place.txt", place, sizeof(place));
     m.cont = false;
+    {
+      char syn[bstore::PATH_CAP];
+      bstore::file(m.file, "synced", syn, sizeof(syn));
+      m.synced = hostCardHasPrefix(syn);
+    }
     for (const FakeSide& s : g_side)
-      if (s.n > 0 && strcmp(s.path, cache) == 0) m.cont = true;
+      if (s.n > 0 && strcmp(s.path, pos) == 0) m.cont = true;
+    if (!m.cont) {
+      char cache[96];
+      epubc::cacheDir(m.file, cache, sizeof(cache));
+      snprintf(place, sizeof(place), "%s%s", cache, kPlaceFile);
+      strncat(cache, "/progress.bin", sizeof(cache) - strlen(cache) - 1);
+      for (const FakeSide& s : g_side)
+        if (s.n > 0 && strcmp(s.path, cache) == 0) m.cont = true;
+    }
     if (m.cont) {
-      char place[128];
-      char dir[96];
-      epubc::cacheDir(m.file, dir, sizeof(dir));
-      snprintf(place, sizeof(place), "%s%s", dir, kPlaceFile);
       for (const FakeSide& s : g_side)
         if (s.n > 0 && strcmp(s.path, place) == 0) {
           // Through the same ceiling the card read uses. The device reads this
@@ -700,13 +531,47 @@ int epubList(EpubMeta* out, int max, const char* dir) {
     }
     out[n++] = m;
   }
+  for (const auto& b : g_extraBooks) {
+    if (n >= max) break;
+    char d[128];
+    snprintf(d, sizeof(d), "%s", b.c_str());
+    char* sl = strrchr(d, '/');
+    if (!sl) continue;
+    *sl = 0;
+    if (strcmp(d, dir) != 0) continue;
+    EpubMeta m{};
+    strncpy(m.file, b.c_str(), sizeof(m.file) - 1);
+    const char* bare = sl + 1;
+    titleFromName(bare, m.title, sizeof(m.title));
+    char pos[bstore::PATH_CAP];
+    bstore::file(m.file, "position.bin", pos, sizeof(pos));
+    for (const FakeSide& s : g_side)
+      if (s.n > 0 && strcmp(s.path, pos) == 0) m.cont = true;
+    for (const auto& kv : fakeCard())  // the cont check above sees only g_side
+      if (kv.first == pos) m.cont = true;
+    bstore::file(m.file, "synced", pos, sizeof(pos));
+    m.synced = hostCardHasPrefix(pos);
+    out[n++] = m;
+  }
   return n;
 }
 
+// A real book (a zip) a guard planted with hostPutCardFile is served as
+// itself; every other name -- including a fake download's placeholder bytes --
+// gets the invented fixture zip.
+const std::string* g_plantedEpub = nullptr;
+
 bool epubOpen(const char* path) {
+  auto planted = fakeCard().find(path);
+  if (planted != fakeCard().end() && planted->second.compare(0, 4, "PK\x03\x04") == 0) {
+    g_plantedEpub = &planted->second;
+    g_fakeEpubOpen = true;
+    return true;
+  }
+  g_plantedEpub = nullptr;
   if (strcmp(path, "/books/wind.epub") != 0 && strcmp(path, kFakeLongPath) != 0 &&
       strcmp(path, "/books/Uketsu/strange-houses.epub") != 0 &&
-      strcmp(path, "/Read/novel.epub") != 0)
+      strcmp(path, "/Read/novel.epub") != 0 && !hostHasBook(path))
     return false;
   buildFakeEpub();
   g_fakeEpubOpen = true;
@@ -714,6 +579,13 @@ bool epubOpen(const char* path) {
 }
 
 int epubRead(uint32_t pos, void* dst, uint32_t n) {
+  if (g_fakeEpubOpen && g_plantedEpub) {
+    const uint32_t len = (uint32_t)g_plantedEpub->size();
+    if (pos > len) return -1;
+    const uint32_t take = len - pos < n ? len - pos : n;
+    memcpy(dst, g_plantedEpub->data() + pos, take);
+    return (int)take;
+  }
   if (!g_fakeEpubOpen || pos > g_fakeEpubLen) return -1;
   uint32_t take = g_fakeEpubLen - pos;
   if (n < take) take = n;
@@ -721,7 +593,10 @@ int epubRead(uint32_t pos, void* dst, uint32_t n) {
   return (int)take;
 }
 
-uint32_t epubSize() { return g_fakeEpubOpen ? g_fakeEpubLen : 0; }
+uint32_t epubSize() {
+  if (g_fakeEpubOpen && g_plantedEpub) return (uint32_t)g_plantedEpub->size();
+  return g_fakeEpubOpen ? g_fakeEpubLen : 0;
+}
 
 void epubClose() { g_fakeEpubOpen = false; }
 
@@ -771,63 +646,8 @@ bool writeFileAtomic(const char* path, const void* data, int n) {
   return true;
 }
 
-bool g_fakeCover = false;
-
-bool bookOpen(const char* file) {
-  g_fakeBpp = strstr(file, "grey") ? 2 : 1;
-  g_fakeOpenPages = strstr(file, "walden") ? 8 : (g_fakeBpp == 2 ? 3 : 12);
-  g_fakeCover = strstr(file, "one-piece-v1") != nullptr;
-  return true;
-}
-
-// The invented embedded cover: a bordered plate with a big diagonal cross, so
-// a render makes it obvious at a glance that this is NOT page 0 (a frame, a
-// diagonal, and tally bars).
-bool bookReadCover(uint8_t* dst) {
-  if (!g_fakeCover) return false;
-  memset(dst, 0xFF, 48000);
-  auto setBlack = [&](int x, int y) {
-    if (x < 0 || x >= 480 || y < 0 || y >= 800) return;
-    dst[(size_t)y * 60 + (x >> 3)] &= ~(0x80 >> (x & 7));
-  };
-  for (int t = 0; t < 24; t++) {
-    for (int x = 40; x < 440; x++) { setBlack(x, 100 + t); setBlack(x, 676 + t); }
-    for (int y = 100; y < 700; y++) { setBlack(40 + t, y); setBlack(416 + t, y); }
-  }
-  for (int t = 0; t < 560; t++)
-    for (int w = 0; w < 10; w++) {
-      setBlack(80 + (t * 320) / 560 + w, 120 + t);
-      setBlack(400 - (t * 320) / 560 + w, 120 + t);
-    }
-  return true;
-}
 
 
-
-bool bookReadPage(uint32_t idx, uint8_t* dst) {
-  if (idx >= g_fakeOpenPages) return false;
-  if (g_fakeBpp == 2)
-    fakePageGrey(idx, dst);
-  else
-    fakePage(idx, dst);
-  return true;
-}
-
-bool bookReadPageSlice(uint32_t idx, uint32_t off, uint8_t* dst, uint32_t n) {
-  const uint32_t bytes = 48000u * g_fakeBpp;
-  if (idx >= g_fakeOpenPages || off + n > bytes) return false;
-  // The invented pages are cheap to draw, so the slice is cut from a freshly
-  // drawn one rather than cached -- the point is the seam, not the speed.
-  static uint8_t whole[96000];
-  if (g_fakeBpp == 2)
-    fakePageGrey(idx, whole);
-  else
-    fakePage(idx, whole);
-  memcpy(dst, whole + off, n);
-  return true;
-}
-
-void bookClose() { g_fakeOpenPages = 0; }
 
 // The invented card, for the file-manager harness: a handful of files the
 // phone can list, rename, delete and add to, with the same path rules the
@@ -840,7 +660,7 @@ struct FakeFile {
 };
 FakeFile g_card[16] = {
     {"/books/wind.epub", 19443403, true},
-    {"/books/one-piece-v1.tbk", 640064, true},
+    {"/books/one-piece-v1.epub", 640064, true},
     {"/wallpapers/mountains.tbi", 48008, true},
 };
 bool g_mgrUp = false;
@@ -861,13 +681,14 @@ bool safePath(const char* p) {
   if (!slash || !safeName(slash + 1)) return false;
   const size_t dirLen = (size_t)(slash - p);
   if (dirLen == 0) return true;
-  return (dirLen == 6 && strncmp(p, "/books", 6) == 0) ||
-         (dirLen == 11 && strncmp(p, "/wallpapers", 11) == 0);
+  for (const char* d : kMgrDirs)
+    if (d[1] && strlen(d) == dirLen && strncmp(p, d, dirLen) == 0) return true;
+  return false;
 }
 const char* dirFor(const char* key) {
-  if (strcmp(key, "books") == 0) return "/books";
-  if (strcmp(key, "wallpapers") == 0) return "/wallpapers";
   if (strcmp(key, "root") == 0) return "/";
+  for (const char* d : kMgrDirs)
+    if (d[1] && strcmp(key, d + 1) == 0) return d;
   return nullptr;
 }
 }  // namespace
@@ -885,6 +706,33 @@ void mgrClose() {
 }
 bool mgrHolding() { return g_mgrUp; }
 
+namespace {
+bool inDir(const char* path, const char* dir) {
+  const char* slash = strrchr(path, '/');
+  const size_t dl = slash ? (size_t)(slash - path) : 0;
+  if (!dir[1]) return dl == 0;  // the root
+  return strlen(dir) == dl && strncmp(path, dir, dl) == 0;
+}
+}  // namespace
+int mgrListIn(const char* dir, FileEntry* out, int max) {
+  if (!g_mgrUp) return -1;
+  int n = 0;
+  for (const FakeFile& f : g_card) {
+    if (!f.used || n >= max || !inDir(f.path, dir)) continue;
+    FileEntry e{};
+    strncpy(e.path, f.path, sizeof(e.path) - 1);
+    e.size = f.size;
+    out[n++] = e;
+  }
+  return n;
+}
+int mgrCount(const char* dir) {
+  if (!g_mgrUp) return -1;
+  int n = 0;
+  for (const FakeFile& f : g_card)
+    if (f.used && inDir(f.path, dir)) n++;
+  return n;
+}
 int mgrList(FileEntry* out, int max) {
   if (!g_mgrUp) return -1;
   int n = 0;
@@ -962,6 +810,12 @@ bool mgrWriteClose(bool keep) {
 }
 
 uint32_t mgrFreeMb() { return g_mgrUp ? 121000 : 0; }
+bool mgrExists(const char* path) {
+  if (!g_mgrUp || !safePath(path)) return false;
+  for (const FakeFile& f : g_card)
+    if (f.used && strcmp(f.path, path) == 0) return true;
+  return false;
+}
 
 namespace {
 std::string g_streamPath;
@@ -973,7 +827,7 @@ bool g_streaming = false;
 // guards care that it is OPEN, because that is what decides whether a folder
 // move costs a partial or a full refresh.
 bool g_browseUp = false;
-bool busHeld() { return g_mgrUp || g_fakeEpubOpen || g_fakeOpenPages > 0 || g_browseUp; }
+bool busHeld() { return g_mgrUp || g_fakeEpubOpen || g_browseUp; }
 
 bool browsing() { return g_browseUp; }
 
@@ -1011,6 +865,90 @@ bool streamClose(bool keep) {
   g_streaming = false;
   g_streamBuf.clear();
   return keep;
+}
+
+// Both stores the fake card keeps -- small side files and the card map --
+// because a guard plants into either, and the device has one card.
+static bool moveAny(const char* from, const char* to) {
+  for (FakeSide& s : g_side)
+    if (s.n > 0 && strcmp(s.path, from) == 0) {
+      for (FakeSide& t : g_side)
+        if (t.n > 0 && strcmp(t.path, to) == 0) t.n = 0;
+      fakeCard().erase(to);
+      strncpy(s.path, to, sizeof(s.path) - 1);
+      s.path[sizeof(s.path) - 1] = 0;
+      return true;
+    }
+  auto it = fakeCard().find(from);
+  if (it == fakeCard().end()) return false;
+  std::string data = it->second;
+  fakeCard().erase(it);
+  for (FakeSide& t : g_side)
+    if (t.n > 0 && strcmp(t.path, to) == 0) t.n = 0;
+  fakeCard()[to] = data;
+  return true;
+}
+static bool removeAny(const char* path) {
+  bool gone = fakeCard().erase(path) > 0;
+  for (FakeSide& s : g_side)
+    if (s.n > 0 && strcmp(s.path, path) == 0) s.n = 0, gone = true;
+  return gone;
+}
+bool moveFile(const char* from, const char* to) {
+  if (!busHeld() || !moveAny(from, to)) return false;
+  // A finished download landing as an .epub joins the invented shelf.
+  const size_t n = strlen(to);
+  if (n > 5 && strcasecmp(to + n - 5, ".epub") == 0) hostAddBook(to);
+  return true;
+}
+bool removeFile(const char* path) { return busHeld() && removeAny(path); }
+int readAt(const char* path, uint32_t offset, void* dst, int n) {
+  if (!busHeld() || !path || n < 0) return -1;
+  auto it = fakeCard().find(path);
+  if (it == fakeCard().end()) return -1;
+  const std::string& d = it->second;
+  if (offset >= d.size()) return 0;
+  const size_t k = d.size() - offset < (size_t)n ? d.size() - offset : (size_t)n;
+  memcpy(dst, d.data() + offset, k);
+  return (int)k;
+}
+void readAtClose() {}
+// The guards' back doors: the card as another build left it, with no session.
+bool hostCardMove(const char* from, const char* to) { return moveAny(from, to); }
+bool hostCardRemove(const char* path) { return removeAny(path); }
+int hostCardRemovePrefix(const char* prefix) {
+  const size_t n = strlen(prefix);
+  int gone = 0;
+  for (FakeSide& s : g_side)
+    if (s.n > 0 && strncmp(s.path, prefix, n) == 0) {
+      s.n = 0;
+      gone++;
+    }
+  for (auto it = fakeCard().begin(); it != fakeCard().end();)
+    if (it->first.compare(0, n, prefix) == 0) {
+      it = fakeCard().erase(it);
+      gone++;
+    } else {
+      ++it;
+    }
+  return gone;
+}
+bool hostCardHasPrefix(const char* prefix) {
+  const size_t n = strlen(prefix);
+  for (const auto& kv : fakeCard())
+    if (kv.first.compare(0, n, prefix) == 0) return true;
+  for (const FakeSide& s : g_side)
+    if (s.n > 0 && strncmp(s.path, prefix, n) == 0) return true;
+  return false;
+}
+bool removeDir(const char* path) {
+  if (!busHeld()) return false;
+  const std::string pre = std::string(path) + "/";
+  for (const auto& kv : fakeCard())
+    if (kv.first.compare(0, pre.size(), pre) == 0) return false;
+  for (const FakeSide& s : g_side)
+    if (s.n > 0 && strncmp(s.path, pre.c_str(), pre.size()) == 0) return false;
+  return true;
 }
 int readWhole(const char* path, void* dst, int max) {
   auto it = fakeCard().find(path);
@@ -1401,7 +1339,7 @@ Report probe() {
   r.mounted = true;
   r.sizeMb = SD.cardSize() / (1024ULL * 1024ULL);
 
-  File root = SD.open("/");
+  File root = sdOpenR("/");
   if (root && root.isDirectory()) {
     for (File f = root.openNextFile(); f && r.files < 999; f = root.openNextFile()) r.files++;
   }
@@ -1410,12 +1348,12 @@ Report probe() {
   // the read this has to be fast enough for: a page turn already costs 1.7 s of
   // panel refresh, so anything under a tenth of that disappears into it.
   {
-    File f = root ? SD.open("/") : File();
+    File f = root ? sdOpenR("/") : File();
     (void)f;
   }
   File any;
   {
-    File root2 = SD.open("/");
+    File root2 = sdOpenR("/");
     for (File f = root2.openNextFile(); f; f = root2.openNextFile()) {
       if (!f.isDirectory() && f.size() >= 4096) {
         any = f;
@@ -1506,7 +1444,7 @@ int listTbi(char names[][40], int max) {
   }
   int n = 0;
   for (const char* dir : kDirs) {
-    File d = SD.open(dir);
+    File d = sdOpenR(dir);
     if (!d || !d.isDirectory()) continue;
     for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
       if (f.isDirectory()) continue;
@@ -1536,7 +1474,7 @@ bool takeTbi(const char* name, const char* destPath) {
   for (const char* dir : kDirs) {
     char path[64];
     snprintf(path, sizeof(path), "%s%s%s", dir, dir[1] ? "/" : "", name);
-    File src = SD.open(path, FILE_READ);
+    File src = sdOpenR(path);
     if (!src || src.isDirectory()) continue;
     if (src.size() != tbimg::FILE_SIZE) {
       src.close();
@@ -1569,22 +1507,6 @@ bool takeTbi(const char* name, const char* destPath) {
 }
 
 namespace {
-// The open book: its file handle, and whether the bus is currently claimed.
-// One at a time is all the UI can show, so one is all this holds.
-File g_book;
-bool g_bookBusUp = false;
-uint32_t g_bookPageBytes = 48000;
-// Where page 0 starts, from the header rather than assumed. The field was
-// always in the format and always written as 64; honouring it is what lets a
-// cover sit between the header and the pages.
-uint32_t g_bookDataOffset = 64;
-bool g_bookHasCover = false;
-
-constexpr uint32_t TBK_HEADER = 64;
-constexpr uint32_t TBK_COVER_BYTES = 48000;  // 480x800, 1 bit, like a page
-constexpr uint8_t TBK_FLAG_RTL = 1, TBK_FLAG_COVER = 2;
-
-const char* kBookDirs[2] = {"/books", "/"};
 
 // The shelf's top level is /books itself; anything deeper is one series.
 bool isTopShelf(const char* dir) { return dir && strcmp(dir, "/books") == 0; }
@@ -1594,47 +1516,7 @@ bool hasExt(const char* name, const char* ext) {
   return n > e && strcasecmp(name + n - e, ext) == 0;
 }
 
-bool parseTbkHeader(File& f, BookMeta& out) {
-  uint8_t h[TBK_HEADER];
-  if (f.read(h, sizeof(h)) != sizeof(h)) return false;
-  return parseTbkBytes(h, out);
-}
 }  // namespace
-
-int bookList(BookMeta* out, int max, const char* dir) {
-  // Borrowed when a browsing session (or a reader) already has the card: the
-  // release is what costs a full refresh, so it must not happen mid-shelf.
-  const bool mine = !busHeld();
-  if (mine && !busClaim()) {
-    busRelease();
-    return -1;
-  }
-  int n = 0;
-  // The top level also shows books sitting loose in the card's root, which is
-  // where a card that has never been organised keeps them.
-  const char* dirs[2] = {dir, isTopShelf(dir) ? "/" : nullptr};
-  for (const char* d0 : dirs) {
-    if (!d0) continue;
-    File d = SD.open(d0);
-    if (!d || !d.isDirectory()) continue;
-    for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
-      if (f.isDirectory()) continue;
-      const char* nm = f.name();
-      const size_t len = strlen(nm);
-      if (len < 5 || strcasecmp(nm + len - 4, ".tbk") != 0) continue;
-      BookMeta m{};
-      if (!parseTbkHeader(f, m)) continue;
-      const char* bare = strrchr(nm, '/');
-      bare = bare ? bare + 1 : nm;
-      if (snprintf(m.file, sizeof(m.file), "%s%s%s", d0, d0[1] ? "/" : "", bare) >=
-          (int)sizeof(m.file))
-        continue;
-      out[n++] = m;
-    }
-  }
-  if (mine) busRelease();
-  return n;
-}
 
 // The card's folders under /books, each with how many books of one kind it
 // holds. Counting means opening every folder, which is one directory listing
@@ -1648,7 +1530,7 @@ int shelfFolders(ShelfFolder* out, int max, const char* ext) {
     return -1;
   }
   int n = 0;
-  File shelf = SD.open("/books");
+  File shelf = sdOpenR("/books");
   if (shelf && shelf.isDirectory()) {
     for (File d = shelf.openNextFile(); d && n < max; d = shelf.openNextFile()) {
       if (!d.isDirectory()) continue;
@@ -1659,7 +1541,7 @@ int shelfFolders(ShelfFolder* out, int max, const char* ext) {
       char path[128];
       if (snprintf(path, sizeof(path), "/books/%s", bare) >= (int)sizeof(path)) continue;
       ShelfFolder f{};
-      File inside = SD.open(path);
+      File inside = sdOpenR(path);
       if (inside && inside.isDirectory())
         for (File b = inside.openNextFile(); b; b = inside.openNextFile())
           if (!b.isDirectory() && hasExt(b.name(), ext)) f.count++;
@@ -1677,7 +1559,7 @@ int shelfFolders(ShelfFolder* out, int max, const char* ext) {
     static const char* kRoots[2] = {"/Read", "/epub"};
     for (const char* root : kRoots) {
       if (n >= max) break;
-      File d = SD.open(root);
+      File d = sdOpenR(root);
       if (!d || !d.isDirectory()) continue;
       ShelfFolder f{};
       for (File b = d.openNextFile(); b; b = d.openNextFile())
@@ -1703,7 +1585,7 @@ bool isEpubName(const char* n) {
 // mkdir every parent of `path` ("/a/b/c.bin" -> /a, /a/b). FAT mkdir on an
 // existing directory is a cheap no-op-with-false, so no exists() dance.
 void makeParents(const char* path) {
-  char tmp[128];
+  char tmp[160];
   strncpy(tmp, path, sizeof(tmp) - 1);
   tmp[sizeof(tmp) - 1] = 0;
   for (char* p = tmp + 1; *p; p++) {
@@ -1722,22 +1604,27 @@ namespace {
 // Does a position exist at this path? Only that: what it SAYS is in the
 // sidecar, because a spine index is not a chapter number.
 bool haveProgress(const char* path) {
-  File f = SD.open(path, FILE_READ);
+  File f = sdOpenR(path);
   if (!f || f.isDirectory()) return false;
   const bool any = f.size() > 0;
   f.close();
   return any;
 }
 
-void readPlaceFile(const char* dir, EpubMeta& m) {
-  char p[128];
-  snprintf(p, sizeof(p), "%s%s", dir, kPlaceFile);
-  File f = SD.open(p, FILE_READ);
+void readPlacePath(const char* p, EpubMeta& m) {
+  File f = sdOpenR(p);
   if (!f || f.isDirectory()) return;
   char buf[PLACE_FILE_MAX] = {};
   const int n = f.read((uint8_t*)buf, sizeof(buf) - 1);
   f.close();
   if (n > 0) parsePlace(buf, n, m);
+}
+
+// The old note, in the old FNV folder (a book not opened since v2).
+void readPlaceFile(const char* dir, EpubMeta& m) {
+  char p[128];
+  snprintf(p, sizeof(p), "%s%s", dir, kPlaceFile);
+  readPlacePath(p, m);
 }
 }  // namespace
 
@@ -1753,7 +1640,7 @@ int epubList(EpubMeta* out, int max, const char* dir) {
   const char* dirs[2] = {dir, isTopShelf(dir) ? "/" : nullptr};
   for (const char* d0 : dirs) {
     if (!d0) continue;
-    File d = SD.open(d0);
+    File d = sdOpenR(d0);
     if (!d || !d.isDirectory()) continue;
     for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
       if (f.isDirectory() || !isEpubName(f.name())) continue;
@@ -1765,25 +1652,32 @@ int epubList(EpubMeta* out, int max, const char* dir) {
       // progress directory); leaving the book off the list beats listing a
       // name that only fails when tapped.
       if (need >= (int)sizeof(m.file)) continue;
-      strncpy(m.title, bare, sizeof(m.title) - 1);
-      char* dot = strrchr(m.title, '.');
-      if (dot) *dot = 0;
-      // Whether CrossPoint (or a previous Toybox session) left a position.
-      char cache[96];
-      epubc::cacheDir(m.file, cache, sizeof(cache));
-      strncat(cache, "/progress.bin", sizeof(cache) - strlen(cache) - 1);
-      char dir[96];
-      epubc::cacheDir(m.file, dir, sizeof(dir));
-      m.cont = haveProgress(cache);
-      if (!m.cont) {
-        epubc::cacheDirLegacy(m.file, cache, sizeof(cache));
-        strncat(cache, "/progress.bin", sizeof(cache) - strlen(cache) - 1);
+      titleFromName(bare, m.title, sizeof(m.title));
+      // Whether this book was started: its folder's position, or -- for a
+      // book not opened since v2 moved it there -- one of the old folders.
+      char pos[bstore::PATH_CAP];
+      bstore::file(m.file, "position.bin", pos, sizeof(pos));
+      m.cont = haveProgress(pos);
+      if (m.cont) {
+        bstore::file(m.file, "place.txt", pos, sizeof(pos));
+        readPlacePath(pos, m);
+        // Synced at least once: a one-byte marker the reader leaves after a
+        // sync that reached the server. Only looked for on started books --
+        // a book never opened cannot have synced.
+        bstore::file(m.file, "synced", pos, sizeof(pos));
+        m.synced = haveProgress(pos);
+      } else {
+        char cache[96], dir[96];
+        epubc::cacheDir(m.file, dir, sizeof(dir));
+        snprintf(cache, sizeof(cache), "%s/progress.bin", dir);
         m.cont = haveProgress(cache);
+        if (!m.cont) {
+          epubc::cacheDirLegacy(m.file, cache, sizeof(cache));
+          strncat(cache, "/progress.bin", sizeof(cache) - strlen(cache) - 1);
+          m.cont = haveProgress(cache);
+        }
+        if (m.cont) readPlaceFile(dir, m);
       }
-      // The sidecar always lives in OUR directory, whichever one the position
-      // came from -- a card read on CrossPoint and then here has its position
-      // in one and its chapter note in the other.
-      if (m.cont) readPlaceFile(dir, m);
       out[n++] = m;
     }
   }
@@ -1803,7 +1697,7 @@ bool epubOpen(const char* path) {
     return false;
   }
   g_epubBusUp = !borrowed;
-  g_epub = SD.open(path, FILE_READ);
+  g_epub = sdOpenR(path);
   if (!g_epub || g_epub.isDirectory()) {
     epubClose();
     return false;
@@ -1854,7 +1748,7 @@ const char* baseName(const char* path) {
 // directory, which is a different answer from an empty one and is what lets
 // the walk try one level deeper without guessing.
 int countCpFonts(const char* path) {
-  File dir = SD.open(path);
+  File dir = sdOpenR(path);
   if (!dir || !dir.isDirectory()) {
     if (dir) dir.close();
     return -1;
@@ -1876,7 +1770,7 @@ int fontFamilies(char names[][FONT_NAME_LEN], int max) {
   if (!busHeld()) return -1;
   int n = 0;
   for (const char* root : kFontRoots) {
-    File dir = SD.open(root);
+    File dir = sdOpenR(root);
     if (!dir || !dir.isDirectory()) {
       Serial.printf("fonts: %s not there\n", root);
       if (dir) dir.close();
@@ -1948,7 +1842,7 @@ int fontFiles(const char* family, char names[][FONT_FILE_LEN], int max) {
       snprintf(path, sizeof(path), "%s/%s", root, family);
     else
       snprintf(path, sizeof(path), "%s/%s/%s", root, family, family);
-    File dir = SD.open(path);
+    File dir = sdOpenR(path);
     if (!dir || !dir.isDirectory()) {
       if (dir) dir.close();
       continue;
@@ -1965,7 +1859,7 @@ int fontFiles(const char* family, char names[][FONT_FILE_LEN], int max) {
   // Loose files in a root, named for their family.
   if (n == 0) {
     for (const char* root : kFontRoots) {
-      File dir = SD.open(root);
+      File dir = sdOpenR(root);
       if (!dir || !dir.isDirectory()) {
         if (dir) dir.close();
         continue;
@@ -2014,7 +1908,7 @@ bool fontPath(const char* family, const char* file, char* out, int cap) {
 
 int fileSize(const char* path) {
   if (!busHeld()) return -1;
-  File f = SD.open(path, FILE_READ);
+  File f = sdOpenR(path);
   if (!f) return -1;
   const int n = f.isDirectory() ? -1 : (int)f.size();
   f.close();
@@ -2029,7 +1923,7 @@ int readFileAt(const char* path, void* dst, int max) {
   // returned false and every read returned -1, silently: the owner kept a
   // bookmark, the device beeped, and nothing was ever written.
   if (!busHeld()) return -1;
-  File f = SD.open(path, FILE_READ);
+  File f = sdOpenR(path);
   if (!f || f.isDirectory()) return -1;
   const int n = f.read((uint8_t*)dst, max);
   f.close();
@@ -2047,9 +1941,9 @@ char g_mgrWritePath[128] = "";
 // and "wallpapers" are where the readers and the wallpaper picker look;
 // "root" is the card's top level, for anything else.
 const char* mgrDirFor(const char* key) {
-  if (strcmp(key, "books") == 0) return "/books";
-  if (strcmp(key, "wallpapers") == 0) return "/wallpapers";
   if (strcmp(key, "root") == 0) return "/";
+  for (const char* d : kMgrDirs)
+    if (d[1] && strcmp(key, d + 1) == 0) return d;
   return nullptr;
 }
 
@@ -2074,8 +1968,9 @@ bool mgrSafePath(const char* p) {
   if (!mgrSafeName(slash + 1)) return false;
   const size_t dirLen = (size_t)(slash - p);
   if (dirLen == 0) return true;  // the card's root
-  return (dirLen == 6 && strncmp(p, "/books", 6) == 0) ||
-         (dirLen == 11 && strncmp(p, "/wallpapers", 11) == 0);
+  for (const char* d : kMgrDirs)
+    if (d[1] && strlen(d) == dirLen && strncmp(p, d, dirLen) == 0) return true;
+  return false;
 }
 }  // namespace
 
@@ -2094,7 +1989,7 @@ bool mgrSafePath(const char* p) {
 // The card stays powered while the shelf is up, which is the cost.
 bool g_browseUp = false;
 
-bool busHeld() { return g_epubBusUp || g_bookBusUp || g_mgrUp || g_browseUp; }
+bool busHeld() { return g_epubBusUp || g_mgrUp || g_browseUp; }
 
 bool browsing() { return g_browseUp; }
 
@@ -2143,6 +2038,47 @@ bool streamClose(bool keep) {
   return keep;
 }
 
+bool moveFile(const char* from, const char* to) {
+  if (!busHeld() || !from || !to || from[0] != '/' || to[0] != '/') return false;
+  if (!SD.exists(from)) return false;
+  makeParents(to);
+  if (SD.exists(to)) SD.remove(to);  // FAT rename does not overwrite
+  return SD.rename(from, to);
+}
+
+bool removeFile(const char* path) {
+  if (!busHeld() || !path || path[0] != '/') return false;
+  return SD.exists(path) && SD.remove(path);
+}
+
+namespace {
+File g_rd;
+char g_rdPath[96] = "";
+}  // namespace
+
+int readAt(const char* path, uint32_t offset, void* dst, int n) {
+  if (!busHeld() || !path || path[0] != '/' || n < 0) return -1;
+  if (!g_rd || strcmp(g_rdPath, path) != 0) {
+    if (g_rd) g_rd.close();
+    g_rdPath[0] = 0;
+    g_rd = sdOpenR(path);
+    if (!g_rd || g_rd.isDirectory()) return -1;
+    snprintf(g_rdPath, sizeof(g_rdPath), "%s", path);
+  }
+  if (g_rd.position() != offset && !g_rd.seek(offset)) return -1;
+  return (int)g_rd.read((uint8_t*)dst, (size_t)n);
+}
+
+void readAtClose() {
+  if (g_rd) g_rd.close();
+  g_rdPath[0] = 0;
+}
+
+bool removeDir(const char* path) {
+  if (!busHeld() || !path || path[0] != '/') return false;
+  return SD.exists(path) && SD.rmdir(path);
+}
+
 int readWhole(const char* path, void* dst, int max) {
   // Borrow the bus only if nobody else has it. Claiming costs the card's
   // power-up and a controller reset -- about 150 ms, which disappears into
@@ -2153,7 +2089,7 @@ int readWhole(const char* path, void* dst, int max) {
     return -1;
   }
   int got = -1;
-  File f = SD.open(path, FILE_READ);
+  File f = sdOpenR(path);
   if (f && !f.isDirectory()) {
     got = f.read((uint8_t*)dst, max);
     f.close();
@@ -2169,7 +2105,7 @@ int readSlice(const char* path, uint32_t off, void* dst, int n) {
     return -1;
   }
   int got = -1;
-  File f = SD.open(path, FILE_READ);
+  File f = sdOpenR(path);
   if (f && !f.isDirectory() && f.seek(off)) {
     got = 0;
     while (got < n) {
@@ -2209,7 +2145,7 @@ struct FileReader {
 // go from PSRAM: a 4096-wide 32-bit row is 16 KB, which is nobody's stack
 // and not worth anyone's permanent BSS.
 bool readBmpGrayHeld(const char* path, uint8_t* gray) {
-  File f = SD.open(path, FILE_READ);
+  File f = sdOpenR(path);
   if (!f || f.isDirectory()) return false;
   FileReader r{f};
   bmpg::Header h;
@@ -2265,7 +2201,7 @@ int listJson(char names[][64], int max) {
     return -1;
   }
   int n = 0;
-  File d = SD.open("/recipes");
+  File d = sdOpenR("/recipes");
   if (d && d.isDirectory()) {
     for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
       if (f.isDirectory()) continue;
@@ -2291,7 +2227,7 @@ int listText(const char* dir, char names[][64], int max) {
     return -1;
   }
   int n = 0;
-  File d = SD.open(dir);
+  File d = sdOpenR(dir);
   if (d && d.isDirectory()) {
     for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
       if (f.isDirectory()) continue;
@@ -2325,7 +2261,7 @@ bool sleepArtGray(uint8_t* gray) {
     strcpy(pick, "/sleep.bmp");
   } else {
     for (const char* dir : kSleepDirs) {
-      File d = SD.open(dir);
+      File d = sdOpenR(dir);
       if (!d || !d.isDirectory()) continue;
       int count = 0;
       for (File f = d.openNextFile(); f; f = d.openNextFile())
@@ -2374,28 +2310,50 @@ void mgrClose() {
 
 bool mgrHolding() { return g_mgrUp; }
 
-int mgrList(FileEntry* out, int max) {
-  if (!g_mgrUp) return -1;
-  static const char* kDirs[3] = {"/books", "/wallpapers", "/"};
+// One folder's files (out may be null: then it only counts). Dotfiles and
+// folders are left out -- the CrossPoint cache among them.
+static int mgrWalk(const char* dir, FileEntry* out, int max) {
+  File d = sdOpenR(dir);
+  if (!d || !d.isDirectory()) {
+    if (d) d.close();
+    return 0;
+  }
   int n = 0;
-  for (const char* dir : kDirs) {
-    File d = SD.open(dir);
-    if (!d || !d.isDirectory()) continue;
-    for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
-      if (f.isDirectory()) continue;
-      const char* nm = f.name();
-      const char* bare = strrchr(nm, '/');
-      bare = bare ? bare + 1 : nm;
-      if (bare[0] == '.') continue;  // dotfiles, and the CrossPoint cache
+  for (File f = d.openNextFile(); f && (!out || n < max); f = d.openNextFile()) {
+    if (f.isDirectory()) continue;
+    const char* nm = f.name();
+    const char* bare = strrchr(nm, '/');
+    bare = bare ? bare + 1 : nm;
+    if (bare[0] == '.') continue;
+    if (out) {
       FileEntry e{};
       if (snprintf(e.path, sizeof(e.path), "%s%s%s", dir, dir[1] ? "/" : "", bare) >=
           (int)sizeof(e.path))
         continue;
       e.size = f.size();
-      out[n++] = e;
+      out[n] = e;
     }
+    n++;
   }
+  d.close();
   return n;
+}
+
+int mgrList(FileEntry* out, int max) {
+  if (!g_mgrUp) return -1;
+  int n = 0;
+  for (const char* dir : kMgrDirs) n += mgrWalk(dir, out + n, max - n);
+  return n;
+}
+
+int mgrListIn(const char* dir, FileEntry* out, int max) {
+  if (!g_mgrUp || !mgrDirFor(dir[1] ? dir + 1 : "root")) return -1;
+  return mgrWalk(dir, out, max);
+}
+
+int mgrCount(const char* dir) {
+  if (!g_mgrUp) return -1;
+  return mgrWalk(dir, nullptr, 0);
 }
 
 bool mgrDelete(const char* path) {
@@ -2451,6 +2409,11 @@ bool mgrWriteClose(bool keep) {
   return ok;
 }
 
+bool mgrExists(const char* path) {
+  if (!g_mgrUp || !mgrSafePath(path)) return false;
+  return SD.exists(path);
+}
+
 uint32_t mgrFreeMb() {
   if (!g_mgrUp) return 0;
   const uint64_t total = SD.totalBytes(), used = SD.usedBytes();
@@ -2461,7 +2424,7 @@ uint32_t mgrFreeMb() {
 bool writeFileAtomic(const char* path, const void* data, int n) {
   if (!busHeld()) return false;  // see readFileAt: any session, not the EPUB one
   makeParents(path);
-  char tmp[128];
+  char tmp[160];
   snprintf(tmp, sizeof(tmp), "%s.tmp", path);
   File f = SD.open(tmp, FILE_WRITE);
   if (!f) return false;
@@ -2471,93 +2434,8 @@ bool writeFileAtomic(const char* path, const void* data, int n) {
     SD.remove(tmp);
     return false;
   }
-  SD.remove(path);  // FAT rename does not overwrite
+  if (SD.exists(path)) SD.remove(path);  // FAT rename does not overwrite; exists() keeps it quiet
   return SD.rename(tmp, path);
-}
-
-bool bookOpen(const char* file) {
-  bookClose();
-  const bool borrowed = busHeld();  // see epubOpen: a shelf session lends it
-  if (!borrowed && !busClaim()) {
-    busRelease();
-    return false;
-  }
-  g_bookBusUp = !borrowed;
-  // bookList hands out absolute paths now that books can sit in series
-  // folders, so the first candidate is the name itself; the /books and root
-  // guesses stay for anything still passing a bare name.
-  for (int attempt = 0; attempt < 3; attempt++) {
-    char path[128];
-    if (attempt == 0) {
-      if (file[0] != '/') continue;
-      snprintf(path, sizeof(path), "%s", file);
-    } else {
-      if (file[0] == '/') continue;
-      const char* dir = kBookDirs[attempt - 1];
-      if (snprintf(path, sizeof(path), "%s%s%s", dir, dir[1] ? "/" : "", file) >= (int)sizeof(path))
-        continue;
-    }
-    g_book = SD.open(path, FILE_READ);
-    if (g_book && !g_book.isDirectory()) {
-      BookMeta m{};
-      if (parseTbkHeader(g_book, m)) {
-        g_bookPageBytes = 48000u * m.bpp;
-        g_bookDataOffset = m.dataOffset;
-        g_bookHasCover = m.cover;
-        return true;  // bus stays up: reading now
-      }
-      g_book.close();
-    }
-  }
-  bookClose();
-  return false;
-}
-
-bool bookReadCover(uint8_t* dst) {
-  if (!g_book || !g_bookHasCover) return false;
-  if (!g_book.seek(TBK_HEADER)) return false;
-  uint32_t got = 0;
-  while (got < TBK_COVER_BYTES) {
-    const int n = g_book.read(dst + got, TBK_COVER_BYTES - got);
-    if (n <= 0) break;
-    got += (uint32_t)n;
-  }
-  return got == TBK_COVER_BYTES;
-}
-
-bool bookReadPageSlice(uint32_t idx, uint32_t off, uint8_t* dst, uint32_t n) {
-  if (!g_book || off + n > g_bookPageBytes) return false;
-  if (!g_book.seek((uint64_t)g_bookDataOffset + (uint64_t)idx * g_bookPageBytes + off))
-    return false;
-  uint32_t got = 0;
-  while (got < n) {
-    const int r = g_book.read(dst + got, n - got);
-    if (r <= 0) break;
-    got += (uint32_t)r;
-  }
-  return got == n;
-}
-
-bool bookReadPage(uint32_t idx, uint8_t* dst) {
-  if (!g_book) return false;
-  if (!g_book.seek((uint64_t)g_bookDataOffset + (uint64_t)idx * g_bookPageBytes)) return false;
-  uint32_t got = 0;
-  while (got < g_bookPageBytes) {
-    const int n = g_book.read(dst + got, g_bookPageBytes - got);
-    if (n <= 0) break;
-    got += (uint32_t)n;
-  }
-  return got == g_bookPageBytes;
-}
-
-void bookClose() {
-  g_bookDataOffset = TBK_HEADER;
-  g_bookHasCover = false;
-  if (g_book) g_book.close();
-  if (g_bookBusUp) {
-    busRelease();
-    g_bookBusUp = false;
-  }
 }
 
 #endif
@@ -2604,6 +2482,64 @@ bool takeBmp(const char* name, const char* destPath, int levels) {
 #ifndef TOYBOX_HOST
   free(gray);
   free(packed);
+#endif
+  return ok;
+}
+
+bool thumbByName(const char* name, uint8_t* out, int w, int h) {
+  if (w <= 0 || h <= 0) return false;
+#ifdef TOYBOX_HOST
+  static uint8_t grayBuf[(size_t)bmpg::OUT_W * bmpg::OUT_H];
+  uint8_t* gray = grayBuf;
+#else
+  uint8_t* gray = (uint8_t*)ps_malloc((size_t)bmpg::OUT_W * bmpg::OUT_H);
+  if (!gray) return false;
+#endif
+  bool ok = false;
+  const char* dot = strrchr(name, '.');
+  if (dot && (strcasecmp(dot, ".bmp") == 0)) {
+    ok = readBmpByName(name, gray);
+  } else {
+    // A .tbi: 1 bit a pixel after its header, 1 = white. Read into the grey
+    // buffer's tail, then spread it to one byte a pixel.
+    static const char* kTbiDirs[4] = {"", "/wallpapers", "/sleep", "/.sleep"};
+    uint8_t* raw = gray + (size_t)bmpg::OUT_W * bmpg::OUT_H - tbimg::FILE_SIZE;
+    for (const char* dir : kTbiDirs) {
+      char p[96];
+      snprintf(p, sizeof(p), "%s/%s", dir, name);
+      if (readFileAt(p, raw, tbimg::FILE_SIZE) != (int)tbimg::FILE_SIZE) continue;
+      // Copy the bits out first: spreading them runs over the same bytes.
+      static uint8_t bits[tbimg::BITS];
+      memcpy(bits, raw + tbimg::HEADER, tbimg::BITS);
+      for (int i = 0; i < bmpg::OUT_W * bmpg::OUT_H; i++)
+        gray[i] = (bits[i >> 3] & (0x80 >> (i & 7))) ? 255 : 0;
+      ok = true;
+      break;
+    }
+  }
+  if (ok) {
+    // Box-average each thumbnail pixel, then a 4x4 ordered dither: the greys
+    // read as greys at this size, where a threshold makes a photo a blot.
+    static const uint8_t kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    const int stride = (w + 7) / 8;
+    memset(out, 0, (size_t)stride * h);
+    for (int y = 0; y < h; y++) {
+      const int y0 = y * bmpg::OUT_H / h, y1 = (y + 1) * bmpg::OUT_H / h;
+      for (int x = 0; x < w; x++) {
+        const int x0 = x * bmpg::OUT_W / w, x1 = (x + 1) * bmpg::OUT_W / w;
+        uint32_t sum = 0, n = 0;
+        for (int yy = y0; yy < y1; yy += 2)
+          for (int xx = x0; xx < x1; xx += 2) {
+            sum += gray[yy * bmpg::OUT_W + xx];
+            n++;
+          }
+        const int v = n ? (int)(sum / n) : 255;
+        if (v < kBayer[(y & 3) * 4 + (x & 3)] * 16 + 8) out[y * stride + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+  }
+#ifndef TOYBOX_HOST
+  free(gray);
 #endif
   return ok;
 }
