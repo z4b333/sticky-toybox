@@ -1,8 +1,13 @@
 {
-  "version": "v1.4.4",
-  "commit": "v1.4.4",
-  "date": "01 Sep 2026",
-  "bytes": 4049072,
-  "sha256": "6963e7c943964a2e",
-  "appBytes": 3983536
+  "version": "v2.0.0",
+  "commit": "v2.0.0",
+  "date": "30 Nov 2026",
+  "bytes": 7328992,
+  "sha256": "3c313f1411a42c0c",
+  "appBytes": 2720080,
+  "ota": {
+    "app": { "path": "firmware/toybox-app.bin", "bytes": 2720080, "sha256": "cd2a2990b6b06e88091a829fe8f054ee0581eb2fe07e4f3f02136a0ec4a2ae94" },
+    "base": { "path": "firmware/base_font.tfp", "bytes": 1103072, "sha256": "67c2d6ac0a8892df7fb24505695d1b29f0a18fd3f4428b524356026e2e079657" },
+    "minBattery": 20
+  }
 }
