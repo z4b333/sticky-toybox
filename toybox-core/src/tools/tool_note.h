@@ -82,6 +82,12 @@ inline constexpr TRect DONE_BTN = importui::DONE_BTN;
 // d30 (kit "Notes, list"): two lines a note -- its name, and how far along
 // it is -- so the rows are taller than the card list's.
 inline constexpr int NOTE_ROW_H = 72;
+// d77: the hold menu's three buttons, stacked under the note's name.
+inline constexpr int MENU_BTN_H = 56, MENU_GAP = 12;
+inline constexpr int MENU_EXTRA = 3 * MENU_BTN_H + 2 * MENU_GAP + 8;
+inline TRect menuRect(int bottom, int k) {
+  return TRect{28, bottom - 28 - MENU_EXTRA + 8 + k * (MENU_BTN_H + MENU_GAP), 480 - 56, MENU_BTN_H};
+}
 inline TRect rowRect(int i) { return TRect{LIST_X, LIST_Y + i * NOTE_ROW_H, LIST_W, NOTE_ROW_H - 6}; }
 inline TRect delRect(int i) {
   return TRect{LIST_X + LIST_W - DEL_W - 4, LIST_Y + i * NOTE_ROW_H + 12, DEL_W, NOTE_ROW_H - 30};
@@ -262,6 +268,14 @@ class NoteTool : public ToolApp {
       _gotName[note::NAME_LEN] = 0;
       _got = true;
       _answered = false;
+      _pinnedIt = false;
+      if (_net.lastPin()) {
+        // d77 (owner): "Pin on the Sticky" was ticked on the phone -- pinned
+        // at the last way up, no question on the panel.
+        note::setPinned(_gotName);
+        _pinnedIt = true;
+        _answered = true;
+      }
       host().beep(3);
       host().refresh(true);
     }
@@ -282,11 +296,11 @@ class NoteTool : public ToolApp {
                                     "Type, or dictate with the",
                                     "phone's mic key.",
                                     "",
-                                    "CARD brings in .md and .txt",
-                                    "files from /notes.",
+                                    "CARD reads .md and .txt in /notes.",
                                     "",
                                     "Tap a line to tick or cross it.",
                                     "A dot marks the pinned note.",
+                                    "Hold a note to pin, edit, delete.",
                                 },
                                 false,
                                 6};
@@ -305,6 +319,7 @@ class NoteTool : public ToolApp {
     // No back button here: the only ways out are the two buttons on it, and
     // both leave the panel the right way up again.
     if (_screen == Screen::Orient) return tapOrient(x, y);
+    if (_screen == Screen::List && _menu >= 0) return tapMenu(x, y);  // d77: the menu first
     if (_help && _screen == Screen::List && !host().isBackTap(x, y)) {
       const help::Tap t = help::hit(x, y);
       if (t == help::Tap::None) return;
@@ -342,6 +357,21 @@ class NoteTool : public ToolApp {
 
 #ifdef TOYBOX_HOST
   bool hostNetHome() const { return _net.home(); }
+  // d77: the phone's Send (with or without "Pin on the Sticky"), the hold
+  // menu's buttons, and which note the phone page was asked to open on.
+  void hostPhoneSave(const char* n, int bytes, bool pin) {
+    _net.hostNoAutoNote();
+    _net.fakeResult(n, bytes, pin);
+  }
+  const char* hostEditName() const { return _net.editName(); }
+  TRect hostMenuRect(int k) const { return nui::menuRect(_menuBottom, k); }
+  bool hostMenuUp() const { return _menu >= 0; }
+  void hostRefreshList() { refreshList(); }
+  int hostListIndex(const char* name) const {
+    for (int i = 0; i < _count; i++)
+      if (strcmp(_infos[i].name, name) == 0) return i;
+    return -1;
+  }
   bool hostNetUp() const { return _netOk; }
   // Where the preview harness should aim to hit a given kind of line. The tap
   // bands are laid out from the text metrics, so a harness that hard-codes a y
@@ -402,10 +432,71 @@ class NoteTool : public ToolApp {
     // d18: the how-to panel is the "?" card now; the count stays.
     snprintf(buf, sizeof(buf), "%d notes", _count);
     c.textCentered(c.width() / 2, WRITE_BTN.y + WRITE_BTN.h + 16, buf, TS_SMALL, true);
+    if (_menu >= 0 && _menu < _count) renderMenu(c);
+  }
+
+  // d77 (owner): hold a note in the list for Pin / Edit on phone / Delete.
+  void onHold(int x, int y) override {
+    if (_screen != Screen::List || _help || _menu >= 0) return;
+    for (int i = 0; i < _count; i++)
+      if (nui::rowRect(i).hit(x, y) && !nui::delRect(i).hit(x, y)) {
+        _menu = (int8_t)i;
+        host().beep(1);
+        host().refresh(false);
+        return;
+      }
+  }
+
+  void renderMenu(ToolsCanvas& c) {
+    using namespace nui;
+    c.fade();
+    const bool pinned = note::isPinned(_infos[_menu].name);
+    const int bottom = chrome2::banner(c, c.height() / 2, chrome2::BI_NONE, "NOTE", _infos[_menu].name,
+                                       nullptr, MENU_EXTRA);
+    for (int k = 0; k < 3; k++) {
+      const TRect r = menuRect(bottom, k);
+      static const char* const L[3] = {nullptr, "Edit on phone", "Delete"};
+      c.button(r.x, r.y, r.w, r.h, k == 0 ? (pinned ? "Unpin" : "Pin on the screen") : L[k], k == 0,
+               TS_MED);
+    }
+    _menuBottom = bottom;
+  }
+
+  void tapMenu(int x, int y) {
+    using namespace nui;
+    const int i = _menu;
+    _menu = -1;
+    if (menuRect(_menuBottom, 0).hit(x, y)) {
+      if (note::isPinned(_infos[i].name)) {
+        note::setPinned("");
+        host().beep(1);
+        host().refreshUi();
+        return;
+      }
+      note::setPinned(_infos[i].name);
+      _returnTo = Screen::List;
+      return openOrient();
+    }
+    if (menuRect(_menuBottom, 1).hit(x, y)) {
+      char nm[note::NAME_LEN + 1];
+      strncpy(nm, _infos[i].name, note::NAME_LEN);
+      nm[note::NAME_LEN] = 0;
+      return openPair(nm);
+    }
+    if (menuRect(_menuBottom, 2).hit(x, y)) {
+      note::remove(_infos[i].name);
+      refreshList();
+      host().beep(2);
+      host().refreshUi();
+      return;
+    }
+    host().beep(0);  // anywhere else: the menu goes
+    host().refreshUi();
   }
 
   void tapList(int x, int y) {
     using namespace nui;
+    if (_menu >= 0) return tapMenu(x, y);
     if (host().isHelpTap(x, y)) {
       _help = true;
       host().beep(1);
@@ -632,7 +723,7 @@ class NoteTool : public ToolApp {
     if (EDIT_BTN.hit(x, y)) {
       free(_buf);
       _buf = nullptr;
-      return openPair();
+      return openPair(_name);
     }
     if (SIZE_BTN.hit(x, y)) {
       const TSize next = nmd::g_body == TS_MED    ? TS_LARGE
@@ -683,7 +774,9 @@ class NoteTool : public ToolApp {
   }
 
   // --- pairing -----------------------------------------------------------
-  void openPair() {
+  // d77: edit names the note the phone page opens on ("Edit on phone").
+  void openPair(const char* edit = nullptr) {
+    _net.setEdit(edit);
     _screen = Screen::Pair;
     _altQr = false;
     _got = false;
@@ -736,6 +829,12 @@ class NoteTool : public ToolApp {
     }
     if (_got) return renderPairDone(c);
     if (_net.home()) {
+      if (_net.editName()[0]) {
+        static const importui::Words E{"Scan to edit on your phone",
+                                       {"The note opens on the phone.", "Tap Send - it lands here.",
+                                        "Phone edits replace this copy."}};
+        return importui::draw(c, _net, false, E, nullptr);
+      }
       static const importui::Words W{"Scan to write on your phone",
                                      {"Type or dictate on the phone.", "Tap Send - it lands here.",
                                       "Phone edits replace this copy."}};
@@ -983,6 +1082,8 @@ class NoteTool : public ToolApp {
 
   Screen _screen = Screen::List;
   bool _help = false;
+  int8_t _menu = -1;     // d77: the note held in the list, its menu up
+  int _menuBottom = 0;
   note::Info _infos[note::MAX_NOTES] = {};
   int _count = 0;
 

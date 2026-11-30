@@ -917,23 +917,42 @@ void HubScreen::drawDue(ToolsHost& host, ToolsCanvas& c) {
   _dueItem = (int8_t)first;
   _dueOcc = occ;
   const cal::Item& it = store.items[first];
-  char label[48], sub[24];
-  char at[8] = "";
-  if (!it.allDay) snprintf(at, sizeof(at), "  %02d:%02d", it.hour, it.minute);
-  if (inDays == 0)
-    snprintf(label, sizeof(label), it.allDay ? "TODAY" : "DUE%s", at);
-  else if (inDays == 1)
-    snprintf(label, sizeof(label), "TOMORROW%s", at);
-  else
-    snprintf(label, sizeof(label), "IN %d DAYS%s", inDays, at);
-  if (count > 1) snprintf(sub, sizeof(sub), "1 of %d", count);
+  // d77 (owner): the event's name stays the big line; under it, when, in
+  // words -- "Today at 09:00", "Tomorrow at 18:30", "Thu 13 Aug at 18:30" --
+  // and "1 of 2" goes up to the strip's corner.
+  (void)inDays;
+  static const char* const WD[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  static const char* const MO[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  const int oy = (int)(occ / 10000), om = (int)(occ / 100 % 100), od = (int)(occ % 100);
+  const int32_t diff = cal::dayNum(oy, om, od) - cal::dayNum(y, mo, d);
+  char when[40];
+  if (diff == 0) snprintf(when, sizeof(when), "Today");
+  else if (diff == 1) snprintf(when, sizeof(when), "Tomorrow");
+  else if (diff == -1) snprintf(when, sizeof(when), "Yesterday");
+  else if (om >= 1 && om <= 12)
+    snprintf(when, sizeof(when), "%s %d %s", WD[cal::weekday(oy, om, od)], od, MO[om - 1]);
+  else snprintf(when, sizeof(when), "Today");
+  if (!it.allDay) {
+    const size_t n = strlen(when);
+    snprintf(when + n, sizeof(when) - n, " at %02d:%02d", it.hour, it.minute);
+  }
   host.fadeBehind();
-  const int bottom = chrome2::banner(c, hubui::DUE_CY, chrome2::BI_NONE, label, it.title,
-                                     count > 1 ? sub : nullptr, hubui::DUE_BTN_H + 16);
+  const int extra = hubui::DUE_BTN_H + 16;
+  const int bottom = chrome2::banner(c, hubui::DUE_CY, chrome2::BI_NONE, "CALENDAR", it.title,
+                                     when, extra);
   _dueBottom = bottom;
+  if (count > 1) {
+    // The strip's own top, worked back from its bottom (chrome2::banner).
+    const int lh = c.textHeight(TS_SMALL), th = c.textHeight(TS_LARGE);
+    const int h = 28 + lh + 4 + th + 8 + lh + 28 + extra;
+    char of[16];
+    snprintf(of, sizeof(of), "1 of %d", count);
+    c.text(c.width() - 28 - c.textWidth(of, TS_SMALL), bottom - h + 28, of, TS_SMALL, true);
+  }
   const TRect l = hubui::dueLater(bottom), r = hubui::dueDone(bottom);
-  c.button(l.x, l.y, l.w, l.h, "Remind later", false);
-  c.button(r.x, r.y, r.w, r.h, "Done", true);
+  c.button(l.x, l.y, l.w, l.h, "Remind me later", false);
+  c.button(r.x, r.y, r.w, r.h, "Got it", true);
 }
 
 HubScreen::Tap HubScreen::hit(const ToolsHost& host, int x, int y) const {

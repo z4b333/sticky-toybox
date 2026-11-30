@@ -268,6 +268,8 @@ inline constexpr int CUR_PV_W = 96, CUR_PV_H = 160;        // 480x800 at 1:5
 inline TRect wallPreviewRect() { return TRect{16, CUR_Y, CUR_PV_W, CUR_PV_H}; }
 inline TRect wallRemoveRect() { return TRect{SCREEN_W - 16 - 140, CUR_Y + CUR_PV_H - 48, 140, 48}; }
 // d47 (owner): "Greys on Home" Off / On, beside the preview, left of Remove.
+// d77 (owner): Fit | Fill for a card picture, under its name.
+inline TRect picFitChip(int k) { return TRect{16 + CUR_PV_W + 20 + k * 84, CUR_Y + 40, 84, 40}; }
 inline TRect homeGreyChip(int k) { return TRect{16 + CUR_PV_W + 20 + k * 84, CUR_Y + CUR_PV_H - 48, 84, 48}; }
 inline constexpr int WALL_Y0 = 316, WALL_ROW_H = 56, WALL_ROW_STEP = 62;
 inline TRect wallRect(int i) { return TRect{16, WALL_Y0 + i * WALL_ROW_STEP, SCREEN_W - 32, WALL_ROW_H}; }
@@ -470,6 +472,8 @@ class SettingsScreen {
   void enterWall(ToolsHost& host);
   void renderLockPic(ToolsHost& host, ToolsCanvas& c);
   bool tapLockPic(ToolsHost& host, int x, int y);
+  bool tapPicFit(ToolsHost& host, int x, int y, bool lock);  // d77: Fit | Fill
+  bool _picFitDone = false;  // the chips already repainted in full
   void renderApps(ToolsHost& host, ToolsCanvas& c);
   bool tapApps(ToolsHost& host, int x, int y);
   void renderDash(ToolsHost& host, ToolsCanvas& c);

@@ -62,21 +62,42 @@ background:#fff;image-rendering:pixelated;touch-action:none}
 .name span{padding:12px 10px;background:#F5F1E6;border-left:2px solid #111;font:600 14px/1 ui-monospace,monospace;display:flex;align-items:center}
 #edok{display:none;margin-top:12px;padding:10px 12px;border:2px solid #111;background:#FFD84D;font-size:14px;font-weight:600}
 .two-b{display:flex;gap:10px;margin-top:14px}.two-b button{flex:1}
+/* d77: the quick-add forms */
+#quick textarea,#quick input{width:100%;font-weight:600;font-size:17px;line-height:1.4;font-family:inherit;padding:11px;border:2px solid #111;
+border-radius:0;background:#fff;color:#111;-webkit-appearance:none}
+#quick textarea{min-height:84px;resize:vertical}
+.qd{display:flex;gap:8px;margin-top:8px}.qd input{flex:1;min-width:0}
+#quick button.big{margin-top:8px}
+.qok{display:none;margin-top:8px;padding:8px 10px;border:2px solid #111;background:#FFD84D;font-size:14px;font-weight:600}
 footer{background:#111;color:#F5F1E6;text-align:center;padding:14px;font-size:13px}
 /* The footer stays at the foot of the window on a tall screen. */
 body{min-height:100vh;display:flex;flex-direction:column}
 main{flex:1 0 auto;width:100%}
 @media (min-width:900px){
-main{max-width:1120px;display:grid;grid-template-columns:440px 1fr;grid-template-rows:auto auto 1fr;gap:24px;align-items:start}
+main{max-width:1120px;display:grid;grid-template-columns:440px 1fr;grid-template-rows:auto auto auto 1fr;gap:24px;align-items:start}
 .card{margin:0}
-#add{grid-column:1;grid-row:1}#ed{grid-column:1;grid-row:2}#guide{grid-column:1;grid-row:3}
-#list{grid-column:2;grid-row:1/span 3}
+#quick{grid-column:1;grid-row:1}#add{grid-column:1;grid-row:2}#ed{grid-column:1;grid-row:3}#guide{grid-column:1;grid-row:4}
+#list{grid-column:2;grid-row:1/span 4}
 canvas{max-width:320px}
 }
 </style></head><body>
 <header><div class="logo"><svg width="32" height="32" aria-hidden="true" viewBox="0 0 100 100"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#111"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#111"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#111"/><path d="M12 46H84L78 90H18Z" fill="#111" stroke="#111" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#111" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linecap="square"><path d="M25 58H45M35 58V84"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" stroke-linejoin="round"/></g></svg></div><div><div class="lab">Toybox &middot; SD card</div>
 <h1>Toybox files</h1><div id="free">reading the card&hellip;</div></div></header>
 <main>
+<div class="card" id="quick">
+  <div class="sec"><b>+</b><span class="lab">Quick add</span></div>
+  <div class="row">New note</div>
+  <textarea id="qn" placeholder="Type a note. Its first line is its name."></textarea>
+  <button class="big" id="qnSend">Send</button>
+  <div class="qok" id="qnok"></div>
+  <div class="row" style="margin-top:16px">New event</div>
+  <input id="qt" maxlength="39" placeholder="What" autocomplete="off">
+  <div class="qd"><input type="date" id="qd" aria-label="Date"><input type="time" id="qtm" aria-label="Time"></div>
+  <p class="hint">No time is all day. It pops up on the Sticky&rsquo;s Home when it is due.</p>
+  <button class="big" id="qeAdd">Add</button>
+  <div class="qok" id="qeok"></div>
+</div>
+
 <div class="card" id="add">
   <div class="sec"><b>1</b><span class="lab">Add files</span></div>
   <div class="pickrow">
@@ -360,4 +381,29 @@ $('save').addEventListener('click',async function(){
   if(photos.length){alert(msg);nextPhoto()}else say(msg);
 });
 load();
+
+// d77 (owner): New note / New event. Both go to the Sticky's own memory, not
+// the card, so they work with no card in the slot.
+(function(){
+ function now(){return Date.now()-new Date().getTimezoneOffset()*60000}
+ function ok(id,t){var o=$(id);o.textContent=t;o.style.display='block'}
+ var d=new Date();$('qd').value=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);
+ $('qnSend').onclick=function(){var b=this,v=$('qn').value;if(!v.trim()){$('qn').focus();return}
+  b.disabled=true;fetch('/qnote',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+   body:'data='+encodeURIComponent(v)+'&t='+now()})
+  .then(function(r){return r.text().then(function(t){return [r.ok,t]})})
+  .then(function(a){b.disabled=false;
+   if(a[0]){ok('qnok','Saved as \u201c'+a[1]+'\u201d in Notes.');$('qn').value=''}
+   else ok('qnok','The Sticky has no room for another note.')})
+  .catch(function(){b.disabled=false;ok('qnok','Could not reach the Sticky. Still on the same Wi-Fi?')})};
+ $('qeAdd').onclick=function(){var b=this,t=$('qt').value.trim();if(!t){$('qt').focus();return}
+  if(!$('qd').value){$('qd').focus();return}
+  b.disabled=true;fetch('/qevent',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+   body:'title='+encodeURIComponent(t)+'&date='+$('qd').value+'&time='+$('qtm').value+'&t='+now()})
+  .then(function(r){return r.text()})
+  .then(function(x){b.disabled=false;
+   if(x==='ok'){ok('qeok','Added to the calendar.');$('qt').value='';$('qtm').value=''}
+   else ok('qeok',x==='full'?'The calendar is full. Remove an old event on the Sticky first.':'Check the date and time.')})
+  .catch(function(){b.disabled=false;ok('qeok','Could not reach the Sticky. Still on the same Wi-Fi?')})};
+})();
 </script></body></html>

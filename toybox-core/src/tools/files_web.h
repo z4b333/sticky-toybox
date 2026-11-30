@@ -13,7 +13,11 @@
 // session lets go and the screen catches up. A phone sending six books holds
 // the bus once, not six times.
 #pragma once
+#include <new>
+#include "cal_store.h"
+#include "clock_set.h"
 #include "lock_image.h"
+#include "note_store.h"
 #include "portal.h"
 #include "tiny_fs.h"
 #include "web_gz.h"
@@ -28,8 +32,59 @@ inline constexpr uint32_t IDLE_RELEASE_MS = 2000;
 
 struct Counts {
   uint16_t added = 0, removed = 0, renamed = 0, pictures = 0;
+  uint16_t notes = 0, events = 0;  // d77: the quick-add forms
   uint32_t bytes = 0;  // KB, so a card's worth still fits
 };
+
+// d77 (owner): the two small forms at the top of the phone page. Both land in
+// flash, not on the card, so neither needs the bus. Shared by both builds so
+// the harness runs the same code a phone's request does.
+namespace quick {
+// A note from a text box: named after its first line.
+inline bool note(const char* text, char* nameOut) {
+  char first[note::NAME_LEN + 1];
+  int k = 0;
+  const char* p = text;
+  while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '#') p++;
+  for (; *p && *p != '\n' && *p != '\r' && k < note::NAME_LEN; p++) first[k++] = *p;
+  while (k > 0 && first[k - 1] == ' ') k--;
+  first[k] = 0;
+  note::sanitizeName(k ? first : "quick note", nameOut);
+  if (!nameOut[0]) note::sanitizeName("quick note", nameOut);
+  return note::save(nameOut, text, strlen(text));
+}
+// An event: title, "yyyy-mm-dd", "hh:mm" or "" for all day. Pops up on Home
+// when it is due, as one made on the Sticky does by default. 0 ok, 1 bad
+// input, 2 the calendar is full.
+inline int event(const char* title, const char* date, const char* time) {
+  int y = 0, m = 0, d = 0, hh = 0, mm = 0;
+  if (!title || !title[0] || sscanf(date ? date : "", "%d-%d-%d", &y, &m, &d) != 3 || y < 2000 ||
+      y > 2099 || m < 1 || m > 12 || d < 1 || d > cal::daysIn(y, m))
+    return 1;
+  const bool allDay = !time || !time[0];
+  if (!allDay && (sscanf(time, "%d:%d", &hh, &mm) != 2 || hh < 0 || hh > 23 || mm < 0 || mm > 59))
+    return 1;
+  cal::Item it{};
+  it.year = (uint16_t)y;
+  it.month = (uint8_t)m;
+  it.day = (uint8_t)d;
+  it.hour = (uint8_t)hh;
+  it.minute = (uint8_t)mm;
+  it.allDay = allDay ? 1 : 0;
+  it.popup = 1;
+  strncpy(it.title, title, cal::TITLE - 1);
+  it.title[cal::TITLE - 1] = 0;
+  // 2.9 KB, borrowed for the request: not the web task's stack, and not
+  // BSS held for a form used once in a while.
+  cal::Store* st = (cal::Store*)malloc(sizeof(cal::Store));
+  if (!st) return 2;
+  new (st) cal::Store();
+  cal::load(*st);
+  const int r = !cal::add(*st, it) ? 2 : cal::save(*st) ? 0 : 2;
+  free(st);
+  return r;
+}
+}  // namespace quick
 
 #ifdef TOYBOX_HOST
 
@@ -89,12 +144,26 @@ class FilesServer {
     if (!claim()) return -1;
     return _host->sdMgrList(out, max);
   }
+  bool hostQuickNote(const char* text) {
+    char nm[note::NAME_LEN + 1];
+    if (!quick::note(text, nm)) return false;
+    _counts.notes++;
+    return true;
+  }
+  int hostQuickEvent(const char* t, const char* d, const char* tm) {
+    const int r = quick::event(t, d, tm);
+    if (r == 0) _counts.events++;
+    return r;
+  }
 
   bool holdingBus() const { return _busy; }
   bool dirty() const { return _dirty; }
   void clearDirty() { _dirty = false; }
   const Counts& counts() const { return _counts; }
-  bool touched() const { return _counts.added || _counts.removed || _counts.renamed || _counts.pictures; }
+  bool touched() const {
+    return _counts.added || _counts.removed || _counts.renamed || _counts.pictures || _counts.notes ||
+           _counts.events;
+  }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
@@ -151,6 +220,9 @@ class FilesServer {
     _portal.on("/ls", HTTP_GET, [this] { listFiles(); });
     _portal.on("/rm", HTTP_POST, [this] { removeFile(); });
     _portal.on("/mv", HTTP_POST, [this] { renameFile(); });
+    // d77 (owner): New note / New event, the forms at the top of the page.
+    _portal.on("/qnote", HTTP_POST, [this] { quickNote(); });
+    _portal.on("/qevent", HTTP_POST, [this] { quickEvent(); });
     // Uploads arrive as multipart and are written straight through to the
     // card: a book is megabytes, and this device has kilobytes.
     _portal.server().on(
@@ -187,7 +259,10 @@ class FilesServer {
   bool dirty() const { return _dirty; }
   void clearDirty() { _dirty = false; }
   const Counts& counts() const { return _counts; }
-  bool touched() const { return _counts.added || _counts.removed || _counts.renamed || _counts.pictures; }
+  bool touched() const {
+    return _counts.added || _counts.removed || _counts.renamed || _counts.pictures || _counts.notes ||
+           _counts.events;
+  }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
@@ -207,6 +282,28 @@ class FilesServer {
     if (!_host->sdMgrOpen()) return false;
     _busy = true;
     return true;
+  }
+
+  void quickNote() {
+    WebServer& s = _portal.server();
+    if (s.hasArg("t")) clockset::apply(atoll(s.arg("t").c_str()));
+    const String text = s.arg("data");
+    if (!text.length()) return s.send(400, "text/plain", "empty");
+    char nm[note::NAME_LEN + 1];
+    if (!quick::note(text.c_str(), nm)) return s.send(500, "text/plain", "full");
+    _counts.notes++;
+    if (!_busy) _dirty = true;  // with the card held, its release repaints
+    s.send(200, "text/plain", nm);
+  }
+  void quickEvent() {
+    WebServer& s = _portal.server();
+    if (s.hasArg("t")) clockset::apply(atoll(s.arg("t").c_str()));
+    const int r = quick::event(s.arg("title").c_str(), s.arg("date").c_str(), s.arg("time").c_str());
+    if (r == 0) {
+      _counts.events++;
+      if (!_busy) _dirty = true;
+    }
+    s.send(r == 0 ? 200 : 400, "text/plain", r == 0 ? "ok" : r == 1 ? "bad" : "full");
   }
 
   static void appendEscaped(String& out, const char* s) {

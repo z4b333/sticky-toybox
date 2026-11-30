@@ -21,6 +21,10 @@ namespace bmpg {
 
 inline constexpr int OUT_W = 480, OUT_H = 800;
 
+// d77 (owner): Fit shows the whole picture on white; Fill covers the panel and
+// cuts what hangs over, centred. Set by the caller around one conversion.
+inline bool g_fill = false;
+
 struct Header {
   uint32_t offBits = 0;
   int width = 0, height = 0;  // height already absolute
@@ -119,12 +123,21 @@ bool toGray(R& r, const Header& h, uint8_t* out, uint8_t* rowBuf, uint8_t* greyB
   // the whole panel is noise, and the accumulators below cap at 4x anyway).
   uint32_t sw = (uint32_t)h.width, sh = (uint32_t)h.height;
   uint32_t dw = OUT_W, dh = (uint32_t)((uint64_t)sh * OUT_W / sw);
-  if (dh > OUT_H) {
+  if (g_fill ? dh < OUT_H : dh > OUT_H) {
     dh = OUT_H;
     dw = (uint32_t)((uint64_t)sw * OUT_H / sh);
   }
-  if (dw > 4 * sw) dw = 4 * sw;
-  if (dh > 4 * sh) dh = 4 * sh;
+  // The 4x cap keeps the shape: both sides shrink together.
+  if (dw > 4 * sw) {
+    dh = (uint32_t)((uint64_t)dh * 4 * sw / dw);
+    dw = 4 * sw;
+  }
+  if (dh > 4 * sh) {
+    dw = (uint32_t)((uint64_t)dw * 4 * sh / dh);
+    dh = 4 * sh;
+  }
+  if (dw < 1) dw = 1;
+  if (dh < 1) dh = 1;
   const int x0 = (OUT_W - (int)dw) / 2, y0 = (OUT_H - (int)dh) / 2;
   memset(out, 0xFF, (size_t)OUT_W * OUT_H);
 
@@ -136,6 +149,13 @@ bool toGray(R& r, const Header& h, uint8_t* out, uint8_t* rowBuf, uint8_t* greyB
   static uint32_t sum[OUT_W];
   static uint16_t cnt[OUT_W];
   int curDy = -1;
+  // One output row from the accumulators; rows above or below the panel
+  // (Fill's overhang) are cut.
+  auto flushRow = [&](int oy) {
+    if (oy < 0 || oy >= OUT_H) return;
+    for (int x = 0; x < OUT_W; x++)
+      if (cnt[x]) out[(size_t)oy * OUT_W + x] = (uint8_t)(sum[x] / cnt[x]);
+  };
 
   if (!r.seek(h.offBits)) return false;
   for (uint32_t sy = 0; sy < sh; sy++) {
@@ -147,11 +167,9 @@ bool toGray(R& r, const Header& h, uint8_t* out, uint8_t* rowBuf, uint8_t* greyB
     if (dy != curDy) {
       // Bottom-up files visit destination rows in reverse but still one at a
       // time; flush whichever row was being built.
-      if (curDy >= 0)
-        for (uint32_t x = 0; x < dw; x++)
-          if (cnt[x]) out[(size_t)(y0 + curDy) * OUT_W + x0 + x] = (uint8_t)(sum[x] / cnt[x]);
-      memset(sum, 0, sizeof(uint32_t) * dw);
-      memset(cnt, 0, sizeof(uint16_t) * dw);
+      if (curDy >= 0) flushRow(y0 + curDy);
+      memset(sum, 0, sizeof(sum));
+      memset(cnt, 0, sizeof(cnt));
       curDy = dy;
     }
     for (uint32_t sx = 0; sx < sw; sx++) {
@@ -163,19 +181,17 @@ bool toGray(R& r, const Header& h, uint8_t* out, uint8_t* rowBuf, uint8_t* greyB
       uint32_t dx1 = (uint32_t)((uint64_t)(sx + 1) * dw / sw);
       if (dx1 <= dx0) dx1 = dx0 + 1;
       for (uint32_t dx = dx0; dx < dx1 && dx < dw; dx++) {
-        sum[dx] += greyBuf[sx];
-        cnt[dx]++;
+        const int ox = x0 + (int)dx;  // Fill: columns past the panel are cut
+        if (ox < 0 || ox >= OUT_W) continue;
+        sum[ox] += greyBuf[sx];
+        cnt[ox]++;
       }
     }
     // Upscale: a source row may cover several destination rows; replicate.
     const int dyEnd = (int)((uint64_t)(syOut + 1) * dh / sh);
-    for (int d = dy + 1; d < dyEnd && d < (int)dh; d++)
-      for (uint32_t x = 0; x < dw; x++)
-        if (cnt[x]) out[(size_t)(y0 + d) * OUT_W + x0 + x] = (uint8_t)(sum[x] / cnt[x]);
+    for (int d = dy + 1; d < dyEnd && d < (int)dh; d++) flushRow(y0 + d);
   }
-  if (curDy >= 0)
-    for (uint32_t x = 0; x < dw; x++)
-      if (cnt[x]) out[(size_t)(y0 + curDy) * OUT_W + x0 + x] = (uint8_t)(sum[x] / cnt[x]);
+  if (curDy >= 0) flushRow(y0 + curDy);
   return true;
 }
 

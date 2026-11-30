@@ -19,6 +19,13 @@
 // Two pictures share one format and one loader: the lock screen's and the home
 // screen's wallpaper. They differ only in path, so everything below takes the
 // path and the two namespaces at the bottom are just names for the two files.
+// d77 (owner): how a card picture meets the panel's shape -- Fit (whole
+// picture, white edges) or Fill (covers the panel, edges cut). The Settings
+// page sets it around one take; the host's converter reads it.
+namespace picfit {
+inline bool fill = false;
+}
+
 namespace tbimg {
 
 inline constexpr uint32_t MAGIC = 0x31494254;  // 'TBI1', little endian

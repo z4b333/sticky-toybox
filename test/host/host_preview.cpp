@@ -3897,6 +3897,45 @@ int main() {
       printf("FILES FAIL: the card was never handed back\n");
       abort();
     }
+    // d77 (owner): the phone page's New note and New event.
+    {
+      if (!fs.hostQuickNote("Call Sam\nabout the boiler") ) {
+        printf("QUICK FAIL: the quick note did not save\n");
+        abort();
+      }
+      String qb;
+      if (!note::load("Call Sam", qb) || !strstr(qb.c_str(), "boiler")) {
+        printf("QUICK FAIL: the quick note is not named by its first line\n");
+        abort();
+      }
+      static cal::Store before;
+      cal::load(before);
+      if (fs.hostQuickEvent("Dentist", "2026-08-13", "18:30") != 0 ||
+          fs.hostQuickEvent("Bins out", "2026-08-14", "") != 0 ||
+          fs.hostQuickEvent("", "2026-08-14", "") != 1 || fs.hostQuickEvent("X", "2026-02-30", "") != 1 ||
+          fs.hostQuickEvent("X", "2026-08-14", "25:00") != 1) {
+        printf("QUICK FAIL: events took or refused the wrong things\n");
+        abort();
+      }
+      static cal::Store after;
+      cal::load(after);
+      bool timed = false, allDay = false;
+      for (int i = 0; i < after.n; i++) {
+        const cal::Item& it = after.items[i];
+        if (!strcmp(it.title, "Dentist") && it.day == 13 && it.hour == 18 && it.minute == 30 && !it.allDay && it.popup)
+          timed = true;
+        if (!strcmp(it.title, "Bins out") && it.allDay && it.popup) allDay = true;
+      }
+      if (after.n != before.n + 2 || !timed || !allDay) {
+        printf("QUICK FAIL: the calendar has %d (was %d), timed %d all-day %d\n", after.n, before.n,
+               timed, allDay);
+        abort();
+      }
+      // Leave the calendar and notes as they were for the screens after.
+      cal::save(before);
+      note::remove("Call Sam");
+      printf("quick add ok (note named by its first line, events timed and all day, bad ones refused)\n");
+    }
     g_dumpEnabled = true;
     setScreen("settings_files_done");
     stickyHost.refresh(true);
@@ -7443,6 +7482,47 @@ int main() {
     }
     printf("bmp parse ok (palettes, row orders, depths, dither)\n");
 
+    // d77 (owner): Fit | Fill. A 400x200 card, black left half, white right:
+    // Fit letterboxes it (white above and below, black at the left middle);
+    // Fill covers the panel (black at the top-left too, white at the right),
+    // cut at the sides. Off the wallpaper folders, so no list changes.
+    {
+      static uint8_t bmp[14 + 40 + 1024 + 400 * 200];
+      const int W = 400, H = 200;
+      const uint32_t off = 14 + 40 + 1024, total = off + (uint32_t)W * H;
+      memset(bmp, 0, sizeof(bmp));
+      bmp[0] = 'B'; bmp[1] = 'M';
+      bmp[2] = (uint8_t)total; bmp[3] = (uint8_t)(total >> 8); bmp[4] = (uint8_t)(total >> 16);
+      bmp[10] = (uint8_t)off; bmp[11] = (uint8_t)(off >> 8);
+      bmp[14] = 40;
+      bmp[18] = (uint8_t)(W & 255); bmp[19] = (uint8_t)(W >> 8);
+      bmp[22] = (uint8_t)(H & 255); bmp[23] = (uint8_t)(H >> 8);
+      bmp[26] = 1; bmp[28] = 8;
+      for (int i = 0; i < 256; i++) bmp[54 + i * 4 + 0] = bmp[54 + i * 4 + 1] = bmp[54 + i * 4 + 2] = (uint8_t)i;
+      for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) bmp[off + (uint32_t)y * W + x] = x < W / 2 ? 0 : 255;
+      sdcard::hostPutCardFile("/fitfill/wide.bmp", bmp, (int)total);
+      bmpg::g_fill = false;
+      if (!sdcard::readBmpGray("/fitfill/wide.bmp", gray) || gray[50 * 480 + 100] != 255 ||
+          gray[400 * 480 + 100] > 10 || gray[400 * 480 + 380] < 245) {
+        printf("FITFILL FAIL: Fit did not letterbox (%d %d %d)\n", gray[50 * 480 + 100],
+               gray[400 * 480 + 100], gray[400 * 480 + 380]);
+        abort();
+      }
+      bmpg::g_fill = true;
+      const bool okF = sdcard::readBmpGray("/fitfill/wide.bmp", gray);
+      bmpg::g_fill = false;
+      // Scaled 4x to 1600x800, centred: columns 0..239 black, 240..479 white.
+      if (!okF || gray[10 * 480 + 100] > 10 || gray[790 * 480 + 100] > 10 ||
+          gray[10 * 480 + 380] < 245 || gray[400 * 480 + 230] > 10 || gray[400 * 480 + 250] < 245) {
+        printf("FITFILL FAIL: Fill did not cover the panel (%d %d %d %d %d)\n", gray[10 * 480 + 100],
+               gray[790 * 480 + 100], gray[10 * 480 + 380], gray[400 * 480 + 230],
+               gray[400 * 480 + 250]);
+        abort();
+      }
+      printf("fit / fill ok (letterbox, cover and centre cut)\n");
+    }
+
     // --- and the ways a .bmp gets used ---------------------------------------
     // The wallpaper list offers it; taking it as wallpaper makes the 1-bit
     // .tbi; taking it as the lock picture makes the 2bpp grey file -- and
@@ -7633,6 +7713,37 @@ int main() {
       printf("PAGING FAIL: back on page 1, row 0 chose '%s' not '%s'\n", src, names[0]);
       abort();
     }
+    // d77: the wallpaper page's Fit | Fill, on photo.bmp (which has greys).
+    {
+      tapRect(setui::wallThumbRect(0));
+      bool found = false;
+      for (int i = 0; i < n && !found; i++)
+        if (strcmp(names[i], "photo.bmp") == 0) {
+          found = true;  // to photo.bmp's page, and choose it
+          toybox.goHub();
+          toybox.openSettings();
+          tapAct(setui::ACT_WALL);
+          for (int pg = 0; pg < i / setui::WALL_PER; pg++) tapRect(setui::wallPagerNext(false));
+          tapRect(setui::wallThumbRect(i % setui::WALL_PER));
+        }
+      stickyHost.prefs().getString("wp_src", src, sizeof(src));
+      if (found && strcmp(src, "photo.bmp") == 0) {
+        tapRect(setui::picFitChip(1));
+        if (!stickyHost.prefs().getBool("wp_fill", false) || !wallimg::have()) {
+          printf("FITFILL FAIL: wallpaper Fill did not stick\n");
+          abort();
+        }
+        g_dumpEnabled = true;
+        setScreen("settings_wallpaper_fill");
+        stickyHost.refresh(true);
+        g_dumpEnabled = false;
+        tapRect(setui::picFitChip(0));
+        stickyHost.prefs().remove("wp_fill");
+      } else {
+        printf("FITFILL FAIL: could not choose photo.bmp (%s)\n", src);
+        abort();
+      }
+    }
     // Clean up: later guards expect no wallpaper set.
     wallimg::remove();
     stickyHost.prefs().remove("wp_src");
@@ -7658,6 +7769,26 @@ int main() {
       setScreen("settings_lock_grid_set");
       stickyHost.refresh(true);
       g_dumpEnabled = false;
+      // d77: Fit | Fill on a card .bmp converts it again and remembers.
+      {
+        const bool bmpSrc = strlen(src) > 4 && strcasecmp(src + strlen(src) - 4, ".bmp") == 0;
+        if (bmpSrc) {
+          tapRect(setui::picFitChip(1));
+          if (!stickyHost.prefs().getBool("lk_fill", false) || !lockimg::have()) {
+            printf("FITFILL FAIL: lock page Fill did not stick\n");
+            abort();
+          }
+          g_dumpEnabled = true;
+          setScreen("settings_lock_fill");
+          stickyHost.refresh(true);
+          g_dumpEnabled = false;
+          tapRect(setui::picFitChip(0));
+          if (stickyHost.prefs().getBool("lk_fill", true)) {
+            printf("FITFILL FAIL: lock page Fit did not stick\n");
+            abort();
+          }
+        }
+      }
       lockimg::remove();
       stickyHost.prefs().remove("lk_src");
     }
@@ -12029,6 +12160,81 @@ int main() {
   setScreen("tool_note_list_pinned");
   g_dumpEnabled = true;
   stickyHost.refresh(false);
+
+  // d77 (owner): hold a note in the list -- Pin / Edit on phone / Delete --
+  // and the phone's "Pin on the Sticky" tick.
+  {
+    if (!toybox.hostActive() || strstr(toybox.activeTitle(), "NOTES") == nullptr) {
+      g_dumpEnabled = false;
+      toybox.goHub();
+      toybox.open(false, 6);
+      g_dumpEnabled = true;
+    }
+    NoteTool* n2 = static_cast<NoteTool*>(toybox.hostActive());
+    note::save("scratch", "# Scratch\n", 10);
+    n2->hostRefreshList();
+    auto holdRow = [&](const char* name) {
+      const int i = n2->hostListIndex(name);
+      if (i < 0) {
+        printf("NOTEMENU FAIL: %s is not in the list\n", name);
+        abort();
+      }
+      const TRect r = nui::rowRect(i);
+      toybox.onHold(r.x + 60, r.y + r.h / 2);
+      if (!n2->hostMenuUp()) {
+        printf("NOTEMENU FAIL: holding %s raised no menu\n", name);
+        abort();
+      }
+    };
+    setScreen("tool_note_hold_menu");
+    holdRow("house");
+    g_dumpEnabled = false;
+    // Edit on phone: the pairing screen, the page asked to open on "house".
+    setScreen("tool_note_edit_phone");
+    g_dumpEnabled = true;
+    tapRect(n2->hostMenuRect(1));
+    if (strcmp(n2->hostEditName(), "house") != 0) {
+      printf("NOTEMENU FAIL: Edit on phone named '%s'\n", n2->hostEditName());
+      abort();
+    }
+    // The phone sends with Pin on the Sticky ticked: pinned, no question.
+    setScreen("tool_note_phone_pinned");
+    n2->hostPhoneSave("house", 40, true);
+    toybox.tick();
+    if (!note::isPinned("house")) {
+      printf("NOTEMENU FAIL: Pin on the Sticky did not pin\n");
+      abort();
+    }
+    g_dumpEnabled = false;
+    tapRect(nui::DONE_BTN);
+    // Hold it again: the first button is Unpin now.
+    setScreen("tool_note_hold_menu_pinned");
+    g_dumpEnabled = true;
+    holdRow("house");
+    g_dumpEnabled = false;
+    tapRect(n2->hostMenuRect(0));
+    if (note::isPinned("house")) {
+      printf("NOTEMENU FAIL: Unpin from the menu did not unpin\n");
+      abort();
+    }
+    // A tap off the buttons only closes the menu.
+    holdRow("scratch");
+    toybox.onTap(240, 20);
+    if (n2->hostMenuUp() || n2->hostListIndex("scratch") < 0) {
+      printf("NOTEMENU FAIL: a tap off the menu did more than close it\n");
+      abort();
+    }
+    holdRow("scratch");
+    tapRect(n2->hostMenuRect(2));
+    String gone;
+    if (note::load("scratch", gone) || n2->hostListIndex("scratch") >= 0) {
+      printf("NOTEMENU FAIL: Delete from the menu left the note\n");
+      abort();
+    }
+    note::setPinned("shopping");  // as the screens after this expect
+    g_dumpEnabled = true;
+    printf("note hold menu ok (edit on phone, phone pin, unpin, close, delete)\n");
+  }
 
 
   // Tools are heap-allocated on select and freed on release, so open/close every

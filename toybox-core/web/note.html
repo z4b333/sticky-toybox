@@ -27,8 +27,17 @@ font-weight:600;font-size:16px;font-family:inherit;background:#fff;color:#111;-w
 .bar button{flex:0 0 auto;padding:8px 11px;background:#fff;color:#111;border:2px solid #111;
 font-weight:700;font-size:13px;font-family:inherit;cursor:pointer}
 .bar button:active{background:#111;color:#fff}
-textarea{width:100%;min-height:230px;padding:12px;border:2px solid #111;border-radius:0;color:#111;
-font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;line-height:24px;background:#fff}
+textarea{width:100%;min-height:260px;padding:12px;border:2px solid #111;border-radius:0;color:#111;
+font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:20px;line-height:1.5;background:#fff}
+.sz{display:flex;gap:6px;margin-left:auto}
+.sz button{padding:6px 10px;background:#fff;color:#111;border:2px solid #111;font-weight:800;font-size:14px;
+font-family:inherit;cursor:pointer;min-width:44px}
+.sz button:active{background:#111;color:#fff}
+.go{display:flex;gap:10px;align-items:stretch;margin-top:14px}
+.go button.send{margin-top:0;flex:1}
+.pin{display:flex;align-items:center;gap:8px;padding:0 12px;border:2px solid #111;background:#fff;
+font-weight:700;font-size:15px;cursor:pointer;flex:none}
+.pin input{width:22px;height:22px;margin:0;accent-color:#111}
 button.send{width:100%;padding:16px;margin-top:14px;border:2px solid #111;background:#111;color:#fff;
 font-weight:700;font-size:17px;font-family:inherit;cursor:pointer;box-shadow:4px 4px 0 #FFD84D}
 button.send:active{transform:translate(2px,2px)}
@@ -73,7 +82,9 @@ main>.card:nth-child(2){grid-row:span 2}
 <h1>Notes on your Toybox</h1></div></header>
 <main>
 <div class="card">
-  <div class="sec"><b>1</b><span class="lab">Write</span></div>
+  <div class="sec"><b>1</b><span class="lab">Write</span>
+  <div class="sz"><button type="button" id="aminus" aria-label="Smaller text">A&minus;</button>
+  <button type="button" id="aplus" aria-label="Bigger text">A+</button></div></div>
   <div class="row">
   <select id="pick"><option value="">+ new note</option></select>
   <input type="text" id="name" maxlength="24" placeholder="note name" value="my note">
@@ -92,7 +103,8 @@ main>.card:nth-child(2){grid-row:span 2}
   <div class="cnt" id="cnt"></div>
   <p class="hint">Tap the microphone on your phone keyboard to dictate. Put the cursor on a
   line and tap a button above to format it.</p>
-  <button class="send" id="send">Send to device</button>
+  <div class="go"><button class="send" id="send">Send to the Sticky</button>
+  <label class="pin"><input type="checkbox" id="pin">Pin on the Sticky</label></div>
   <div class="ok" id="ok"></div>
 </div>
 
@@ -176,6 +188,14 @@ sideB.addEventListener('click',function(){turn(false)});
 uprB.addEventListener('click',function(){turn(true)});
 upd();
 
+// d77 (owner): the text size is the phone's own, remembered on the phone.
+var FS=20;try{FS=parseInt(localStorage.getItem('tb_note_fs'),10)||20}catch(e){}
+function setFs(n){FS=Math.max(14,Math.min(32,n));t.style.fontSize=FS+'px';
+ try{localStorage.setItem('tb_note_fs',FS)}catch(e){}}
+setFs(FS);
+document.getElementById('aminus').addEventListener('click',function(){setFs(FS-2)});
+document.getElementById('aplus').addEventListener('click',function(){setFs(FS+2)});
+
 // Toolbar: line prefixes toggle on every selected line; Bold wraps the selection.
 function eachLine(fn){
  var v=t.value,s=t.selectionStart,e=t.selectionEnd;
@@ -206,6 +226,9 @@ Array.prototype.forEach.call(document.querySelectorAll('.bar button'),function(b
 // Load the note list so an existing note can be edited rather than replaced.
 fetch('/notes').then(function(r){return r.json()}).then(function(a){
  a.forEach(function(n){var o=document.createElement('option');o.value=n;o.textContent=n;pick.appendChild(o)});
+ // d77: "Edit on phone" on the Sticky names the note to open on.
+ return fetch('/edit').then(function(r){return r.ok?r.text():''}).then(function(n){
+  if(n&&a.indexOf(n)>=0){pick.value=n;pick.dispatchEvent(new Event('change'))}});
 }).catch(function(){});
 pick.addEventListener('change',function(){
  var n=pick.value;ok.style.display='none';
@@ -218,16 +241,19 @@ pick.addEventListener('change',function(){
 document.getElementById('send').addEventListener('click',function(){
  var b=this;b.disabled=true;b.textContent='Sending...';
  var body='name='+encodeURIComponent(nameI.value||'note')+'&data='+encodeURIComponent(t.value)
-   +'&t='+(Date.now()-new Date().getTimezoneOffset()*60000);
+   +'&t='+(Date.now()-new Date().getTimezoneOffset()*60000)
+   +(document.getElementById('pin').checked?'&pin=1':'');
  fetch('/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
-  .then(function(){b.disabled=false;b.textContent='Send to device';
-   ok.textContent='Saved. It is on the screen now — keep editing and send again any time.';
+  .then(function(){b.disabled=false;b.textContent='Send to the Sticky';
+   ok.textContent=document.getElementById('pin').checked
+    ?'Saved and pinned. It stays on the Sticky\u2019s screen while it sleeps.'
+    :'Saved. It is on the screen now \u2014 keep editing and send again any time.';
    ok.style.display='block';
    if(!Array.prototype.some.call(pick.options,function(o){return o.value===nameI.value})){
     var o=document.createElement('option');o.value=o.textContent=nameI.value;pick.appendChild(o)}
    pick.value=nameI.value;})
-  .catch(function(){b.disabled=false;b.textContent='Send to device';
-   ok.textContent='Could not reach the device. Still connected to its wifi?';ok.style.display='block'});
+  .catch(function(){b.disabled=false;b.textContent='Send to the Sticky';
+   ok.textContent='Could not reach the Sticky. Still on the same Wi-Fi?';ok.style.display='block'});
 });
 upd();
 </script></body></html>

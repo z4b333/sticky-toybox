@@ -39,14 +39,21 @@ class NoteServer {
   const char* url() const { return _portal.url(); }
   String wifiPayload() const { return _portal.wifiPayload(); }
   bool hasClient() const { return _portal.hasClient(); }
-  void fakeResult(const char* n, int b) {
+  void fakeResult(const char* n, int b, bool pin = false) {
     strncpy(_last, n, note::NAME_LEN);
     _bytes = b;
+    _pin = pin;
     _received = true;
   }
+  bool lastPin() const { return _pin; }
+  void setEdit(const char* n) { strncpy(_edit, n ? n : "", note::NAME_LEN); _edit[note::NAME_LEN] = 0; }
+  const char* editName() const { return _edit; }
+  void hostNoAutoNote() { _ticks = -1000000; }
 
  private:
   portal::Portal _portal;
+  bool _pin = false;
+  char _edit[note::NAME_LEN + 1] = {};
   bool _received = false;
   int _bytes = 0, _ticks = 0;
   char _last[note::NAME_LEN + 1] = {};
@@ -84,6 +91,9 @@ class NoteServer {
     _portal.on("/notes", HTTP_GET, [this] { listNotes(); });
     _portal.on("/note", HTTP_GET, [this] { getNote(); });
     _portal.on("/save", HTTP_POST, [this] { saveNote(); });
+    // d77 (owner): "Edit on phone" from the Sticky's list -- the page opens
+    // with that note already chosen.
+    _portal.on("/edit", HTTP_GET, [this] { _portal.server().send(200, "text/plain", _edit); });
   }
 
  public:
@@ -94,6 +104,9 @@ class NoteServer {
   void clearReceived() { _received = false; }
   const char* lastName() const { return _last; }
   int lastBytes() const { return _bytes; }
+  bool lastPin() const { return _pin; }  // d77: "Pin on the Sticky" was ticked
+  void setEdit(const char* n) { strncpy(_edit, n ? n : "", note::NAME_LEN); _edit[note::NAME_LEN] = 0; }
+  const char* editName() const { return _edit; }
   const char* ssid() const { return _portal.ssid(); }
   const char* password() const { return _portal.password(); }
   const char* url() const { return _portal.url(); }
@@ -142,14 +155,16 @@ class NoteServer {
     strncpy(_last, clean, note::NAME_LEN);
     _last[note::NAME_LEN] = 0;
     _bytes = (int)data.length();
+    _pin = s.hasArg("pin") && s.arg("pin") == "1";
     _received = true;
     s.send(200, "application/json", "{\"ok\":1}");
   }
 
   portal::Portal _portal;
-  bool _received = false;
+  bool _received = false, _pin = false;
   int _bytes = 0;
   char _last[note::NAME_LEN + 1] = {};
+  char _edit[note::NAME_LEN + 1] = {};
 };
 
 inline void NoteServer::sendPage() {

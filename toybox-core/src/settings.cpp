@@ -596,6 +596,56 @@ void SettingsScreen::drawThumbGrid(ToolsHost& host, ToolsCanvas& c, const char* 
 
 }
 
+namespace {
+// d77 (owner): Fit | Fill, for a picture that came from the card as a .bmp
+// (the only kind there is to convert again). "wp_fill" / "lk_fill".
+bool picFromCardBmp(ToolsHost& host, const char* srcKey, char* src, size_t n) {
+  src[0] = 0;
+  host.prefs().getString(srcKey, src, n);
+  const size_t len = strlen(src);
+  return len > 4 && strcasecmp(src + len - 4, ".bmp") == 0;
+}
+void drawPicFit(ToolsHost& host, ToolsCanvas& c, const char* srcKey, const char* fillKey) {
+  using namespace setui;
+  char src[40];
+  if (!picFromCardBmp(host, srcKey, src, sizeof(src))) return;
+  const bool fill = host.prefs().getBool(fillKey, false);
+  segment(c, picFitChip(0), "Fit", !fill, false);
+  segment(c, picFitChip(1), "Fill", fill, false);
+  const TRect r = picFitChip(1);
+  const int hx = r.x + r.w + 12;
+  c.textClipped(hx, r.y + (r.h - c.textHeight(TS_SMALL)) / 2, SCREEN_W - hx - 16,
+                fill ? "fills the screen" : "whole picture", TS_SMALL, true);
+}
+}  // namespace
+
+// The Fit | Fill chips: a change converts the card's picture again.
+bool SettingsScreen::tapPicFit(ToolsHost& host, int x, int y, bool lock) {
+  using namespace setui;
+  const char* srcKey = lock ? "lk_src" : "wp_src";
+  const char* fillKey = lock ? "lk_fill" : "wp_fill";
+  char src[40];
+  if (!(lock ? lockimg::have() : wallimg::have()) || !picFromCardBmp(host, srcKey, src, sizeof(src)))
+    return false;
+  for (int k = 0; k < 2; k++) {
+    if (!picFitChip(k).hit(x, y)) continue;
+    const bool fill = k == 1;
+    if (fill == host.prefs().getBool(fillKey, false)) return true;
+    host.prefs().putBool(fillKey, fill);
+    busy(host, fill ? "Filling the screen" : "Fitting the whole picture", src);
+    picfit::fill = fill;
+    const bool ok = lock ? host.sdLockTake(src) : host.sdWallpaperTake(src);
+    picfit::fill = false;
+    _note = ok ? (fill ? "the picture fills the screen" : "the whole picture shows")
+               : "could not read it from the card";
+    host.beep(ok ? 1 : 2);
+    host.refresh(true);  // the card had the bus: a full repaint
+    _picFitDone = true;
+    return true;
+  }
+  return false;
+}
+
 void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
   renderPicturePage(host, c, "WALLPAPER", wallimg::have(), wallimg::PATH, wallimg::PATH,
@@ -605,9 +655,11 @@ void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
     // first tap after goes back to black and white, as Home always is.
     const int tx = 16 + CUR_PV_W + 20;
     const bool on = wallimg::greyHome(host.prefs());
-    c.text(tx, CUR_Y + 52, "Greys on Home", TS_SMALL, true, true);
-    c.textClipped(tx, CUR_Y + 76, SCREEN_W - tx - 16,
-                  wallimg::haveG2() ? "when Home appears" : "this picture has no greys", TS_SMALL, true);
+    // d77: Fit | Fill under the name, so the greys say it in one line.
+    drawPicFit(host, c, "wp_src", "wp_fill");
+    c.textClipped(tx, CUR_Y + 86, SCREEN_W - tx - 16,
+                  wallimg::haveG2() ? "Greys on Home" : "Greys on Home - none here", TS_SMALL,
+                  true, true);
     segment(c, homeGreyChip(0), "Off", !on, false);
     segment(c, homeGreyChip(1), "On", on, false);
   }
@@ -623,6 +675,8 @@ void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
 bool SettingsScreen::tapWall(ToolsHost& host, int x, int y) {
   using namespace setui;
   _note = nullptr;
+  _picFitDone = false;
+  if (tapPicFit(host, x, y, false)) return !_picFitDone;
   if (wallimg::have())
     for (int k = 0; k < 2; k++)
       if (homeGreyChip(k).hit(x, y)) {
@@ -655,7 +709,10 @@ bool SettingsScreen::tapWall(ToolsHost& host, int x, int y) {
     const int i = first + row;
     if (!wallThumbRect(row).hit(x, y)) continue;
     busy(host, "Setting the wallpaper", _wallNames[i]);
-    if (host.sdWallpaperTake(_wallNames[i])) {
+    picfit::fill = host.prefs().getBool("wp_fill", false);
+    const bool took = host.sdWallpaperTake(_wallNames[i]);
+    picfit::fill = false;
+    if (took) {
       host.prefs().putString("wp_src", _wallNames[i]);
       _note = "wallpaper set";
       host.beep(1);
@@ -686,6 +743,7 @@ void SettingsScreen::renderLockPic(ToolsHost& host, ToolsCanvas& c) {
   using namespace setui;
   renderPicturePage(host, c, "LOCK PICTURE", lockimg::have(), lockimg::PATH, lockimg::G2_PATH,
                     "lk_src", "none set yet", nullptr, 0, 0);
+  if (lockimg::have()) drawPicFit(host, c, "lk_src", "lk_fill");
 
   c.textTracked(16, WALL_Y0 - 44, "ON THE SD CARD", TS_SMALL, true, false, 1);
   c.fillRect(16, WALL_Y0 - 22, SCREEN_W - 32, 1, true);
@@ -721,6 +779,8 @@ void SettingsScreen::openFiles(ToolsHost& host) {
 bool SettingsScreen::tapLockPic(ToolsHost& host, int x, int y) {
   using namespace setui;
   _note = nullptr;
+  _picFitDone = false;
+  if (tapPicFit(host, x, y, true)) return !_picFitDone;
   if (lockimg::have() && wallRemoveRect().hit(x, y)) {
     lockimg::remove();
     host.prefs().remove("lk_src");
@@ -751,7 +811,10 @@ bool SettingsScreen::tapLockPic(ToolsHost& host, int x, int y) {
   for (int i = 0; i < WALL_PER && first + i < _wallN; i++) {
     if (!wallThumbRect(i).hit(x, y)) continue;
     busy(host, "Setting the lock picture", _wallNames[first + i]);
-    if (host.sdLockTake(_wallNames[first + i])) {
+    picfit::fill = host.prefs().getBool("lk_fill", false);
+    const bool took = host.sdLockTake(_wallNames[first + i]);
+    picfit::fill = false;
+    if (took) {
       host.prefs().putString("lk_src", _wallNames[first + i]);
       _note = "lock picture set";
       host.beep(1);
@@ -866,6 +929,17 @@ void SettingsScreen::renderFiles(ToolsHost& host, ToolsCanvas& c) {
     }
     if (n.pictures) {  // d52: set as the lock screen or the wallpaper
       c.text(16, y, n.pictures == 1 ? "1 picture set" : "pictures set", TS_MED, true);
+      y += 34;
+    }
+    if (n.notes || n.events) {  // d77: the quick-add forms
+      if (n.notes && n.events)
+        snprintf(buf, sizeof(buf), "%u note%s \xc2\xb7 %u event%s added", (unsigned)n.notes,
+                 n.notes == 1 ? "" : "s", (unsigned)n.events, n.events == 1 ? "" : "s");
+      else if (n.notes)
+        snprintf(buf, sizeof(buf), "%u note%s added", (unsigned)n.notes, n.notes == 1 ? "" : "s");
+      else
+        snprintf(buf, sizeof(buf), "%u event%s added", (unsigned)n.events, n.events == 1 ? "" : "s");
+      c.textClipped(16, y, SCREEN_W - 32, buf, TS_MED, true);
     }
   } else {
     c.text(16, 524, "nothing sent yet", TS_SMALL, true);

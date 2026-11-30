@@ -9,6 +9,7 @@
 #include "tools/book_thumbs.h"
 #include "tools/epub/epubcore.h"
 #include "tools/lock_image.h"
+#include "bmp_gray.h"
 
 StickyHost stickyHost;
 
@@ -188,9 +189,11 @@ bool StickyHost::sdWallpaperTake(const char* name) {
   // d47: a .bmp is also kept in four greys, for "Greys on Home"; a picture
   // with no greys (a .tbi) leaves no grey file behind.
   if (isBmpExt(name)) {
-    if (!sdcard::takeBmp(name, wallimg::PATH, 2)) return false;
-    if (!sdcard::takeBmp(name, wallimg::G2_PATH, 4)) tfs::remove(wallimg::G2_PATH);
-    return true;
+    bmpg::g_fill = picfit::fill;  // d77: Fit or Fill, for this take only
+    bool ok = sdcard::takeBmp(name, wallimg::PATH, 2);
+    if (ok && !sdcard::takeBmp(name, wallimg::G2_PATH, 4)) tfs::remove(wallimg::G2_PATH);
+    bmpg::g_fill = false;
+    return ok;
   }
   if (!sdcard::takeTbi(name, wallimg::PATH)) return false;
   tfs::remove(wallimg::G2_PATH);
@@ -203,7 +206,10 @@ bool StickyHost::sdLockTake(const char* name) {
   // .tbi stays the finished 1-bit picture it already is. Either way the
   // OTHER file goes: one picture, whichever way it last arrived.
   if (isBmpExt(name)) {
-    if (!sdcard::takeBmp(name, lockimg::G2_PATH, 4)) return false;
+    bmpg::g_fill = picfit::fill;  // d77: Fit or Fill, for this take only
+    const bool ok = sdcard::takeBmp(name, lockimg::G2_PATH, 4);
+    bmpg::g_fill = false;
+    if (!ok) return false;
     tfs::remove(lockimg::PATH);
     return true;
   }

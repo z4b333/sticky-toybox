@@ -104,6 +104,9 @@
   .changes dt { font-weight: 650; font-variant-numeric: tabular-nums; }
   .changes dd { margin: 0; color: var(--muted); max-width: 68ch; }
   .changes dd a { color: var(--fg); }
+  .changes .whatsnew { margin: 6px 0 8px; padding-left: 1.2em; }
+  .changes .whatsnew li { margin: 2px 0; }
+  .changes .whatsnew b, .changes dd > b { color: var(--fg); }
   @media (max-width: 560px) {
     .changes dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   }
@@ -345,7 +348,7 @@
           <div role="listitem"><code>SD card</code><span></span></div>
           <div role="listitem"><code>├── books/</code><span>EPUBs, and .tbk from Toybox Slicer</span></div>
           <div role="listitem"><code>│   └── Manga/</code><span>a folder inside is a shelf of its own</span></div>
-          <div role="listitem"><code>├── wallpapers/</code><span>.tbi or .bmp, for Home and the lock screen</span></div>
+          <div role="listitem"><code>├── wallpapers/</code><span>.bmp pictures, for Home and the lock screen</span></div>
           <div role="listitem"><code>├── sleep.bmp</code><span>the sleeping panel’s picture</span></div>
           <div role="listitem"><code>├── sleep/</code><span>…or a folder of them, one at random</span></div>
           <div role="listitem"><code>├── notes/</code><span>.md or .txt notes</span></div>
@@ -442,10 +445,10 @@
         <h3>After that: updates without the cable</h3>
         <p>Once Toybox 2 is on your Sticky, you don't need the cable again.
         The first two ways need a home Wi-Fi saved once (<b>Settings &rsaquo;
-        Clock</b>, from your phone); the card needs nothing.</p>
+        Home Wi-Fi</b>, or during setup); the card needs nothing.</p>
         <ol class="steps">
           <li><b>From this site.</b> On the Sticky: <b>Settings &rsaquo;
-          Update &amp; about &rsaquo; CHECK FOR UPDATE</b>. It downloads the
+          DEVICE &rsaquo; Update &amp; about &rsaquo; CHECK FOR UPDATE</b>. It downloads the
           new version, checks it, and restarts into it.</li>
           <li><b>From a computer.</b> Press <b>FROM A COMPUTER</b> on the
           Sticky, open <a href="http://toybox.local">toybox.local</a> (or the
@@ -471,6 +474,24 @@
       <div class="changes">
         <h3>What changed</h3>
         <dl>
+          <div><dt>2.0.0</dt><dd><b>What&rsquo;s new in 2.0.</b>
+            <ul class="whatsnew">
+              <li><b>Updates over Wi-Fi</b> &mdash; from this site, from a
+              computer on the same Wi-Fi, or from the SD card. No cable after
+              this one.</li>
+              <li><b>Readest and KOReader sync</b> &mdash; reading progress
+              and highlights follow you between the Sticky and your other
+              readers.</li>
+              <li><b>Set up with your phone</b> &mdash; a first-boot walk
+              through language, look, home Wi-Fi, weather location and reading
+              sync.</li>
+              <li><b>New Today tiles</b> on the home screen.</li>
+              <li><b>Recipe step timers</b> &mdash; start one from the step
+              that needs it.</li>
+              <li><b>Airplane mode</b> to keep the radio off.</li>
+            </ul>
+            <b>Moving from 1.x?</b> Use UPDATE once, from this page, with the
+            cable. Everything stays.</dd></div>
           <div><dt>1.4.3</dt><dd><b>BLANK</b> is gone from the lock screen
             &mdash; a panel showing nothing is what a flat battery looks like,
             and GOODBYE says it better. A device set to it now shows
@@ -620,8 +641,9 @@
       </div>
       <div class="steps prose">
         <ol>
-          <li><b>Let it settle.</b> The first boot takes a few extra seconds
-            while it sets up storage.</li>
+          <li><b>Answer the setup.</b> The first boot walks through language,
+            look, home Wi-Fi, weather location and reading sync. Any step can
+            be skipped and changed later in Settings.</li>
           <li><b>Hold either side button while it powers on.</b> That reaches
             the service screen, which says what the board answered on each bus
             and can straighten the screen or the touch if your unit disagrees
@@ -656,11 +678,14 @@
         <details>
           <summary>Prefer the command line?</summary>
           <p>Update, keeping everything:</p>
-          <p><code>esptool --chip esp32s3 write_flash 0x10000 toybox-app.bin</code></p>
+          <p><code>esptool --chip esp32s3 write_flash 0x8000 toybox-parts.bin 0xe000 toybox-ota0.bin 0x10000 toybox-app.bin 0x5f0000 base_font.tfp</code></p>
           <p>First install (also writes bootloader and partition table; note this
           one resets the device's settings):</p>
           <p><code>esptool --chip esp32s3 write_flash 0x0 toybox-full.bin</code></p>
-          <p>Download <a href="firmware/toybox-app.bin">toybox-app.bin</a> or
+          <p>Download <a href="firmware/toybox-app.bin">toybox-app.bin</a>,
+          <a href="firmware/toybox-parts.bin">toybox-parts.bin</a>,
+          <a href="firmware/toybox-ota0.bin">toybox-ota0.bin</a> and
+          <a href="firmware/base_font.tfp">base_font.tfp</a>, or
           <a href="firmware/toybox-full.bin">toybox-full.bin</a>.</p>
         </details>
 
