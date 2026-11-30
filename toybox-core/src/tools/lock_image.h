@@ -58,10 +58,42 @@ inline bool draw(ToolsCanvas& c, const char* path) {
   return true;
 }
 
+// d72 (owner): a cover wider than the panel's shape is letterboxed when it is
+// stored -- white bands above and below. The rows of that band: the smaller
+// of the blank rows at the top and at the bottom, so the picture stays
+// centred; 0 when there is none, the file is missing, or it is all white.
+inline int blankBand(const char* path) {
+  size_t len = 0;
+  char* buf = tfs::readAlloc(path, len);
+  if (!buf) return 0;
+  if (len != FILE_SIZE) {
+    free(buf);
+    return 0;
+  }
+  const uint8_t* px = (const uint8_t*)buf + HEADER;
+  auto white = [&](int y) {
+    const uint8_t* r = px + (size_t)y * STRIDE;
+    for (int i = 0; i < STRIDE; i++)
+      if (r[i] != 0xFF) return false;
+    return true;
+  };
+  int top = 0, bot = 0;
+  while (top < H && white(top)) top++;
+  while (bot < H && white(H - 1 - bot)) bot++;
+  free(buf);
+  const int t = top < bot ? top : bot;
+  return 2 * t >= H - 16 ? 0 : t;
+}
+
+// `band` source rows at num/den, rounded up: the output rows to leave out at
+// the top and at the bottom.
+inline int bandRows(int band, int num, int den) { return (band * num + den - 1) / den; }
+
 // The same picture at num/den of its size, its top-left at (x, y): white
 // first (a frame for it to sit in), then its black, sampled nearest. For the
-// small cover laid over the page.
-inline bool drawScaled(ToolsCanvas& c, const char* path, int x, int y, int num, int den) {
+// small cover laid over the page. `trim` output rows are left out at the top
+// and at the bottom (the letterbox, d72); the rest stay where they were.
+inline bool drawScaled(ToolsCanvas& c, const char* path, int x, int y, int num, int den, int trim = 0) {
   size_t len = 0;
   char* buf = tfs::readAlloc(path, len);
   if (!buf) return false;
@@ -75,8 +107,8 @@ inline bool drawScaled(ToolsCanvas& c, const char* path, int x, int y, int num, 
   }
   const uint8_t* px = b + HEADER;
   const int ow = W * num / den, oh = H * num / den;
-  c.fillRect(x, y, ow, oh, false);
-  for (int oy = 0; oy < oh; oy++) {
+  c.fillRect(x, y + trim, ow, oh - 2 * trim, false);
+  for (int oy = trim; oy < oh - trim; oy++) {
     const int sy = oy * den / num;
     const uint8_t* row = px + (size_t)sy * (W / 8);
     int run = -1;

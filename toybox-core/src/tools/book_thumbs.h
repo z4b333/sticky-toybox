@@ -135,6 +135,10 @@ inline bool stashGreyForLock(ToolsHost& h, const char* file) {
   return ok;
 }
 
+// d72: the rows of the lock cover's letterbox at num/den -- what the Reading
+// card and On page leave off above and below.
+inline int lockTrim(int num, int den) { return tbimg::bandRows(tbimg::blankBand(LOCK_PATH), num, den); }
+
 // The two v2 covers laid over the (already faded) page the reader left on
 // the panel. COVER_INK: the full cover's black only, its white leaving the
 // page showing. COVER_ON_PAGE: three fifths of the cover, a little above
@@ -144,8 +148,11 @@ inline bool drawOverPage(ToolsCanvas& c, uint8_t mode) {
   if (mode == lock::EMPTY_COVER_INK) return tbimg::draw(c, LOCK_PATH);
   const int ow = tbimg::W * 3 / 5, oh = tbimg::H * 3 / 5;
   const int x = (c.width() - ow) / 2, y = (c.height() - oh) / 2 - 20;
-  c.fillRect(x + 8, y + 8, ow, oh, true);
-  if (tbimg::drawScaled(c, LOCK_PATH, x, y, 3, 5)) return true;
+  // d72 (owner): a wide cover's white bands are left off, the card and its
+  // shadow as tall as the cover itself.
+  const int t = lockTrim(3, 5);
+  c.fillRect(x + 8, y + t + 8, ow, oh - 2 * t, true);
+  if (tbimg::drawScaled(c, LOCK_PATH, x, y, 3, 5, t)) return true;
   c.fillRect(x, y, ow, oh, false);
   return false;
 }

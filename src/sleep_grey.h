@@ -51,7 +51,7 @@ inline void fromCanvas(Epd& e, uint8_t* packed) {
 // straight copy; smaller, each pixel is the average of the levels it covers
 // and the result is dithered back to four levels (Floyd-Steinberg), so a
 // shrunk photo stays a photo rather than a speckle.
-inline bool paste(uint8_t* packed, const char* path, int x0, int y0, int num, int den, int inset = 0) {
+inline bool paste(uint8_t* packed, const char* path, int x0, int y0, int num, int den, int trim = 0) {
   size_t len = 0;
   char* buf = tfs::readAlloc(path, len);
   if (!buf) return false;
@@ -62,9 +62,10 @@ inline bool paste(uint8_t* packed, const char* path, int x0, int y0, int num, in
   const uint8_t* src = (const uint8_t*)buf + tbg2::HEADER;
   auto lv = [&](int x, int y) { return (src[(size_t)y * (W / 4) + (x >> 2)] >> (6 - 2 * (x & 3))) & 3; };
   const int ow = W * num / den, oh = H * num / den;
-  // `inset` leaves a frame the canvas drew round the picture showing.
+  // `trim` leaves out that many rows at the top and at the bottom: a wide
+  // cover's letterbox (d72), so the page under it stays showing.
   auto put = [&](int x, int y, int v) {
-    if (x - x0 < inset || y - y0 < inset || x - x0 >= ow - inset || y - y0 >= oh - inset) return;
+    if (y - y0 < trim || y - y0 >= oh - trim) return;
     if (x < 0 || y < 0 || x >= W || y >= H) return;
     uint8_t& b = packed[(size_t)y * (W / 4) + (x >> 2)];
     const int s = 6 - 2 * (x & 3);
@@ -113,11 +114,11 @@ inline bool paste(uint8_t* packed, const char* path, int x0, int y0, int num, in
 }
 
 // The canvas, with a grey picture laid into it, painted through the grey path.
-inline bool paintWith(Epd& e, const char* path, int x, int y, int num, int den, int inset = 0) {
+inline bool paintWith(Epd& e, const char* path, int x, int y, int num, int den, int trim = 0) {
   uint8_t* packed = big(tbg2::BITS);
   if (!packed) return false;
   fromCanvas(e, packed);
-  bool ok = paste(packed, path, x, y, num, den, inset) && e.displayGrey2bpp(packed);
+  bool ok = paste(packed, path, x, y, num, den, trim) && e.displayGrey2bpp(packed);
   free(packed);
   return ok;
 }

@@ -63,10 +63,12 @@ inline bool reading(ToolsCanvas& c, ToolsHost& host) {
   // 288 x 480, the page's own shape -- from the lock copy of the full cover;
   // the Books home's 168 x 280 when that copy is not there.
   const int cw = COVER_W, ch = COVER_H, cx = COVER_X, cy = COVER_Y;
-  // d70 (owner): no frame round the cover, only its shadow.
-  c.fillRect(cx + 6, cy + 6, cw, ch, true);
-  c.fillRect(cx, cy, cw, ch, false);
-  if (!tbimg::drawScaled(c, bthumb::LOCK_PATH, cx, cy, 3, 5)) {
+  // d70 (owner): no frame round the cover, only its shadow. d72 (owner): a
+  // wide cover's white bands left off, the card as tall as the cover.
+  const int t = tbimg::have(bthumb::LOCK_PATH) ? bthumb::lockTrim(3, 5) : 0;
+  c.fillRect(cx + 6, cy + t + 6, cw, ch - 2 * t, true);
+  c.fillRect(cx, cy + t, cw, ch - 2 * t, false);
+  if (!tbimg::drawScaled(c, bthumb::LOCK_PATH, cx, cy, 3, 5, t)) {
     bthumb::drawCover(c, bthumb::HOME_BIG, e.file, e.title, (W - 168) / 2, cy + (ch - 280) / 2);
   }
   char lines[2][64];

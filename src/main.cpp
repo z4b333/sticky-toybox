@@ -253,7 +253,7 @@ void powerOff(bool lowBattery = false, bool announce = false) {
   pinned = !lowBattery && note::getPinned(pin);
   // d47: a face built on the canvas with a grey picture laid into it.
   const char* greyPath = nullptr;
-  int greyX = 0, greyY = 0, greyNum = 1, greyDen = 1, greyInset = 0;
+  int greyX = 0, greyY = 0, greyNum = 1, greyDen = 1, greyTrim = 0;
   const bool keepPage = !g_dashUp && lock::keepsPage(lock::config(), pinned, lowBattery,
                                         toybox.showingOwnPage(), epd.rotation());
   if (keepPage) {
@@ -285,6 +285,7 @@ void powerOff(bool lowBattery = false, bool announce = false) {
           greyY = (EPD_H - tbg2::H * 3 / 5) / 2 - 20;
           greyNum = 3;
           greyDen = 5;
+          greyTrim = bthumb::lockTrim(3, 5);  // d72: the letterbox stays page
         }
         break;
       default:
@@ -336,6 +337,7 @@ void powerOff(bool lowBattery = false, bool announce = false) {
         greyY = lockface::COVER_Y;
         greyNum = 3;
         greyDen = 5;
+        greyTrim = bthumb::lockTrim(3, 5);  // d72: the letterbox stays white
       }
     } else if (e == lock::EMPTY_COMING) {
       done = lockface::comingUp(c, stickyHost);
@@ -356,7 +358,7 @@ void powerOff(bool lowBattery = false, bool announce = false) {
     }
   }
   if (!paintedGrey && greyPath)
-    paintedGrey = sgrey::paintWith(epd, greyPath, greyX, greyY, greyNum, greyDen, greyInset);
+    paintedGrey = sgrey::paintWith(epd, greyPath, greyX, greyY, greyNum, greyDen, greyTrim);
   if (!paintedGrey) epd.displayFull();
   epd.deepSleep();
   delay(50);

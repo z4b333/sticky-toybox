@@ -12822,7 +12822,8 @@ int main() {
         setScreen("lock_reading_grey");
         epd.clear();
         if (!lockface::reading(gc, stickyHost) ||
-            !sgrey::paintWith(epd, bthumb::LOCK_G2, lockface::COVER_X, lockface::COVER_Y, 3, 5, 2) ||
+            !sgrey::paintWith(epd, bthumb::LOCK_G2, lockface::COVER_X, lockface::COVER_Y, 3, 5,
+                              bthumb::lockTrim(3, 5)) ||
             g_greyCount != greys + 1) {
           printf("LOCK FAIL: the Reading card did not paint in greys\n");
           abort();
@@ -12836,6 +12837,60 @@ int main() {
         if (!sgrey::paintWith(epd, bthumb::LOCK_G2, 96, 140, 3, 5)) {
           printf("LOCK FAIL: On page did not paint in greys\n");
           abort();
+        }
+        // d72 (owner): a wide cover, letterboxed when it was stored -- the
+        // Reading card and On page leave its white bands off, in black and
+        // white and in greys.
+        {
+          std::vector<char> wasTbi, wasG2;
+          keep(bthumb::LOCK_PATH, wasTbi);
+          keep(bthumb::LOCK_G2, wasG2);
+          std::vector<uint8_t> f(tbimg::FILE_SIZE, 0xFF);
+          const uint8_t h[8] = {'T', 'B', 'I', '1', 480 & 255, 480 >> 8, 800 & 255, 800 >> 8};
+          memcpy(f.data(), h, 8);
+          const int band = 180;  // a 480 x 440 cover in the 480 x 800 frame
+          for (int y = band; y < 800 - band; y++)
+            for (int x = 0; x < 480; x++)
+              if (((x / 40) + (y / 40)) & 1) f[8 + (size_t)y * 60 + (x >> 3)] &= (uint8_t)~(0x80 >> (x & 7));
+          tfs::write(bthumb::LOCK_PATH, (const char*)f.data(), f.size());
+          if (tbimg::blankBand(bthumb::LOCK_PATH) != band || bthumb::lockTrim(3, 5) != band * 3 / 5) {
+            printf("LOCK FAIL: the letterbox measured %d rows (trim %d), not %d\n",
+                   tbimg::blankBand(bthumb::LOCK_PATH), bthumb::lockTrim(3, 5), band);
+            abort();
+          }
+          // a white row in the middle of a cover is not a band
+          memset(f.data() + 8 + (size_t)400 * 60, 0xFF, 60);
+          tfs::write(bthumb::LOCK_PATH, (const char*)f.data(), f.size());
+          if (tbimg::blankBand(bthumb::LOCK_PATH) != band) {
+            printf("LOCK FAIL: a white row inside the cover changed the band\n");
+            abort();
+          }
+          g_hostGrey = false;
+          setScreen("lock_reading_wide");
+          epd.clear();
+          lockface::reading(gc, stickyHost);
+          epd.displayFull();
+          setScreen("lock_onpage_wide");
+          epd.clear();
+          for (int i = 0; i < 26; i++)
+            gc.text(24, 20 + i * 30, "The rain had not stopped for three days", TS_MED, true);
+          epd.dim(1);
+          bthumb::drawOverPage(gc, lock::EMPTY_COVER_ON_PAGE);
+          epd.displayFull();
+          g_hostGrey = true;
+          g2file(bthumb::LOCK_G2, 1);
+          setScreen("lock_reading_wide_grey");
+          epd.clear();
+          lockface::reading(gc, stickyHost);
+          if (!sgrey::paintWith(epd, bthumb::LOCK_G2, lockface::COVER_X, lockface::COVER_Y, 3, 5,
+                                bthumb::lockTrim(3, 5))) {
+            printf("LOCK FAIL: the wide Reading card did not paint in greys\n");
+            abort();
+          }
+          tfs::write(bthumb::LOCK_PATH, wasTbi.data(), wasTbi.size());
+          tfs::write(bthumb::LOCK_G2, wasG2.data(), wasG2.size());
+          if (wasTbi.empty()) tfs::remove(bthumb::LOCK_PATH);
+          if (wasG2.empty()) tfs::remove(bthumb::LOCK_G2);
         }
         setScreen("lock_cover_grey");
         if (!sgrey::paintFile(epd, bthumb::LOCK_G2)) {
