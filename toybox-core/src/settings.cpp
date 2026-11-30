@@ -308,7 +308,7 @@ bool SettingsScreen::back() {
   // there rather than all the way out; every other page came from the top.
   // The font page held the preview's face resident: let it go.
   if (_page == 8 && _fontHost) _fontHost->fontLeave();
-  if (_page == 2 && _thumbs) {  // the grid's miniatures go with the page
+  if ((_page == 2 || _page == 5) && _thumbs) {  // the grid's miniatures go with the page
     free(_thumbs);
     _thumbs = nullptr;
   }
@@ -465,21 +465,6 @@ void SettingsScreen::loadThumbs(ToolsHost& host) {
 }
 
 namespace {
-// < PREV   2 / 4   NEXT > under the rows, drawn only once the card offers
-// more than one page. An arrow that cannot go anywhere is not drawn at all.
-void drawWallPager(ToolsCanvas& c, bool lockPage, int page, int pages) {
-  using namespace setui;
-  if (pages <= 1) return;
-  const TRect pv = wallPagerPrev(lockPage), nx = wallPagerNext(lockPage);
-  if (page > 0) c.button(pv.x, pv.y, pv.w, pv.h, "< Prev", false, TS_SMALL);
-  if (page < pages - 1) c.button(nx.x, nx.y, nx.w, nx.h, "Next >", false, TS_SMALL);
-  char b[16];
-  snprintf(b, sizeof(b), "%d / %d", page + 1, pages);
-  c.textCentered(SCREEN_W / 2, pv.y + 12, b, TS_MED, true);
-}
-}  // namespace
-
-namespace {
 // The stored picture at a fifth: 480x800 sampled to 96x160, greys thresholded
 // at the middle. Small, but unmistakably the picture -- which is the whole
 // question this block answers.
@@ -508,13 +493,6 @@ void drawMiniPreview(ToolsCanvas& c, const char* path, int x, int y) {
   c.drawRect(x - 2, y - 2, setui::CUR_PV_W + 4, setui::CUR_PV_H + 4, 1, true);
 }
 
-// A tick beside the list row whose file is the one on the device.
-void drawRowTick(ToolsCanvas& c, const TRect& r) {
-  const int cx = r.x + r.w - 28, cy = r.y + r.h / 2;
-  c.drawCircle(cx, cy, 14, 2, true);
-  c.drawLine(cx - 6, cy, cx - 2, cy + 5, 3, true);
-  c.drawLine(cx - 2, cy + 5, cx + 7, cy - 5, 3, true);
-}
 
 // One page drawn for both destinations: the stored file(s), the pref that
 // remembers where the picture came from, and the page's own words.
@@ -547,27 +525,13 @@ namespace {
 void segment(ToolsCanvas& c, const TRect& r, const char* label, bool on, bool lastEdge);
 }
 
-void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
+// The card's pictures as miniatures, three by two, the one in use marked
+// "on"; < and > beside the grid, the page under it. The wallpaper page and,
+// since d71 (owner), the lock picture page.
+void SettingsScreen::drawThumbGrid(ToolsHost& host, ToolsCanvas& c, const char* srcKey, bool have) {
   using namespace setui;
-  renderPicturePage(host, c, "WALLPAPER", wallimg::have(), wallimg::PATH, wallimg::PATH,
-                    "wp_src", "none set - the home screen is plain", nullptr, 0, 0);
-  if (wallimg::have()) {
-    // d47 (owner): the wallpaper in four greys when Home first appears; the
-    // first tap after goes back to black and white, as Home always is.
-    const int tx = 16 + CUR_PV_W + 20;
-    const bool on = wallimg::greyHome(host.prefs());
-    c.text(tx, CUR_Y + 52, "Greys on Home", TS_SMALL, true, true);
-    c.textClipped(tx, CUR_Y + 76, SCREEN_W - tx - 16,
-                  wallimg::haveG2() ? "when Home appears" : "this picture has no greys", TS_SMALL, true);
-    segment(c, homeGreyChip(0), "Off", !on, false);
-    segment(c, homeGreyChip(1), "On", on, false);
-  }
-
-  c.textTracked(16, WALL_Y0 - 44, "ON THE SD CARD", TS_SMALL, true, false, 1);
-  c.fillRect(16, WALL_Y0 - 22, SCREEN_W - 32, 1, true);
-
   char src[40] = "";
-  host.prefs().getString("wp_src", src, sizeof(src));
+  host.prefs().getString(srcKey, src, sizeof(src));
   if (_wallN < 0) {
     c.textCentered(SCREEN_W / 2, WALL_Y0 + 60, "no card found", TS_LARGE, true);
     c.textCentered(SCREEN_W / 2, WALL_Y0 + 104, "is one in the slot?", TS_MED, true);
@@ -603,7 +567,7 @@ void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
         c.textClipped(r.x + 6, r.y + r.h / 2 - 12, r.w - 12, _wallNames[first + i], TS_SMALL, true);
       }
       c.drawRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 2, true);
-      if (wallimg::have() && strcmp(_wallNames[first + i], src) == 0) {
+      if (have && strcmp(_wallNames[first + i], src) == 0) {
         c.drawRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 2, true);
         c.fillRect(r.x + r.w - 40, r.y + r.h - 28, 40, 28, true);
         c.textInBox(r.x + r.w - 40, r.y + r.h - 28, 40, 28, "on", TS_SMALL, false, true);
@@ -625,6 +589,29 @@ void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
       c.textCentered(SCREEN_W / 2, THUMB_Y0 + 2 * THUMB_ROW - 8, b, TS_SMALL, true);
     }
   }
+
+}
+
+void SettingsScreen::renderWall(ToolsHost& host, ToolsCanvas& c) {
+  using namespace setui;
+  renderPicturePage(host, c, "WALLPAPER", wallimg::have(), wallimg::PATH, wallimg::PATH,
+                    "wp_src", "none set - the home screen is plain", nullptr, 0, 0);
+  if (wallimg::have()) {
+    // d47 (owner): the wallpaper in four greys when Home first appears; the
+    // first tap after goes back to black and white, as Home always is.
+    const int tx = 16 + CUR_PV_W + 20;
+    const bool on = wallimg::greyHome(host.prefs());
+    c.text(tx, CUR_Y + 52, "Greys on Home", TS_SMALL, true, true);
+    c.textClipped(tx, CUR_Y + 76, SCREEN_W - tx - 16,
+                  wallimg::haveG2() ? "when Home appears" : "this picture has no greys", TS_SMALL, true);
+    segment(c, homeGreyChip(0), "Off", !on, false);
+    segment(c, homeGreyChip(1), "On", on, false);
+  }
+
+  c.textTracked(16, WALL_Y0 - 44, "ON THE SD CARD", TS_SMALL, true, false, 1);
+  c.fillRect(16, WALL_Y0 - 22, SCREEN_W - 32, 1, true);
+
+  drawThumbGrid(host, c, "wp_src", wallimg::have());
 
   if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
 }
@@ -699,32 +686,15 @@ void SettingsScreen::renderLockPic(ToolsHost& host, ToolsCanvas& c) {
   c.textTracked(16, WALL_Y0 - 44, "ON THE SD CARD", TS_SMALL, true, false, 1);
   c.fillRect(16, WALL_Y0 - 22, SCREEN_W - 32, 1, true);
 
-  char src[40] = "";
-  host.prefs().getString("lk_src", src, sizeof(src));
-  if (_wallN < 0) {
-    c.textCentered(SCREEN_W / 2, WALL_Y0 + 60, "no card found", TS_LARGE, true);
-    c.textCentered(SCREEN_W / 2, WALL_Y0 + 104, "is one in the slot?", TS_MED, true);
-  } else if (_wallN == 0) {
-    c.textCentered(SCREEN_W / 2, WALL_Y0 + 60, "no pictures on the card", TS_LARGE, true);
-    c.textCentered(SCREEN_W / 2, WALL_Y0 + 104, "put .bmp pictures in the card's", TS_SMALL, true);
-    c.textCentered(SCREEN_W / 2, WALL_Y0 + 132, "root or /wallpapers", TS_SMALL, true);
-  } else {
-    // One row fewer than the wallpaper page: the phone line needs its seat.
-    const int pages = (_wallN + LOCK_PER - 1) / LOCK_PER;
-    const int first = _wallPage * LOCK_PER;
-    for (int i = 0; first + i < _wallN && i < LOCK_PER; i++) {
-      const TRect r = wallRect(i);
-      c.listRow(r.x, r.y, r.w, r.h, _wallNames[first + i]);
-      if (lockimg::have() && strcmp(_wallNames[first + i], src) == 0) drawRowTick(c, r);
-    }
-    drawWallPager(c, true, _wallPage, pages);
-  }
+  // d71 (owner): the same miniatures as the wallpaper page.
+  drawThumbGrid(host, c, "lk_src", lockimg::have());
 
+  // d71: under the grid's page line; a note after a tap takes its place
+  // until the next one.
   const TRect ph = lockPhoneRect();
   c.fillRect(ph.x, ph.y - 8, ph.w, 1, true);
-  c.text(ph.x + 4, ph.y + 8, "or send from a phone: Add files over Wi-Fi", TS_SMALL, true);
-
-  if (_note) c.textCentered(SCREEN_W / 2, 776, _note, TS_SMALL, true);
+  if (_note) c.textCentered(SCREEN_W / 2, ph.y + 8, _note, TS_SMALL, true);
+  else c.text(ph.x + 4, ph.y + 8, "or send from a phone: Add files over Wi-Fi", TS_SMALL, true);
 }
 
 // Add over Wi-Fi: the phone's way onto the card -- and since d52 (owner) the
@@ -760,25 +730,25 @@ bool SettingsScreen::tapLockPic(ToolsHost& host, int x, int y) {
     openFiles(host);
     return false;
   }
-  const int pages = _wallN > 0 ? (_wallN + LOCK_PER - 1) / LOCK_PER : 1;
+  const int pages = _wallN > 0 ? (_wallN + WALL_PER - 1) / WALL_PER : 1;
   if (pages > 1) {
-    if (_wallPage > 0 && wallPagerPrev(true).hit(x, y)) {
-      _wallPage--;
+    const bool prev = _wallPage > 0 && wallPagerPrev(false).hit(x, y);
+    const bool next = _wallPage < pages - 1 && wallPagerNext(false).hit(x, y);
+    if (prev || next) {
+      _wallPage += prev ? -1 : 1;
       host.beep(1);
-      return true;
-    }
-    if (_wallPage < pages - 1 && wallPagerNext(true).hit(x, y)) {
-      _wallPage++;
-      host.beep(1);
-      return true;
+      busy(host, "Loading pictures", "from the card");
+      loadThumbs(host);
+      host.refresh(true);
+      return false;
     }
   }
-  const int first = _wallPage * LOCK_PER;
-  for (int row = 0; row < LOCK_PER && first + row < _wallN; row++) {
-    const int i = first + row;
-    if (!wallRect(row).hit(x, y)) continue;
-    if (host.sdLockTake(_wallNames[i])) {
-      host.prefs().putString("lk_src", _wallNames[i]);
+  const int first = _wallPage * WALL_PER;
+  for (int i = 0; i < WALL_PER && first + i < _wallN; i++) {
+    if (!wallThumbRect(i).hit(x, y)) continue;
+    busy(host, "Setting the lock picture", _wallNames[first + i]);
+    if (host.sdLockTake(_wallNames[first + i])) {
+      host.prefs().putString("lk_src", _wallNames[first + i]);
       _note = "lock picture set";
       host.beep(1);
     } else {
@@ -2241,7 +2211,9 @@ bool SettingsScreen::tapLock(ToolsHost& host, int x, int y) {
     // shell is told not to do one of its own.
     host.beep(1);
     _note = nullptr;
+    busy(host, "Loading pictures", "from the card");
     enterWall(host);
+    loadThumbs(host);  // d71: miniatures, as on the wallpaper page
     _page = 5;
     host.refresh(true);
     return false;

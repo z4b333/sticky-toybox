@@ -380,7 +380,7 @@ inline TRect removeRect() {
 // other file. The phone route lives on as one small line at the foot of it --
 // the only way in for a device with nothing in the card slot, and no louder
 // than that case deserves.
-inline TRect lockPhoneRect() { return TRect{16, 726, SCREEN_W - 32, 40}; }
+inline TRect lockPhoneRect() { return TRect{16, 758, SCREEN_W - 32, 40}; }  // d71: under the grid's page line
 }  // namespace setui
 
 class SettingsScreen {
@@ -451,6 +451,7 @@ class SettingsScreen {
   void renderSleep(ToolsCanvas& c);
   bool tapSleep(ToolsHost& host, int x, int y);
   void renderWall(ToolsHost& host, ToolsCanvas& c);
+  void drawThumbGrid(ToolsHost& host, ToolsCanvas& c, const char* srcKey, bool have);
   bool tapWall(ToolsHost& host, int x, int y);
   void enterWall(ToolsHost& host);
   void renderLockPic(ToolsHost& host, ToolsCanvas& c);

@@ -3596,7 +3596,7 @@ int main() {
     toybox.render(stickyHost.sharedCanvas());
     epd.displayFull();
     g_dumpEnabled = false;
-    tapRect(setui::wallRect(0));  // "mountains.tbi"
+    tapRect(setui::wallThumbRect(0));  // "mountains.tbi"
     if (!lockimg::have()) {
       printf("LOCK FAIL: choosing a file did not store a lock picture\n");
       abort();
@@ -3628,7 +3628,7 @@ int main() {
       printf("LOCK FAIL: REMOVE left the lock picture behind\n");
       abort();
     }
-    tapRect(setui::wallRect(0));  // choose mountains.tbi again...
+    tapRect(setui::wallThumbRect(0));  // choose mountains.tbi again...
     tapRect(setui::lockPhoneRect());
     // d52 (owner): pictures come in through Add over Wi-Fi (Settings page 4).
     if (!toybox.hostInSettings() || toybox.hostSettings().hostPage() != 4) {
@@ -7560,6 +7560,31 @@ int main() {
     // Clean up: later guards expect no wallpaper set.
     wallimg::remove();
     stickyHost.prefs().remove("wp_src");
+    // d71 (owner): the lock picture page has the same grid and paging.
+    {
+      toybox.goHub();
+      toybox.openSettings();
+      tapAct(setui::ACT_LOCK);
+      tapRect(setui::sendRect());
+      tapRect(setui::wallPagerNext(false));
+      g_dumpEnabled = true;
+      setScreen("settings_lock_grid");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      tapRect(setui::wallThumbRect(0));
+      stickyHost.prefs().getString("lk_src", src, sizeof(src));
+      if (strcmp(src, names[setui::WALL_PER]) != 0 || !lockimg::have()) {
+        printf("PAGING FAIL: lock page 2 first picture chose '%s', the list says '%s'\n", src,
+               names[setui::WALL_PER]);
+        abort();
+      }
+      g_dumpEnabled = true;
+      setScreen("settings_lock_grid_set");
+      stickyHost.refresh(true);
+      g_dumpEnabled = false;
+      lockimg::remove();
+      stickyHost.prefs().remove("lk_src");
+    }
     toybox.goHub();
     printf("picture paging ok (%d names, %d pages, both directions land)\n", n, pages);
     g_dumpEnabled = true;
