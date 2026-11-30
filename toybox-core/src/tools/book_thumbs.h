@@ -137,14 +137,14 @@ inline bool stashGreyForLock(ToolsHost& h, const char* file) {
 
 // The two v2 covers laid over the (already faded) page the reader left on
 // the panel. COVER_INK: the full cover's black only, its white leaving the
-// page showing. COVER_ON_PAGE: three fifths of the cover, framed, a little
-// above centre, with a solid offset edge so it reads as a card on the page.
+// page showing. COVER_ON_PAGE: three fifths of the cover, a little above
+// centre, with a solid offset shadow so it reads as a card on the page (d70,
+// owner: the frame round it went; the shadow stays).
 inline bool drawOverPage(ToolsCanvas& c, uint8_t mode) {
   if (mode == lock::EMPTY_COVER_INK) return tbimg::draw(c, LOCK_PATH);
   const int ow = tbimg::W * 3 / 5, oh = tbimg::H * 3 / 5;
   const int x = (c.width() - ow) / 2, y = (c.height() - oh) / 2 - 20;
-  c.fillRect(x + 8, y + 8, ow + 6, oh + 6, true);
-  c.fillRect(x - 3, y - 3, ow + 6, oh + 6, true);
+  c.fillRect(x + 8, y + 8, ow, oh, true);
   if (tbimg::drawScaled(c, LOCK_PATH, x, y, 3, 5)) return true;
   c.fillRect(x, y, ow, oh, false);
   return false;

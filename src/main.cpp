@@ -336,7 +336,6 @@ void powerOff(bool lowBattery = false, bool announce = false) {
         greyY = lockface::COVER_Y;
         greyNum = 3;
         greyDen = 5;
-        greyInset = 2;  // the card's frame stays
       }
     } else if (e == lock::EMPTY_COMING) {
       done = lockface::comingUp(c, stickyHost);
