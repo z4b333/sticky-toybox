@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/art/readme-banner.png" alt="Toybox: small screen, big playground. Firmware for the Seeed reTerminal Sticky." width="100%"></p>
+
 # Toybox
 
 Custom firmware for the [Seeed reTerminal Sticky](https://www.seeedstudio.com)

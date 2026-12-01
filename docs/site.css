@@ -1,290 +1,292 @@
-/* One stylesheet for the whole site: the installer, the wallpaper maker and
-   the recipe grabber. Each page used to carry its own copy of nearly the same
-   rules at a different width -- 420, 680 and 760 -- which is why they read as
-   three sites rather than one, and why a desktop window showed the installer
-   as a phone column with 600 px of empty page either side.
+/* One stylesheet for the whole site: the installer and every tool page.
+   The look is the Toybox web kit (Claude Design canvas "Toybox web kit"):
+   paper with a dot grid, 2 px ink rules, square corners, hard offset shadows,
+   and one accent -- the Sticky yellow -- used only as a fill, never as text
+   on a light ground. Every icon and every screen on these pages is the
+   firmware's own drawing; the yellow, the shadows and the hazard stripe are
+   the only things the web adds.
 
    No build step: GitHub Pages serves this file as it is. */
 
 :root {
-  --bg: #fafafa;
-  --panel: #fff;
-  --fg: #18181b;
-  --muted: #71717a;
-  --line: #e4e4e7;
-  --line-strong: #d4d4d8;
-  --accent: #18181b;
-  --radius: 12px;
-  --wrap: 1120px;
-  --shadow: 0 1px 2px rgba(24, 24, 27, 0.04), 0 8px 24px rgba(24, 24, 27, 0.04);
+  --ink: #111111;
+  --paper: #F5F1E6;
+  --dot: #D9D2BF;
+  --card: #FFFFFF;
+  --yellow: #FFD84D;
+  --muted: #4D483D;
+  --bad: #B3261E;
+  --good: #1E6B34;
+  --wrap: 1240px;
+  --mono: "Noto Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: "Noto Sans", "Noto Sans Thai Looped", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sh2: 2px 2px 0 var(--ink);
+  --sh3: 3px 3px 0 var(--ink);
+  --sh4: 4px 4px 0 var(--ink);
+  --sh6: 6px 6px 0 var(--ink);
+  /* Old names, kept so a page script that reads them still gets a colour. */
+  --fg: var(--ink); --bg: var(--paper); --panel: var(--card);
+  --line: var(--ink); --line-strong: var(--ink); --accent: var(--ink);
 }
 
 * { box-sizing: border-box; margin: 0; }
-
 html { scroll-behavior: smooth; }
 
 body {
-  /* A short page (the recipe grabber, before a recipe is fetched) used to end
-     halfway up the window with the footer floating in the middle of it. */
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--paper);
+  background-image: radial-gradient(var(--dot) 1.1px, transparent 1.3px);
+  background-size: 16px 16px;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-weight: 500;
   font-size: 17px;
-  line-height: 1.6;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
-
-a { color: inherit; }
-
 body > main { flex: 1 0 auto; }
+a { color: inherit; text-underline-offset: 3px; }
+a:hover { color: #000; }
+img { max-width: 100%; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* --- the frame ----------------------------------------------------------- */
-/* .wrap is the page's full width; .prose is a measure narrow enough to read.
-   Wide layouts live in .wrap, running text in .prose, and nothing is ever
-   both. */
+/* --- frame --------------------------------------------------------------- */
 
-.wrap {
-  max-width: var(--wrap);
-  margin: 0 auto;
-  padding: 0 24px;
-}
-
+.wrap { width: 100%; max-width: var(--wrap); margin: 0 auto; padding: 0 24px; }
 .prose { max-width: 68ch; }
-/* Global reset kills margins, which is right everywhere except running text:
-   two paragraphs with no space between them read as one long one. */
 .prose p + p, .prose ul, .prose ol { margin-top: 14px; }
-
-section { padding: 64px 0; }
-section + section { border-top: 1px solid var(--line); }
-
-/* --- header -------------------------------------------------------------- */
-
-.site-header {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  background: rgba(250, 250, 250, 0.88);
-  backdrop-filter: saturate(1.4) blur(8px);
-  border-bottom: 1px solid var(--line);
-}
-
-.site-header .inner {
-  max-width: var(--wrap);
-  margin: 0 auto;
-  padding: 12px 24px;
-  display: flex;
-  align-items: center;
-  gap: 24px;
-}
-
-/* The device's own wordmark, copied off the hub rather than guessed at: six
-   letters in six SQUARE plates that TOUCH, with the T and the B filled and the
-   other four outlined. It was alternating here, which is a different mark --
-   see hub.cpp, where FILLED is {true, false, false, true, false, false}.
-   Plates touch because a wordmark reads as one word, not six tiles. */
-.mark {
-  display: inline-flex;
-  gap: 0;
-  text-decoration: none;
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.02em;
-}
-.mark span {
-  width: 21px;
-  height: 21px;
-  display: grid;
-  place-items: center;
-  border: 1.5px solid var(--fg);
-  margin-right: -1.5px;  /* one shared hairline where two plates meet */
-}
-.mark span:last-child { margin-right: 0; }
-.mark span:nth-child(1),
-.mark span:nth-child(4) { background: var(--fg); color: var(--panel); }
-
-.site-nav {
-  margin-left: auto;
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  font-size: 15px;
-}
-.site-nav a {
-  text-decoration: none;
-  color: var(--muted);
-  padding: 6px 10px;
-  border-radius: 8px;
-}
-.site-nav a:hover { color: var(--fg); background: #f0f0f2; }
-.site-nav a[aria-current="page"] { color: var(--fg); font-weight: 600; }
+section { padding: 72px 0; }
 
 /* --- type ---------------------------------------------------------------- */
 
-h1 {
-  font-size: clamp(38px, 5.2vw, 60px);
-  line-height: 1.08;
-  font-weight: 660;
-  letter-spacing: -0.03em;
-}
-h2 {
-  font-size: clamp(24px, 2.6vw, 32px);
-  line-height: 1.2;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
-h3 { font-size: 19px; font-weight: 640; letter-spacing: -0.01em; }
+h1 { font-size: clamp(40px, 6vw, 76px); font-weight: 800; line-height: 1.02; letter-spacing: -0.02em; }
+h2 { font-size: clamp(30px, 3.6vw, 46px); font-weight: 800; line-height: 1.1; letter-spacing: -0.015em; }
+h3 { font-size: 20px; font-weight: 700; line-height: 1.3; }
+.lede { font-size: clamp(18px, 1.5vw, 20px); line-height: 1.55; max-width: 62ch; }
+.sub, .muted { color: var(--muted); }
 
-.lede { font-size: clamp(18px, 1.6vw, 21px); color: var(--muted); margin-top: 16px; }
-.sub { color: var(--muted); }
-
+/* Mono caps label; with a number it gets the black tag with a yellow figure. */
 .eyebrow {
-  font-size: 13px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted);
+  font-family: var(--mono); font-size: 12px; font-weight: 600;
+  letter-spacing: 1.5px; text-transform: uppercase;
+  display: flex; align-items: center; gap: 8px;
+}
+.eyebrow .n, .tag {
+  background: var(--ink); color: var(--yellow);
+  font-family: var(--mono); font-weight: 700; padding: 1px 6px;
+}
+.tag { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; font-size: 14px; flex: none; }
+.meta { font-family: var(--mono); font-size: 12px; letter-spacing: 1px; color: var(--muted); text-transform: uppercase; }
+
+/* The yellow chip: a version, a date. Tilted a hair, like a sticker. */
+.chip {
+  font-family: var(--mono); font-size: 11px; font-weight: 700;
+  background: var(--yellow); border: 2px solid var(--ink); box-shadow: var(--sh2);
+  padding: 3px 8px; display: inline-flex; align-items: center; gap: 6px;
+  white-space: nowrap; text-decoration: none; color: var(--ink);
+  transform: rotate(-2deg);
+}
+.chip[hidden] { display: none; }
+
+/* --- header -------------------------------------------------------------- */
+
+.site-header { background: var(--card); border-bottom: 2px solid var(--ink); position: sticky; top: 0; z-index: 30; }
+.site-header .inner {
+  max-width: var(--wrap); margin: 0 auto; padding: 10px 24px;
+  display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap;
+}
+.logo { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); }
+.logo .tile {
+  width: 40px; height: 40px; flex: none; background: var(--yellow);
+  border: 2px solid var(--ink); border-radius: 9px; box-shadow: var(--sh2);
+  display: grid; place-items: center;
+}
+.logo .word { font-size: 20px; font-weight: 800; letter-spacing: 3px; }
+.site-header .spacer { flex: 1 1 0; }
+.site-nav { display: flex; flex-wrap: wrap; gap: 4px; }
+.site-nav a {
+  height: 40px; display: flex; align-items: center; padding: 0 12px;
+  font-size: 15px; font-weight: 500; text-decoration: none; color: var(--ink);
+  border: 2px solid transparent;
+}
+.site-nav a:hover { border-color: var(--ink); }
+.site-nav a[aria-current="page"] { background: var(--yellow); border-color: var(--ink); font-weight: 700; }
+.srcbtn {
+  height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  border: 2px solid var(--ink); box-shadow: var(--sh2); background: var(--card);
+  text-decoration: none; color: var(--ink); font-size: 14px; font-weight: 700;
+}
+.menubtn {
+  display: none; width: 44px; height: 44px; border: 2px solid var(--ink);
+  background: var(--card); box-shadow: var(--sh2); cursor: pointer;
+  align-items: center; justify-content: center; padding: 0;
+}
+
+/* --- footer -------------------------------------------------------------- */
+
+.site-footer { background: var(--ink); color: #fff; margin-top: 24px; }
+.site-footer .inner { max-width: var(--wrap); margin: 0 auto; padding: 48px 24px 0; display: flex; flex-wrap: wrap; gap: 32px 48px; }
+.site-footer .about { flex: 1 1 320px; max-width: 360px; }
+.site-footer .about p { margin-top: 16px; font-size: 15px; line-height: 1.6; }
+.site-footer .logo { color: #fff; }
+.site-footer .cols { display: flex; flex-wrap: wrap; gap: 32px 64px; }
+.site-footer h4 { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: var(--yellow); margin-bottom: 10px; }
+.site-footer ul { list-style: none; padding: 0; display: grid; gap: 6px; }
+.site-footer a { color: #fff; text-decoration: none; font-size: 15px; }
+.site-footer a:hover { text-decoration: underline; color: #fff; }
+.site-footer .base {
+  max-width: calc(var(--wrap) + 48px); margin: 36px auto 0; padding: 16px 24px 24px;
+  border-top: 2px dotted #fff; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  font-family: var(--mono); font-size: 11px; letter-spacing: 2px;
 }
 
 /* --- surfaces ------------------------------------------------------------ */
 
-.card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 24px;
-  box-shadow: var(--shadow);
-}
-
+.card { background: var(--card); border: 2px solid var(--ink); box-shadow: var(--sh4); padding: 24px; }
 .grid { display: grid; gap: 24px; }
 .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rule { border: 0; border-top: 2px dotted var(--ink); }
+
+/* The Sticky's own title bar, opening every tool page: the peeled back
+   corner (chrome.h), the tracked title with the app's icon, the More dots. */
+.titlebar {
+  display: flex; align-items: center; height: 56px; max-width: 486px;
+  background: var(--card); border: 2px solid var(--ink); box-shadow: var(--sh4);
+  margin-bottom: 18px; text-decoration: none; color: var(--ink);
+}
+.titlebar .peel { width: 50px; height: 50px; flex: none; align-self: flex-start; }
+.titlebar .t {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px;
+  font-size: 16px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase;
+}
+.titlebar .more { width: 50px; display: flex; justify-content: center; gap: 4px; }
+.titlebar .more i { width: 5px; height: 5px; background: var(--ink); border-radius: 50%; }
+
+.pagehead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+.pagehead h1 { font-size: clamp(34px, 4.2vw, 52px); }
+.pagehead .lede { margin-top: 10px; }
+.page { padding-top: 40px; padding-bottom: 72px; }
 
 /* --- buttons ------------------------------------------------------------- */
 
-.actbtn {
-  padding: 14px 22px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #fff;
-  font: 600 16px system-ui, sans-serif;
-  cursor: pointer;
+.actbtn, button.act {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 52px; padding: 0 22px;
+  background: var(--yellow); color: var(--ink); border: 2px solid var(--ink); border-radius: 0;
+  box-shadow: var(--sh4); font: 700 17px var(--sans); text-decoration: none;
+  cursor: pointer; white-space: nowrap; transition: transform .06s, box-shadow .06s;
 }
-.actbtn:hover { opacity: 0.9; }
-.actbtn.secondary {
-  background: var(--panel);
-  color: var(--fg);
-  border: 1.5px solid var(--fg);
-}
-.actbtn:disabled { opacity: 0.45; cursor: not-allowed; }
-
-esp-web-install-button {
-  --esp-tools-button-color: var(--accent);
-  --esp-tools-button-text-color: #fff;
-  --esp-tools-button-border-radius: 10px;
+.actbtn:hover, button.act:hover { color: var(--ink); }
+.actbtn:active, button.act:active { transform: translate(2px, 2px); box-shadow: var(--sh2); }
+.actbtn.secondary { background: var(--card); }
+.actbtn.dark { background: var(--ink); color: #fff; }
+.actbtn:disabled, button.act:disabled { background: #E8E3D5; color: var(--muted); border-color: var(--muted); box-shadow: none; cursor: not-allowed; transform: none; }
+.actbtn.big { min-height: 56px; font-size: 18px; }
+button.small {
+  padding: 6px 12px; border: 2px solid var(--ink); background: var(--card);
+  font: 600 14px var(--sans); color: var(--ink); cursor: pointer; box-shadow: var(--sh2);
 }
 
-/* --- device screenshots -------------------------------------------------- */
-/* The panel is 480x800 and every render is that shape, so the frame is given
-   the same ratio and the image is never stretched to fit a box it does not
-   belong in. */
+/* --- form controls ------------------------------------------------------- */
 
-.device {
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  padding: 10px;
-  box-shadow: var(--shadow);
+input[type=text], input[type=url], select, textarea {
+  font: 500 16px var(--sans); color: var(--ink); background: var(--card);
+  border: 2px solid var(--ink); border-radius: 0; padding: 10px 12px; width: 100%;
 }
-.device img {
-  display: block;
-  width: 100%;
-  /* height:auto is what makes aspect-ratio mean anything. An <img> with
-     width and height attributes gets them as presentation hints, so
-     height stayed pinned at 800 px while the width was capped -- the
-     screens were drawn twice as tall as the panel and every square in a
-     Sudoku grid came out a rectangle. It got worse, not better, when the
-     plates were made narrower. */
-  height: auto;
-  aspect-ratio: 480 / 800;
-  border-radius: 6px;
-  image-rendering: crisp-edges;
+textarea { resize: vertical; }
+input[type=range] { width: 100%; accent-color: var(--ink); }
+input[type=checkbox], input[type=radio] { accent-color: var(--ink); }
+.ghead, label.f {
+  font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: 1.5px;
+  text-transform: uppercase; color: var(--ink); margin-bottom: 8px; display: block;
 }
-.shot figcaption { margin-top: 12px; font-size: 15px; color: var(--muted); }
-.shot h3 + p { margin-top: 4px; }
+
+/* Choice rows: labels holding a hidden radio, drawn as one segmented strip,
+   black when picked -- the firmware's own LOOK | CONNECT | DEVICE tabs. */
+.seg { display: flex; flex-wrap: wrap; border-left: 2px solid var(--ink); border-top: 2px solid var(--ink); background: var(--card); }
+.seg label { flex: 1 1 110px; border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); text-align: center; padding: 9px 10px; cursor: pointer; font-size: 14px; font-weight: 600; user-select: none; display: flex; align-items: center; justify-content: center; }
+.seg label:has(input:checked) { background: var(--ink); color: #fff; }
+.seg label:has(input:focus-visible) { outline: 3px solid var(--yellow); outline-offset: -5px; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+
+/* --- the drawn Sticky and its screens ------------------------------------ */
+/* Geometry from the kit's 256 x 410 drawing: body, three side keys, glass and
+   the home dot, all in percentages so one frame scales to any width. */
+
+.sticky { position: relative; width: 300px; aspect-ratio: 256 / 410; flex: none; }
+.sticky > * { position: absolute; }
+.sticky .back { left: 2.73%; top: 2.2%; width: 96.9%; height: 97.6%; background: var(--ink); border-radius: 8.6% / 5.4%; }
+.sticky .key { left: 95.7%; width: 2.7%; height: 6.8%; background: var(--ink); border-radius: 2px; }
+.sticky .key.k1 { top: 17.1%; } .sticky .key.k2 { top: 26.3%; } .sticky .key.k3 { top: 35.6%; }
+.sticky .body { left: 0; top: 0; width: 97.3%; height: 97.8%; background: var(--card); border: 3px solid var(--ink); border-radius: 8.4% / 5.2%; }
+.sticky .glass { left: 5.47%; top: 3.41%; width: 85.9%; height: 88.8%; border: 2px solid var(--ink); background: var(--card); padding: 1px; }
+.sticky .glass img { display: block; width: 100%; height: 100%; }
+.sticky .home { left: 47.3%; top: 94.4%; width: 2.3%; aspect-ratio: 1; background: var(--ink); border-radius: 50%; }
+
+.screen { display: block; background: var(--card); border: 2px solid var(--ink); }
+.screen img { display: block; width: 100%; height: auto; aspect-ratio: 480 / 800; }
+.screen.wide img { aspect-ratio: 480 / 360; }
 
 /* --- small print --------------------------------------------------------- */
 
-code {
-  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.86em;
-  background: #f0f0f2;
-  border-radius: 5px;
-  padding: 2px 6px;
-}
-pre code { display: block; padding: 12px 14px; overflow-x: auto; }
-.cardtree { background: #f0f0f2; border-radius: var(--radius); padding: 14px 16px; display: grid;
-  grid-template-columns: max-content 1fr; column-gap: 18px; row-gap: 4px; font-size: 15px; }
-.cardtree > div { display: contents; }
-.cardtree code { background: none; padding: 0; font-size: 14px; white-space: pre; line-height: 1.5; }
-.cardtree span { color: var(--muted); line-height: 1.45; }
-.cardtree + .hint { margin-top: 12px; }
+code { font-family: var(--mono); font-size: 0.86em; background: #EAE4D3; padding: 1px 5px; }
+pre { background: var(--ink); color: #fff; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+.hint { font-size: 15px; color: var(--muted); }
+.hint b { color: var(--ink); }
 
 details {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
+  background: var(--card); border: 2px solid var(--ink); box-shadow: var(--sh4);
+}
+details + details { margin-top: 16px; }
+details summary {
+  cursor: pointer; list-style: none; font-weight: 700; font-size: 18px;
+  display: flex; justify-content: space-between; align-items: center; gap: 16px;
   padding: 16px 20px;
 }
-details + details { margin-top: 12px; }
-details summary {
-  cursor: pointer;
-  list-style: none;
-  font-weight: 600;
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-}
 details summary::-webkit-details-marker { display: none; }
-details summary::after { content: "+"; color: var(--muted); }
-details[open] summary::after { content: "–"; }
-details p, details li { margin-top: 10px; font-size: 16px; }
+details summary::after {
+  content: ""; width: 9px; height: 9px; flex: none; margin-right: 4px;
+  border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink);
+  transform: rotate(-45deg); transition: transform .12s;
+}
+details[open] summary::after { transform: rotate(45deg); }
+details[open] summary { border-bottom: 2px dotted var(--ink); }
+details > :not(summary) { margin: 12px 20px; font-size: 16px; }
+details > textarea, details > button, details > pre, details > input { width: calc(100% - 40px); }
+details > :last-child { margin-bottom: 18px; }
 details ul, details ol { padding-left: 20px; }
+details li + li { margin-top: 4px; }
 
-.site-footer {
-  border-top: 1px solid var(--line);
-  padding: 32px 0 48px;
-  font-size: 15px;
-  color: var(--muted);
+/* Data-loss warnings only: the hazard stripe. */
+.hazard { background: var(--card); border: 2px solid var(--ink); }
+.hazard::before {
+  content: ""; display: block; height: 12px; border-bottom: 2px solid var(--ink);
+  background: repeating-linear-gradient(-45deg, var(--ink) 0 8px, var(--yellow) 8px 16px);
 }
-.site-footer .inner {
-  max-width: var(--wrap);
-  margin: 0 auto;
-  padding: 0 24px;
-  display: flex;
-  gap: 8px 20px;
-  flex-wrap: wrap;
-}
+.hazard > div { display: flex; gap: 14px; align-items: flex-start; padding: 12px 16px; font-size: 15px; }
+.note-y { background: var(--yellow); border: 2px solid var(--ink); padding: 12px 16px; font-size: 15px; }
+.note-y b { display: block; font-size: 16px; }
 
 /* --- narrow screens ------------------------------------------------------ */
-/* The phone layout the site already had, kept: one column, tighter padding.
-   Everything above is written so this is the only breakpoint that matters. */
 
-@media (max-width: 860px) {
+@media (max-width: 900px) {
   body { font-size: 16px; }
-  section { padding: 44px 0; }
+  section { padding: 48px 0; }
   .cols-2, .cols-3 { grid-template-columns: minmax(0, 1fr); }
-  .wrap, .site-header .inner, .site-footer .inner { padding-left: 18px; padding-right: 18px; }
-  .site-nav { font-size: 14px; width: 100%; margin-left: 0; }
-  .site-header .inner { flex-wrap: wrap; gap: 8px; }
+  .wrap { padding-left: 20px; padding-right: 20px; }
+  .site-header .inner { padding: 8px 14px; gap: 10px; }
+  .menubtn { display: flex; }
+  .site-header .srcbtn { display: none; }
+  .site-nav { display: none; order: 9; width: 100%; flex-direction: column; gap: 0; padding: 6px 0 4px; }
+  .site-header.open .site-nav { display: flex; }
+  .site-nav a { height: 46px; font-size: 17px; border: 0; border-top: 2px dotted var(--ink); }
+  .site-nav a[aria-current="page"] { border: 0; border-top: 2px dotted var(--ink); }
   .card { padding: 18px; }
+  .site-footer .inner { padding-top: 36px; }
 }
-
-/* Updates over Wi-Fi, under the install buttons. */
-.ota { margin: 2.5rem 0; }
-.ota h3 { margin: 0 0 0.5rem; }
-.ota .steps { padding-left: 1.25rem; }
-.ota .steps li { margin: 0.5rem 0; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }

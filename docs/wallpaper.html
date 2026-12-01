@@ -3,205 +3,189 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Toybox · Wallpaper Maker</title>
-<meta name="description" content="Convert any picture for Toybox on the Seeed reTerminal Sticky: crop, zoom, brightness, contrast, four dithering algorithms, one grey BMP download — entirely in your browser.">
+<title>Toybox · Wallpaper maker</title>
+<meta name="description" content="Turn any picture into a 480x800 BMP wallpaper, lock picture or sleep screen for the reTerminal Sticky, entirely in your browser.">
+<meta name="theme-color" content="#FFD84D">
+<meta property="og:title" content="Toybox · Wallpaper maker">
+<meta property="og:description" content="Turn any picture into a 480x800 BMP wallpaper, lock picture or sleep screen for the reTerminal Sticky, entirely in your browser.">
+<meta property="og:image" content="https://z4b333.github.io/sticky-toybox/art/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&amp;family=Noto+Sans+Thai+Looped:wght@400;500;600;700&amp;family=Noto+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="site.css">
 <style>
-  /* Page-local only; the frame, the type and the header live in site.css. */
-  .page { padding: 48px 24px 64px; max-width: 1000px; }
-  h1 { font-size: clamp(30px, 3.4vw, 40px); }
-  .sub { color: var(--muted); margin: 12px 0 32px; max-width: 68ch; }
-  .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
-  /* Capped: a slider six hundred pixels wide is harder to place than a
-     short one, and the preview is the thing worth the width. */
-  .panel { flex: 1 1 280px; min-width: 280px; max-width: 560px; }
-  .preview-wrap {
-    flex: 0 0 auto; border: 1px solid var(--line); border-radius: 10px;
-    background: #fff; padding: 12px;
-  }
-  canvas#pv {
-    width: 240px; height: 400px; display: block;
-    image-rendering: pixelated; border: 1px solid var(--line);
-    background: #fff; touch-action: none; cursor: grab;
-  }
+  .box { padding: 0; }
+  .box > .eyebrow { padding: 12px 16px; border-bottom: 2px dotted var(--ink); }
+  .box > .in { padding: 16px; display: grid; gap: 16px; }
+  .drop { border: 2px dashed var(--ink); background: var(--card); padding: 26px 16px; text-align: center; cursor: pointer; display: grid; justify-items: center; gap: 6px; }
+  .drop b { font-size: 17px; }
+  .drop span { font-size: 14px; color: var(--muted); }
+  .drop.hot { background: var(--yellow); border-style: solid; }
+  .hints { margin-top: 36px; display: grid; gap: 12px; max-width: 76ch; }
+
+  .wp { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 32px; margin-top: 28px; align-items: start; }
+  .ctl { display: grid; gap: 24px; }
+  .slider-row { display: flex; gap: 12px; align-items: center; }
+  .slider-row output { min-width: 4.5ch; text-align: right; font-family: var(--mono); font-size: 13px; }
+  .row2 { display: flex; gap: 10px; align-items: stretch; }
+  .row2 .seg { flex: 1; }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 15px; }
+  .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .checks input { width: 18px; height: 18px; }
+  #save { width: 100%; }
+  .pvbox { padding: 0; position: sticky; top: 84px; }
+  .pvbox > .eyebrow { padding: 12px 16px; border-bottom: 2px dotted var(--ink); }
+  .pvin { display: flex; flex-wrap: wrap; gap: 28px; align-items: center; justify-content: center; padding: 28px 20px; }
+  .pvframe { border: 3px solid var(--ink); border-radius: 18px; padding: 14px; background: var(--card); box-shadow: var(--sh6); }
+  canvas#pv { width: 240px; height: 400px; display: block; border: 2px solid var(--ink); background: #fff; touch-action: none; cursor: grab; }
   canvas#pv.dragging { cursor: grabbing; }
-  .pvcap { font-size: 12px; color: var(--muted); text-align: center; margin-top: 8px; }
-  .drop {
-    border: 1.5px dashed var(--line); border-radius: 10px; background: #fff;
-    padding: 24px 16px; text-align: center; color: var(--muted);
-    cursor: pointer; margin-bottom: 20px;
+  .pvcap { font-family: var(--mono); font-size: 12px; letter-spacing: 1px; color: var(--muted); text-align: center; margin-top: 10px; text-transform: uppercase; }
+  .pvnote { max-width: 260px; font-size: 15px; }
+  .pvnote p + p { margin-top: 10px; }
+  @media (max-width: 900px) {
+    .wp { grid-template-columns: minmax(0, 1fr); }
+    .ctl { display: contents; }
+    .ctl > :nth-child(1) { order: 1; } .pvbox { position: static; order: 2; } .ctl > :nth-child(2) { order: 3; } .ctl > :nth-child(3) { order: 4; }
+    .wp { gap: 24px; }
+    .pvnote { display: none; }
   }
-  .drop.hot { border-color: var(--fg); color: var(--fg); }
-  .group { margin-bottom: 16px; }
-  .ghead {
-    font-size: 13px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: 0.08em; color: var(--muted); margin-bottom: 6px;
-  }
-  .opts { display: flex; gap: 8px; flex-wrap: wrap; }
-  .opts label {
-    border: 1px solid var(--line); border-radius: 8px; background: #fff;
-    padding: 6px 12px; cursor: pointer; font-size: 14px; user-select: none;
-  }
-  .opts label:has(input:checked) { border-color: var(--fg); font-weight: 600; }
-  .opts input { display: none; }
-  input[type=range] { width: 100%; accent-color: var(--fg); }
-  .slider-row { display: flex; gap: 10px; align-items: center; font-size: 14px; }
-  .slider-row output { min-width: 4ch; text-align: right; color: var(--muted); }
-  button.act {
-    width: 100%; padding: 13px; border: 0; border-radius: 10px;
-    background: var(--fg); color: #fff; font: 600 16px system-ui;
-    cursor: pointer; margin-top: 4px;
-  }
-  button.act:disabled { background: #a1a1aa; }
-  button.small {
-    padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px;
-    background: #fff; color: var(--fg); font: 500 14px system-ui; cursor: pointer;
-  }
-  input[type=text] {
-    width: 100%; padding: 10px 12px; border: 1px solid var(--line);
-    border-radius: 8px; font: inherit; background: #fff;
-  }
-  .hint { font-size: 14px; color: var(--muted); margin-top: 16px; }
-  .hint code { font-size: 13px; }
 </style>
 </head>
 <body>
-
-<header class="site-header">
+<header class="site-header" id="top">
   <div class="inner">
-    <a class="mark" href="index.html" aria-label="Toybox">
-      <span>T</span><span>O</span><span>Y</span><span>B</span><span>O</span><span>X</span>
-    </a>
-    <nav class="site-nav">
-      <a href="index.html">Install</a>
-      <a href="wallpaper.html" aria-current="page">Wallpapers</a>
-      <a href="editor.html">Notes &amp; cards</a>
-      <a href="recipe.html">Recipes</a>
-      <a href="slicer.html">Slicer</a>
-      <a href="checklist.html">First-boot checklist</a>
-      <a href="https://github.com/z4b333/sticky-toybox">Source</a>
-    </nav>
+    <a class="logo" href="index.html"><span class="tile"><svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true" style="display:block;flex:none"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#111111"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#111111"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#111111"/><path d="M12 46H84L78 90H18Z" fill="#111111" stroke="#111111" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#111111" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)"><path d="M25 58H45M35 58V84" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linecap="square"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="square"/></g></svg></span><span class="word">TOYBOX</span><span class="sr"> home</span></a>
+    <a class="chip" id="hdr-ver" href="index.html#new" hidden></a>
+    <span class="spacer"></span>
+    <button class="menubtn" id="menubtn" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M4 7h18M4 13h18M4 19h18"/></svg></button>
+    <nav class="site-nav" id="site-nav" aria-label="Main"><a href="index.html">Install</a><a href="wallpaper.html" aria-current="page">Wallpapers</a><a href="editor.html">Notes &amp; cards</a><a href="recipe.html">Recipes</a><a href="slicer.html">Slicer</a><a href="checklist.html">Checklist</a></nav>
+    <a class="srcbtn" href="https://github.com/z4b333/sticky-toybox"><svg width="18" height="18" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M9 7l-6 6 6 6M17 7l6 6-6 6"/></svg>Source</a>
   </div>
-</header>
+</header><main class="wrap page">
+<a class="titlebar" href="index.html" aria-label="Back to Toybox"><span class="peel"><svg xmlns="http://www.w3.org/2000/svg" width="50" height="50" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 64 64"><polygon points="0,0 60,0 0,60" fill="currentColor"/><polygon points="60,0 45,38 0,60" fill="#FFFFFF"/><polygon points="45,38 38,45 0,60" fill="#FFFFFF"/><line x1="60" y1="0" x2="45" y2="38" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><line x1="45" y1="38" x2="38" y2="45" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><line x1="38" y1="45" x2="0" y2="60" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><line x1="60" y1="0" x2="0" y2="60" stroke="currentColor" stroke-width="0.7" stroke-linecap="round"/><line x1="41" y1="33" x2="33" y2="41" stroke="currentColor" stroke-width="0.7" stroke-linecap="round"/><line x1="21" y1="9" x2="10" y2="20" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/><line x1="10" y1="20" x2="21" y2="31" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/><line x1="10" y1="20" x2="32" y2="20" stroke="#FFFFFF" stroke-width="3.0" stroke-linecap="round"/></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><rect x="6.0" y="9.0" width="28.0" height="22.0" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="27" cy="15" r="3" fill="currentColor"/><line x1="9" y1="28" x2="17" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="17" y1="18" x2="25" y2="28" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Wallpaper</span><span class="more" aria-hidden="true"><i></i><i></i><i></i></span></a>
+<div class="pagehead"><div><h1>Wallpaper maker</h1><p class="lede">Any picture, turned into one 480 &times; 800 BMP the Sticky uses everywhere: Home, the lock screen, the sleeping screen and book covers.</p></div><p class="meta">Runs in your browser &middot; nothing is uploaded</p></div>
 
-<main class="wrap page">
-  <h1>Wallpaper maker</h1>
-  <p class="sub">Turns any picture into one grey BMP the device uses everywhere
-  — wallpaper, lock screen, sleeping screen, book covers. Entirely in this
-  browser, nothing is uploaded anywhere. The preview is exactly what the
-  panel will show, 480 × 800.</p>
-
-  <div class="drop" id="drop">
-    tap to choose a picture, or drop one here
-    <input type="file" id="file" accept="image/*" hidden>
-  </div>
-
-  <div class="row">
-    <div class="preview-wrap">
-      <canvas id="pv" width="480" height="800"></canvas>
-      <div class="pvcap">half size · drag to reposition</div>
+<div class="wp">
+  <div class="ctl">
+    <div class="card box">
+      <p class="eyebrow"><span class="n">01</span>Picture</p>
+      <div class="in">
+        <div class="drop" id="drop"><svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><rect x="6.0" y="9.0" width="28.0" height="22.0" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="27" cy="15" r="3" fill="currentColor"/><line x1="9" y1="28" x2="17" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="17" y1="18" x2="25" y2="28" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>Drop a picture, or choose one</b><span>Tap to choose a JPG, PNG or WebP</span>
+          <input type="file" id="file" accept="image/*" hidden></div>
+      </div>
     </div>
 
-    <div class="panel">
-      <div class="group">
-        <div class="ghead">Fit &amp; crop</div>
-        <div class="opts">
-          <label><input type="radio" name="fit" value="fit" checked>whole picture</label>
-          <label><input type="radio" name="fit" value="fill">fill the panel</label>
-          <button class="small" id="rot">rotate 90°</button>
+    <div class="card box">
+      <p class="eyebrow"><span class="n">02</span>Look</p>
+      <div class="in">
+        <div class="group">
+          <div class="ghead">Fit &amp; crop</div>
+          <div class="row2">
+            <div class="seg">
+              <label><input type="radio" name="fit" value="fit" checked>Whole picture</label>
+              <label><input type="radio" name="fit" value="fill">Fill the panel</label>
+            </div>
+            <button class="small" id="rot" type="button">Rotate 90&deg;</button>
+          </div>
+        </div>
+        <div class="group">
+          <div class="ghead">Zoom</div>
+          <div class="slider-row"><input type="range" id="zoom" min="100" max="300" value="100"><output id="zoomv">100%</output></div>
+        </div>
+        <div class="group">
+          <div class="ghead">Brightness</div>
+          <div class="slider-row"><input type="range" id="bright" min="-100" max="100" value="0"><output id="brightv">0</output></div>
+        </div>
+        <div class="group">
+          <div class="ghead">Contrast</div>
+          <div class="slider-row"><input type="range" id="contrast" min="-100" max="100" value="0"><output id="contrastv">0</output></div>
+        </div>
+        <div class="group">
+          <div class="ghead">Dithering</div>
+          <div class="seg">
+            <label><input type="radio" name="algo" value="fs" checked>Floyd&ndash;Steinberg</label>
+            <label><input type="radio" name="algo" value="atkinson">Atkinson</label>
+            <label><input type="radio" name="algo" value="ordered">Ordered</label>
+            <label><input type="radio" name="algo" value="thresh">Threshold</label>
+          </div>
+        </div>
+        <div class="group" id="threshG" style="display:none">
+          <div class="ghead">Threshold</div>
+          <div class="slider-row"><input type="range" id="thresh" min="10" max="245" value="128"><output id="threshv">128</output></div>
+        </div>
+        <div class="group">
+          <div class="ghead">Extras</div>
+          <div class="checks">
+            <label><input type="checkbox" id="stretch">Auto contrast 2&ndash;98%</label>
+            <label><input type="checkbox" id="invert">Invert</label>
+          </div>
         </div>
       </div>
+    </div>
 
-      <div class="group">
-        <div class="ghead">Zoom</div>
-        <div class="slider-row">
-          <input type="range" id="zoom" min="100" max="300" value="100">
-          <output id="zoomv">100%</output>
+    <div class="card box">
+      <p class="eyebrow"><span class="n">03</span>Save</p>
+      <div class="in">
+        <div class="group">
+          <div class="ghead">File name</div>
+          <input type="text" id="fname" value="wallpaper.bmp" spellcheck="false">
         </div>
+        <button class="act" id="save" disabled><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M13 4v13M8 12l5 5 5-5M5 22h16"/></svg>Download .bmp</button>
+        <p class="hint">Copy it to <code>/wallpapers</code> on the card, then pick it on the Sticky under Settings &rsaquo; Wallpaper or Lock picture.</p>
       </div>
-
-      <div class="group">
-        <div class="ghead">Brightness</div>
-        <div class="slider-row">
-          <input type="range" id="bright" min="-100" max="100" value="0">
-          <output id="brightv">0</output>
-        </div>
-      </div>
-
-      <div class="group">
-        <div class="ghead">Contrast</div>
-        <div class="slider-row">
-          <input type="range" id="contrast" min="-100" max="100" value="0">
-          <output id="contrastv">0</output>
-        </div>
-      </div>
-
-      <div class="group">
-        <div class="ghead">Dithering</div>
-        <div class="opts">
-          <label><input type="radio" name="algo" value="fs" checked>Floyd–Steinberg</label>
-          <label><input type="radio" name="algo" value="atkinson">Atkinson</label>
-          <label><input type="radio" name="algo" value="ordered">ordered</label>
-          <label><input type="radio" name="algo" value="thresh">threshold</label>
-        </div>
-      </div>
-
-      <div class="group" id="threshG" style="display:none">
-        <div class="ghead">Threshold</div>
-        <div class="slider-row">
-          <input type="range" id="thresh" min="10" max="245" value="128">
-          <output id="threshv">128</output>
-        </div>
-      </div>
-
-      <div class="group">
-        <div class="ghead">Extras</div>
-        <div class="opts">
-          <label><input type="checkbox" id="stretch">auto contrast 2–98%</label>
-          <label><input type="checkbox" id="invert">invert</label>
-        </div>
-      </div>
-
-      <div class="group">
-        <div class="ghead">File name</div>
-        <input type="text" id="fname" value="wallpaper.bmp" spellcheck="false">
-      </div>
-
-      <button class="act" id="save" disabled>Download .bmp</button>
     </div>
   </div>
 
-  <p class="hint">One picture at a time here. For a folder of them &mdash;
-  sleep art, covers, a set of wallpapers &mdash; <a href="https://github.com/z4b333/Toybox-slicer">Toybox
-  Slicer</a> does the same conversion in batches on the desktop, alongside the
-  comic and EPUB work.</p>
+  <div class="card pvbox">
+    <p class="eyebrow">Preview &middot; 480 &times; 800</p>
+    <div class="pvin">
+      <div>
+        <div class="pvframe"><canvas id="pv" width="480" height="800"></canvas></div>
+        <div class="pvcap">Half size &middot; drag to move</div>
+      </div>
+      <div class="pvnote">
+        <p><b>What you see is what the Sticky shows.</b> The preview is the panel&rsquo;s own one-bit picture, at half its size.</p>
+        <p class="hint">Fit or Fill can be changed again on the Sticky, under the current picture.</p>
+      </div>
+    </div>
+  </div>
+</div>
 
-  <p class="hint">One file, every job. Put the BMP in <code>/wallpapers</code>
-  (or the card's root) and pick it on the device under <b>settings →
-  Wallpaper</b> or <b>Lock screen → FROM&nbsp;CARD</b> — the lock picture keeps
-  its four greys, the wallpaper is redrawn in crisp black and white.</p>
-
-  <p class="hint">For the sleeping screen, save it as <code>/sleep.bmp</code>
-  (or drop several in <code>/.sleep/</code> for a random one each time).
-  Named <code>&lt;book&nbsp;name&gt;.cover.bmp</code> beside a book it becomes
-  that book's cover. The same files work on the Xteink X3/X4 and
-  CrossPoint/CrossInk/matcha family.</p>
-
+<div class="hints">
+  <p class="hint"><b>One file, every job.</b> Put the BMP in <code>/wallpapers</code> (or the card&rsquo;s root) and pick it under <b>Settings &rsaquo; Wallpaper</b> or <b>Lock picture &rsaquo; FROM&nbsp;CARD</b>. The lock picture keeps its four greys; the wallpaper is redrawn in crisp black and white.</p>
+  <p class="hint"><b>Sleeping screen and covers.</b> Save it as <code>/sleep.bmp</code>, or drop several in <code>/.sleep/</code> for a random one each time. Named <code>&lt;book&nbsp;name&gt;.cover.bmp</code> beside a book, it becomes that book&rsquo;s cover. The same files work on the Xteink X3/X4 and the CrossPoint, CrossInk and matcha family.</p>
+  <p class="hint"><b>A folder of them?</b> <a href="https://github.com/z4b333/Toybox-slicer">Toybox Slicer</a> does the same conversion in batches on a computer.</p>
+</div>
 </main>
-
 <footer class="site-footer">
   <div class="inner">
-    <span>Toybox for the Seeed reTerminal Sticky</span>
-    <a href="index.html">Web installer</a>
-    <a href="wallpaper.html">Wallpaper maker</a>
-    <a href="editor.html">Notes &amp; flashcards</a>
-    <a href="recipe.html">Recipe grabber</a>
-    <a href="slicer.html">EPUB slicer</a>
-    <a href="checklist.html">First-boot checklist</a>
-    <a href="https://github.com/z4b333/sticky-toybox">Source on GitHub</a>
+    <div class="about">
+      <a class="logo" href="index.html"><svg width="46" height="46" viewBox="0 0 100 100" aria-hidden="true" style="display:block;flex:none"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#FFFFFF"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#FFFFFF"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#FFFFFF"/><path d="M12 46H84L78 90H18Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)"><path d="M25 58H45M35 58V84" fill="none" stroke="#111111" stroke-width="6.5" stroke-linecap="square"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" fill="none" stroke="#111111" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="square"/></g></svg><span class="word">TOYBOX</span></a>
+      <p>A second screen for the Seeed reTerminal Sticky. Games, notes, books and tools on e-paper.</p>
+    </div>
+    <div class="cols">
+      <div><h4>TOOLS</h4><ul>
+        <li><a href="wallpaper.html">Wallpaper maker</a></li>
+        <li><a href="editor.html">Notes &amp; flashcards</a></li>
+        <li><a href="recipe.html">Recipe grabber</a></li>
+        <li><a href="slicer.html">EPUB slicer</a></li>
+        <li><a href="checklist.html">First-boot checklist</a></li></ul></div>
+      <div><h4>FIRMWARE</h4><ul>
+        <li><a href="index.html#install">Install</a></li>
+        <li><a href="index.html#new">What&rsquo;s new</a></li>
+        <li><a href="index.html#help">Help</a></li>
+        <li><a href="https://github.com/z4b333/sticky-toybox/blob/master/docs/BRINGUP.md">Bring-up guide</a></li></ul></div>
+      <div><h4>ELSEWHERE</h4><ul>
+        <li><a href="https://github.com/z4b333/sticky-toybox">Source on GitHub</a></li>
+        <li><a href="https://github.com/z4b333/Toybox-slicer">Toybox Slicer for PC</a></li></ul></div>
+    </div>
   </div>
+  <div class="base"><span>MADE FOR THINGS THAT STAY</span><span>MIT LICENCE &middot; 2026</span></div>
 </footer>
-
+<script src="site.js" defer></script>
 <script>
 'use strict';
 // Everything happens in this page. One output for every job on the device:

@@ -3,128 +3,90 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Toybox · Note and flashcard editor</title>
-<meta name="description" content="Write notes and flashcard decks for the Toybox firmware on the Seeed reTerminal Sticky, and download them straight onto the SD card. Nothing is uploaded.">
+<title>Toybox · Notes & flashcards</title>
+<meta name="description" content="Write notes and flashcard decks for Toybox on the reTerminal Sticky, then drop the file on the SD card.">
+<meta name="theme-color" content="#FFD84D">
+<meta property="og:title" content="Toybox · Notes & flashcards">
+<meta property="og:description" content="Write notes and flashcard decks for Toybox on the reTerminal Sticky, then drop the file on the SD card.">
+<meta property="og:image" content="https://z4b333.github.io/sticky-toybox/art/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&amp;family=Noto+Sans+Thai+Looped:wght@400;500;600;700&amp;family=Noto+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="site.css">
 <style>
-  /* Page-local only; the frame, the type and the header live in site.css. */
-  .page { padding: 48px 24px 64px; max-width: 940px; }
-  h1 { font-size: clamp(30px, 3.4vw, 40px); }
-  .sub { color: var(--muted); margin: 12px 0 28px; max-width: 68ch; }
+  .box { padding: 0; }
+  .box > .eyebrow { padding: 12px 16px; border-bottom: 2px dotted var(--ink); }
+  .box > .in { padding: 16px; display: grid; gap: 16px; }
+  .drop { border: 2px dashed var(--ink); background: var(--card); padding: 26px 16px; text-align: center; cursor: pointer; display: grid; justify-items: center; gap: 6px; }
+  .drop b { font-size: 17px; }
+  .drop span { font-size: 14px; color: var(--muted); }
+  .drop.hot { background: var(--yellow); border-style: solid; }
+  .hints { margin-top: 36px; display: grid; gap: 12px; max-width: 76ch; }
 
-  /* The two editors. Tabs rather than two pages: they are the same job (make a
-     file, put it on the card) and share every instruction below them. */
-  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 26px; }
-  .tabs button {
-    background: none; border: 0; border-bottom: 2px solid transparent;
-    padding: 10px 14px; font: 600 16px system-ui, sans-serif;
-    color: var(--muted); cursor: pointer; margin-bottom: -1px;
-  }
-  .tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fg); }
-  /* site.css gives every <section> 64 px of air and a rule between siblings,
-     which is right for a landing page and wrong for two panes of one form. */
-  .pane { padding: 0; border-top: 0; }
+  .tabs { display: flex; border: 2px solid var(--ink); background: var(--card); width: max-content; max-width: 100%; margin: 28px 0 0; box-shadow: var(--sh3); }
+  .tabs button { background: none; border: 0; padding: 10px 22px; font: 700 16px var(--sans); color: var(--ink); cursor: pointer; display: flex; gap: 8px; align-items: center; }
+  .tabs button + button { border-left: 2px solid var(--ink); }
+  .tabs button[aria-selected="true"] { background: var(--ink); color: #fff; }
+  .pane { padding: 24px; margin-top: 20px; background: var(--card); border: 2px solid var(--ink); box-shadow: var(--sh4); }
   .pane[hidden] { display: none; }
-  #onto { padding: 30px 0 0; margin-top: 40px; }
-
-  label.f { display: block; font-size: 14px; font-weight: 600; margin: 18px 0 6px; }
-  input[type=text], textarea {
-    width: 100%; padding: 10px 12px; border: 1px solid var(--line);
-    border-radius: 8px; font: inherit; background: #fff;
-  }
-  textarea { min-height: 300px; resize: vertical; font-size: 15px;
-             font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-  /* The formatting bar sits on top of the textarea and shares its border, so
-     the two read as one field rather than as a strip of buttons that happens
-     to be above a box. */
-  .mdbar {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
-    border: 1px solid var(--line); border-bottom: 0;
-    border-radius: 8px 8px 0 0; background: #fff; padding: 6px 8px;
-  }
-  .mdbar button {
-    border: 1px solid transparent; background: none; border-radius: 6px;
-    padding: 6px 10px; min-width: 38px; cursor: pointer;
-    font: 500 15px system-ui, sans-serif; color: var(--fg);
-  }
-  .mdbar button:hover { background: #f0f0f2; border-color: var(--line); }
-  .mdbar button:active { background: var(--line); }
-  .mdbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
-  .mdbar + textarea { border-radius: 0 0 8px 8px; }
-
-  .count { font-size: 13px; color: var(--muted); margin-top: 6px; }
-  .count.over { color: #b91c1c; font-weight: 600; }
-
-  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 18px; }
+  label.f { margin: 20px 0 8px; }
+  .pane > label.f:first-child { margin-top: 0; }
+  textarea { min-height: 300px; font-family: var(--mono); font-size: 14px; line-height: 1.6; }
+  .mdbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; border: 2px solid var(--ink); border-bottom: 0; background: var(--paper); padding: 6px 8px; }
+  .mdbar button { border: 2px solid transparent; background: none; padding: 5px 10px; min-width: 38px; cursor: pointer; font: 600 14px var(--sans); color: var(--ink); }
+  .mdbar button:hover { background: var(--card); border-color: var(--ink); }
+  .mdbar button:active { background: var(--yellow); }
+  .mdbar .sep { width: 2px; height: 22px; background: var(--ink); margin: 0 4px; }
+  .count { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .count.over { color: var(--bad); font-weight: 700; }
+  .bar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 20px; }
   .filename { font-size: 14px; color: var(--muted); }
-  .filename code { font-size: 13px; }
-
-  /* The deck table. Two columns and a delete key, because that is exactly what
-     one line of the file is -- a front, a back, and the choice to remove it. */
-  table.deck { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  table.deck th {
-    text-align: left; font-size: 13px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: 0.06em; color: var(--muted); padding: 0 8px 6px 0;
-  }
+  table.deck { width: 100%; border-collapse: collapse; }
+  table.deck th { text-align: left; font-family: var(--mono); font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; padding: 0 8px 6px 0; }
   table.deck td { padding: 3px 8px 3px 0; vertical-align: top; }
-  table.deck td:last-child { padding-right: 0; width: 38px; }
+  table.deck td:last-child { padding-right: 0; width: 42px; }
   table.deck input { font-size: 15px; padding: 8px 10px; }
-  table.deck input.long { border-color: #b91c1c; }
-  button.x {
-    width: 34px; height: 38px; border: 1px solid var(--line); background: #fff;
-    border-radius: 8px; cursor: pointer; color: var(--muted); font-size: 16px;
-  }
-  button.x:hover { color: var(--fg); border-color: var(--line-strong); }
-
-  .paste { margin-top: 26px; }
+  table.deck input.long { border-color: var(--bad); background: #FBEDEC; }
+  button.x { width: 42px; height: 42px; border: 2px solid var(--ink); background: var(--card); cursor: pointer; font-size: 16px; color: var(--ink); }
+  button.x:hover { background: var(--yellow); }
+  .paste { margin-top: 28px; padding-top: 20px; border-top: 2px dotted var(--ink); }
   .paste textarea { min-height: 120px; }
-
   .note { font-size: 15px; color: var(--muted); margin-top: 10px; }
-  .warn { color: #b91c1c; font-size: 14px; margin-top: 10px; min-height: 1.3em; }
-
-  .cheats { margin-top: 12px; }
-  .cheats table { border-collapse: collapse; font-size: 15px; }
-  .cheats td { padding: 3px 18px 3px 0; }
+  .warn { color: var(--bad); font-size: 14px; font-weight: 600; margin-top: 10px; min-height: 1.3em; }
+  .cheats { margin-top: 28px; padding-top: 20px; border-top: 2px dotted var(--ink); }
+  .cheats table { border-collapse: collapse; font-size: 15px; margin-top: 10px; }
+  .cheats td { padding: 6px 18px 6px 0; border-bottom: 2px solid var(--ink); }
   .cheats td:first-child { white-space: nowrap; }
-
+  #onto { padding: 44px 0 0; }
+  #onto h2 { margin: 10px 0 6px; font-size: clamp(26px, 3vw, 34px); }
   .steps { max-width: 68ch; padding-left: 22px; }
   .steps li { margin-top: 6px; }
   #onto p.note { max-width: 68ch; }
+  @media (max-width: 600px) { .pane { padding: 16px; } .tabs { width: 100%; } .tabs button { flex: 1; justify-content: center; padding: 10px; } .cheats td:first-child { white-space: normal; } }
 </style>
 </head>
 <body>
-
-<header class="site-header">
+<header class="site-header" id="top">
   <div class="inner">
-    <a class="mark" href="index.html" aria-label="Toybox">
-      <span>T</span><span>O</span><span>Y</span><span>B</span><span>O</span><span>X</span>
-    </a>
-    <nav class="site-nav">
-      <a href="index.html">Install</a>
-      <a href="wallpaper.html">Wallpapers</a>
-      <a href="editor.html" aria-current="page">Notes &amp; cards</a>
-      <a href="recipe.html">Recipes</a>
-      <a href="slicer.html">Slicer</a>
-      <a href="checklist.html">First-boot checklist</a>
-      <a href="https://github.com/z4b333/sticky-toybox">Source</a>
-    </nav>
+    <a class="logo" href="index.html"><span class="tile"><svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true" style="display:block;flex:none"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#111111"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#111111"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#111111"/><path d="M12 46H84L78 90H18Z" fill="#111111" stroke="#111111" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#111111" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)"><path d="M25 58H45M35 58V84" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linecap="square"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="square"/></g></svg></span><span class="word">TOYBOX</span><span class="sr"> home</span></a>
+    <a class="chip" id="hdr-ver" href="index.html#new" hidden></a>
+    <span class="spacer"></span>
+    <button class="menubtn" id="menubtn" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M4 7h18M4 13h18M4 19h18"/></svg></button>
+    <nav class="site-nav" id="site-nav" aria-label="Main"><a href="index.html">Install</a><a href="wallpaper.html">Wallpapers</a><a href="editor.html" aria-current="page">Notes &amp; cards</a><a href="recipe.html">Recipes</a><a href="slicer.html">Slicer</a><a href="checklist.html">Checklist</a></nav>
+    <a class="srcbtn" href="https://github.com/z4b333/sticky-toybox"><svg width="18" height="18" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M9 7l-6 6 6 6M17 7l6 6-6 6"/></svg>Source</a>
   </div>
-</header>
+</header><main class="wrap page">
+<a class="titlebar" href="index.html" aria-label="Back to Toybox"><span class="peel"><svg xmlns="http://www.w3.org/2000/svg" width="50" height="50" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 64 64"><polygon points="0,0 60,0 0,60" fill="currentColor"/><polygon points="60,0 45,38 0,60" fill="#FFFFFF"/><polygon points="45,38 38,45 0,60" fill="#FFFFFF"/><line x1="60" y1="0" x2="45" y2="38" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><line x1="45" y1="38" x2="38" y2="45" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><line x1="38" y1="45" x2="0" y2="60" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><line x1="60" y1="0" x2="0" y2="60" stroke="currentColor" stroke-width="0.7" stroke-linecap="round"/><line x1="41" y1="33" x2="33" y2="41" stroke="currentColor" stroke-width="0.7" stroke-linecap="round"/><line x1="21" y1="9" x2="10" y2="20" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/><line x1="10" y1="20" x2="21" y2="31" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/><line x1="10" y1="20" x2="32" y2="20" stroke="#FFFFFF" stroke-width="3.0" stroke-linecap="round"/></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="60.0" y="38.0" width="140.0" height="184.0" rx="16.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="92" y1="92" x2="168" y2="92" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="92" r="10" fill="currentColor"/><circle cx="168" cy="92" r="10" fill="currentColor"/><line x1="92" y1="130" x2="168" y2="130" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="130" r="10" fill="currentColor"/><circle cx="168" cy="130" r="10" fill="currentColor"/><line x1="92" y1="168" x2="135" y2="168" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="168" r="10" fill="currentColor"/><circle cx="135" cy="168" r="10" fill="currentColor"/></svg>Notes</span><span class="more" aria-hidden="true"><i></i><i></i><i></i></span></a>
+<div class="pagehead"><div><h1>Notes &amp; flashcards</h1><p class="lede">Write on a proper keyboard, download the file and drop it on the SD card. The Sticky reads it from <code>/notes</code> or <code>/decks</code>.</p></div><p class="meta">Runs in your browser &middot; nothing is uploaded</p></div>
 
-<main class="wrap page">
-  <h1>Notes &amp; flashcards</h1>
-  <p class="sub">Write here on a proper keyboard, download the file, and drop it
-  on the SD card. The device reads it from <code>/notes</code> or
-  <code>/decks</code> — no wifi, no pairing. Nothing here is uploaded anywhere;
-  the file is built in this browser.</p>
-
-  <div class="tabs" role="tablist">
-    <button role="tab" id="tab-note" aria-selected="true" aria-controls="pane-note">Note</button>
-    <button role="tab" id="tab-deck" aria-selected="false" aria-controls="pane-deck">Flashcards</button>
-  </div>
-
-  <!-- ============================ NOTES ============================== -->
-  <section class="pane" id="pane-note" role="tabpanel" aria-labelledby="tab-note">
+<div class="tabs" role="tablist">
+  <button role="tab" id="tab-note" aria-selected="true" aria-controls="pane-note"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="60.0" y="38.0" width="140.0" height="184.0" rx="16.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="92" y1="92" x2="168" y2="92" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="92" r="10" fill="currentColor"/><circle cx="168" cy="92" r="10" fill="currentColor"/><line x1="92" y1="130" x2="168" y2="130" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="130" r="10" fill="currentColor"/><circle cx="168" cy="130" r="10" fill="currentColor"/><line x1="92" y1="168" x2="135" y2="168" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="168" r="10" fill="currentColor"/><circle cx="135" cy="168" r="10" fill="currentColor"/></svg>Note</button>
+  <button role="tab" id="tab-deck" aria-selected="false" aria-controls="pane-deck"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="25.0" y="90.0" width="160.0" height="130.0" rx="20.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="70" y1="45" x2="210" y2="45" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="70" cy="45" r="10" fill="currentColor"/><circle cx="210" cy="45" r="10" fill="currentColor"/><line x1="210" y1="45" x2="212" y2="45" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="210" cy="45" r="10" fill="currentColor"/><circle cx="212" cy="45" r="10" fill="currentColor"/><line x1="212" y1="45" x2="214" y2="45" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="212" cy="45" r="10" fill="currentColor"/><circle cx="214" cy="45" r="10" fill="currentColor"/><line x1="214" y1="45" x2="216" y2="46" stroke="currentColor" stroke-width="18.8" stroke-linecap="round"/><circle cx="214" cy="45" r="10" fill="currentColor"/><circle cx="216" cy="46" r="10" fill="currentColor"/><line x1="216" y1="46" x2="218" y2="47" stroke="currentColor" stroke-width="18.8" stroke-linecap="round"/><circle cx="216" cy="46" r="10" fill="currentColor"/><circle cx="218" cy="47" r="10" fill="currentColor"/><line x1="218" y1="47" x2="219" y2="47" stroke="currentColor" stroke-width="22.0" stroke-linecap="round"/><circle cx="218" cy="47" r="10" fill="currentColor"/><circle cx="219" cy="47" r="10" fill="currentColor"/><line x1="219" y1="47" x2="221" y2="48" stroke="currentColor" stroke-width="20.6" stroke-linecap="round"/><circle cx="219" cy="47" r="10" fill="currentColor"/><circle cx="221" cy="48" r="10" fill="currentColor"/><line x1="221" y1="48" x2="223" y2="50" stroke="currentColor" stroke-width="17.7" stroke-linecap="round"/><circle cx="221" cy="48" r="10" fill="currentColor"/><circle cx="223" cy="50" r="10" fill="currentColor"/><line x1="223" y1="50" x2="224" y2="51" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="223" cy="50" r="10" fill="currentColor"/><circle cx="224" cy="51" r="10" fill="currentColor"/><line x1="224" y1="51" x2="225" y2="52" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="224" cy="51" r="10" fill="currentColor"/><circle cx="225" cy="52" r="10" fill="currentColor"/><line x1="225" y1="52" x2="227" y2="54" stroke="currentColor" stroke-width="17.7" stroke-linecap="round"/><circle cx="225" cy="52" r="10" fill="currentColor"/><circle cx="227" cy="54" r="10" fill="currentColor"/><line x1="227" y1="54" x2="228" y2="56" stroke="currentColor" stroke-width="20.6" stroke-linecap="round"/><circle cx="227" cy="54" r="10" fill="currentColor"/><circle cx="228" cy="56" r="10" fill="currentColor"/><line x1="228" y1="56" x2="228" y2="57" stroke="currentColor" stroke-width="22.0" stroke-linecap="round"/><circle cx="228" cy="56" r="10" fill="currentColor"/><circle cx="228" cy="57" r="10" fill="currentColor"/><line x1="228" y1="57" x2="229" y2="59" stroke="currentColor" stroke-width="18.8" stroke-linecap="round"/><circle cx="228" cy="57" r="10" fill="currentColor"/><circle cx="229" cy="59" r="10" fill="currentColor"/><line x1="229" y1="59" x2="230" y2="61" stroke="currentColor" stroke-width="18.8" stroke-linecap="round"/><circle cx="229" cy="59" r="10" fill="currentColor"/><circle cx="230" cy="61" r="10" fill="currentColor"/><line x1="230" y1="61" x2="230" y2="63" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="230" cy="61" r="10" fill="currentColor"/><circle cx="230" cy="63" r="10" fill="currentColor"/><line x1="230" y1="63" x2="230" y2="65" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="230" cy="63" r="10" fill="currentColor"/><circle cx="230" cy="65" r="10" fill="currentColor"/><line x1="230" y1="65" x2="230" y2="175" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="230" cy="65" r="10" fill="currentColor"/><circle cx="230" cy="175" r="10" fill="currentColor"/></svg>Flashcards</button>
+</div>
+<section class="pane" id="pane-note" role="tabpanel" aria-labelledby="tab-note">
     <label class="f" for="n-name">Note name</label>
     <input type="text" id="n-name" value="shopping" maxlength="24" spellcheck="false">
     <div class="count" id="n-namecount"></div>
@@ -164,7 +126,7 @@
     <div class="count" id="n-count"></div>
 
     <div class="bar">
-      <button class="actbtn" id="n-dl">Download the note</button>
+      <button class="actbtn" id="n-dl"><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M13 4v13M8 12l5 5 5-5M5 22h16"/></svg>Download the note</button>
       <span class="filename">saves as <code id="n-file">shopping.md</code></span>
     </div>
 
@@ -184,9 +146,7 @@
       </table>
     </div>
   </section>
-
-  <!-- ========================== FLASHCARDS =========================== -->
-  <section class="pane" id="pane-deck" role="tabpanel" aria-labelledby="tab-deck" hidden>
+<section class="pane" id="pane-deck" role="tabpanel" aria-labelledby="tab-deck" hidden>
     <label class="f" for="d-name">Deck name</label>
     <input type="text" id="d-name" value="french starter" maxlength="24" spellcheck="false">
     <div class="count" id="d-namecount"></div>
@@ -203,7 +163,7 @@
     <div class="warn" id="d-warn"></div>
 
     <div class="bar">
-      <button class="actbtn" id="d-dl">Download the deck</button>
+      <button class="actbtn" id="d-dl"><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M13 4v13M8 12l5 5 5-5M5 22h16"/></svg>Download the deck</button>
       <span class="filename">saves as <code id="d-file">french starter.tsv</code></span>
     </div>
 
@@ -222,9 +182,8 @@ merci	thank you"></textarea>
       </div>
     </div>
   </section>
-
-  <!-- =========================== ONTO THE CARD ======================= -->
-  <section id="onto">
+<section id="onto">
+    <p class="eyebrow">Onto the Sticky</p>
     <h2>Getting it onto the device</h2>
     <ol class="note steps">
       <li>Put the microSD card in a computer. It has to be FAT32 — the same card
@@ -243,20 +202,32 @@ merci	thank you"></textarea>
     when the card is easier than the phone, or when the note is long.</p>
   </section>
 </main>
-
 <footer class="site-footer">
   <div class="inner">
-    <span>Toybox for the Seeed reTerminal Sticky</span>
-    <a href="index.html">Web installer</a>
-    <a href="wallpaper.html">Wallpaper maker</a>
-    <a href="editor.html">Notes &amp; flashcards</a>
-    <a href="recipe.html">Recipe grabber</a>
-    <a href="slicer.html">EPUB slicer</a>
-    <a href="checklist.html">First-boot checklist</a>
-    <a href="https://github.com/z4b333/sticky-toybox">Source on GitHub</a>
+    <div class="about">
+      <a class="logo" href="index.html"><svg width="46" height="46" viewBox="0 0 100 100" aria-hidden="true" style="display:block;flex:none"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#FFFFFF"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#FFFFFF"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#FFFFFF"/><path d="M12 46H84L78 90H18Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)"><path d="M25 58H45M35 58V84" fill="none" stroke="#111111" stroke-width="6.5" stroke-linecap="square"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" fill="none" stroke="#111111" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="square"/></g></svg><span class="word">TOYBOX</span></a>
+      <p>A second screen for the Seeed reTerminal Sticky. Games, notes, books and tools on e-paper.</p>
+    </div>
+    <div class="cols">
+      <div><h4>TOOLS</h4><ul>
+        <li><a href="wallpaper.html">Wallpaper maker</a></li>
+        <li><a href="editor.html">Notes &amp; flashcards</a></li>
+        <li><a href="recipe.html">Recipe grabber</a></li>
+        <li><a href="slicer.html">EPUB slicer</a></li>
+        <li><a href="checklist.html">First-boot checklist</a></li></ul></div>
+      <div><h4>FIRMWARE</h4><ul>
+        <li><a href="index.html#install">Install</a></li>
+        <li><a href="index.html#new">What&rsquo;s new</a></li>
+        <li><a href="index.html#help">Help</a></li>
+        <li><a href="https://github.com/z4b333/sticky-toybox/blob/master/docs/BRINGUP.md">Bring-up guide</a></li></ul></div>
+      <div><h4>ELSEWHERE</h4><ul>
+        <li><a href="https://github.com/z4b333/sticky-toybox">Source on GitHub</a></li>
+        <li><a href="https://github.com/z4b333/Toybox-slicer">Toybox Slicer for PC</a></li></ul></div>
+    </div>
   </div>
+  <div class="base"><span>MADE FOR THINGS THAT STAY</span><span>MIT LICENCE &middot; 2026</span></div>
 </footer>
-
+<script src="site.js" defer></script>
 <script>
 // The firmware's own limits, from toybox-core/src/tools/. They are counted in
 // BYTES on the device, not characters, so a Thai or Japanese note runs out

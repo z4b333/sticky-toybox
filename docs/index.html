@@ -3,354 +3,345 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Toybox &middot; a second screen for the Seeed reTerminal Sticky</title>
-<meta name="description" content="Games, tools, an e-book reader and fridge notes for the Seeed reTerminal Sticky. Install it straight from this page.">
+<title>Toybox · games, notes and books for the reTerminal Sticky</title>
+<meta name="description" content="Free firmware that turns the Seeed reTerminal Sticky into games, notes, books and tools. Install it straight from this page.">
+<meta name="theme-color" content="#FFD84D">
+<meta property="og:title" content="Toybox · games, notes and books for the reTerminal Sticky">
+<meta property="og:description" content="Free firmware that turns the Seeed reTerminal Sticky into games, notes, books and tools. Install it straight from this page.">
+<meta property="og:image" content="https://z4b333.github.io/sticky-toybox/art/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&amp;family=Noto+Sans+Thai+Looped:wght@400;500;600;700&amp;family=Noto+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="site.css">
 <style>
-  /* Page-local layout only. Everything reusable lives in site.css. */
-  .hero { padding: 72px 0 64px; }
-  .hero .inner {
-    max-width: var(--wrap);
-    margin: 0 auto;
-    padding: 0 24px;
-    display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-    gap: 56px;
-    align-items: center;
-  }
-  .hero h1 { max-width: 15ch; }
-  /* The version, at the top where an update is noticed rather than looked
-     for. A hairline pill, not a badge: the page's whole language is rules and
-     type, and a coloured chip would be the loudest thing above the fold. It
-     links to the installer, because "there is a new one" and "put it on"
-     should be one gesture. Hidden until the number is actually known -- an
-     empty pill saying "loading" is worse than nothing. */
-  .verchip {
-    display: none; align-items: baseline; gap: 10px;
-    border: 1px solid var(--line); border-radius: 999px;
-    padding: 7px 16px; margin-bottom: 20px;
-    font-size: 15px; color: var(--muted); text-decoration: none;
-  }
-  .verchip.on { display: inline-flex; }
-  .verchip:hover { border-color: var(--fg); }
-  .verchip b { color: var(--fg); font-weight: 650; font-variant-numeric: tabular-nums; }
-  .verchip .when { font-size: 14px; }
-  .hero .device { max-width: 320px; margin-left: auto; }
-  .cta { margin-top: 32px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
-  .cta a.actbtn { text-decoration: none; display: inline-block; }
-  /* The negation triplet: three fragments after the sentence that defines the
-     thing. It is what the device refuses to do, which on an e-paper device is
-     half of what it IS. */
-  .triplet { margin-top: 20px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
-  .justyou { margin-top: 20px; font-size: 18px; color: var(--muted); }
-  .justyou b { color: var(--fg); }
+  /* Page-local layout only; everything reusable is in site.css. */
+  .hero { padding: 64px 0 56px; }
+  .hero .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 48px; }
+  .hero .copy { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 22px; }
+  .hero .lede { font-size: 20px; max-width: 560px; }
+  .hero .art { flex: 1 1 320px; display: flex; justify-content: center; position: relative; padding-top: 40px; }
+  .hero .stars { position: absolute; top: 0; left: 50%; transform: translateX(-60%); }
+  .hero .sticky { transform: rotate(4deg); }
+  .cta { display: flex; flex-wrap: wrap; gap: 16px; }
 
-  /* Six names and six short answers. A definition list because that is what
-     it is, laid out as a grid so the names line up down the page. */
-  .explore { margin-top: 32px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 40px; }
-  .explore > div { border-top: 1px solid var(--line); padding-top: 14px; }
-  .explore dt { font-weight: 650; font-size: 19px; letter-spacing: -0.01em; }
-  .explore dd { margin: 2px 0 0; color: var(--muted); }
+  .strip { padding: 0 0 56px; }
+  .strip ul { list-style: none; padding: 0 0 10px; margin-top: 14px; display: flex; gap: 26px; overflow-x: auto; scroll-snap-type: x mandatory; }
+  .strip li { flex: none; width: 108px; scroll-snap-align: start; }
+  .strip .screen { box-shadow: var(--sh4); }
+  .strip .lab { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 15px; white-space: nowrap; }
 
-  /* The close echoes the hero, centred, with nothing new introduced. */
-  .closing { text-align: center; max-width: 640px; }
-  .closing .triplet { display: inline-block; text-align: left; }
-  .closing .lede { color: var(--fg); }
-  .closing-mark {
-    margin: 36px 0 24px; font-size: 13px; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted);
-  }
-  .closing .actbtn { text-decoration: none; display: inline-block; }
+  .sechead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin: 14px 0 28px; }
+  .sechead .side { display: flex; align-items: center; gap: 14px; }
 
-  /* The installer: numbered steps on one side, the button that acts on them
-     on the other, stacked on a phone. Steps rather than prose because that is
-     what every installer worth copying does -- and the build being written is
-     stated inside step three rather than shown as a badge nobody reads. */
-  .installer { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
-  .steps-num { margin: 0; padding-left: 24px; }
-  .steps-num > li { margin: 0 0 20px; padding-left: 4px; }
-  .steps-num > li::marker { font-weight: 700; }
-  .steps-num .variants { margin-top: 12px; }
-  #ver { color: var(--muted); }
-  #ver b { color: var(--fg); font-weight: 600; }
-  .warn {
-    border-left: 3px solid var(--fg); padding: 2px 0 2px 14px;
-    margin-bottom: 20px; font-size: 15px; color: var(--muted);
+  .feat { display: flex; gap: 18px; align-items: center; padding: 16px; }
+  .feat .screen { width: 84px; flex: none; }
+  .feat h3 { display: flex; align-items: center; gap: 10px; font-size: 22px; }
+  .feat p { margin-top: 6px; font-size: 16px; }
+
+  .new { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .new .screen { border: 0; border-bottom: 2px solid var(--ink); }
+  .new .txt { padding: 14px 16px 18px; }
+  .new h3 { display: flex; align-items: center; gap: 10px; }
+  .new p { margin-top: 4px; font-size: 15px; }
+
+  .need { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--card); border: 2px solid var(--ink); }
+  .need > div { padding: 14px 16px; }
+  .need > div + div { border-left: 2px dotted var(--ink); }
+  .need b { display: block; font-size: 17px; margin-top: 2px; }
+  .need p { color: var(--muted); font-size: 14px; margin-top: 4px; }
+
+  .installer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 40px; align-items: start; margin-top: 28px; }
+  .steps-num { list-style: none; padding: 0; display: grid; gap: 22px; }
+  .steps-num li { display: flex; gap: 16px; align-items: flex-start; }
+  .steps-num b { display: block; font-size: 19px; line-height: 1.3; }
+  .steps-num p { color: var(--muted); font-size: 15px; margin-top: 2px; }
+  #ver { font-size: 14px; color: var(--muted); margin-top: 26px; padding-top: 14px; border-top: 2px dotted var(--ink); }
+  #ver b { color: var(--ink); }
+  #ver code { font-size: 12px; }
+
+  .doit { padding: 0; }
+  .doit .top { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 2px dotted var(--ink); }
+  .doit .top h3 { font-size: 20px; }
+  .doit .in { padding: 20px; display: grid; gap: 18px; }
+  .install { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .install esp-web-install-button { display: block; }
+  .bigbtn {
+    display: block; width: 100%; height: 100%; text-align: left; cursor: pointer;
+    background: var(--card); color: var(--ink); border: 2px solid var(--ink); box-shadow: var(--sh4);
+    padding: 14px 16px 16px; font: 500 14px/1.45 var(--sans);
   }
-  .warn b { color: var(--fg); }
-  /* Shown only to a browser that cannot do this, in place of the buttons. A
-     visitor whose browser works should never read a sentence about Web Serial. */
-  .nosupport {
-    border: 1px solid var(--fg); border-radius: 10px; padding: 16px 18px;
-    font-size: 15px; margin-bottom: 14px;
+  .bigbtn.y { background: var(--yellow); }
+  .bigbtn b { display: block; font-size: 22px; font-weight: 800; letter-spacing: 2px; margin-bottom: 4px; }
+  .bigbtn:active { transform: translate(2px, 2px); box-shadow: var(--sh2); }
+  .packs legend { font-size: 15px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+  .packs legend span { font-weight: 500; color: var(--muted); }
+  .packs { border: 0; padding: 0; }
+  .packs label { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 2px solid var(--ink); cursor: pointer; font-size: 17px; }
+  .packs input { width: 20px; height: 20px; }
+  .packs .sz { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .nosupport { display: grid; gap: 14px; }
+  .nosupport .msg { display: flex; gap: 12px; align-items: flex-start; font-size: 16px; }
+
+  .after { display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 20px 28px; margin-top: 44px; padding-top: 24px; border-top: 2px dotted var(--ink); }
+  .after h3 { font-size: 22px; }
+  .after b { display: block; }
+  .after p { font-size: 15px; color: var(--muted); margin-top: 2px; }
+  .after p a { color: var(--ink); }
+
+  .twocol { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 48px; }
+  .tool { display: flex; align-items: center; gap: 16px; padding: 14px 16px; text-decoration: none; color: var(--ink); }
+  .tool + .tool { margin-top: 16px; }
+  .tool .ib { width: 46px; height: 46px; border: 2px solid var(--ink); display: grid; place-items: center; flex: none; }
+  .tool b { display: block; font-size: 18px; }
+  .tool span.s { font-size: 14px; color: var(--muted); }
+  .tool > svg:last-child { margin-left: auto; }
+  .tool:hover { transform: translate(-1px, -1px); box-shadow: var(--sh6); }
+
+  .cardtree { background: var(--card); border: 2px solid var(--ink); padding: 12px 14px; display: grid; grid-template-columns: max-content 1fr; column-gap: 18px; row-gap: 2px; font-size: 15px; }
+  .cardtree > div { display: contents; }
+  .cardtree code { background: none; padding: 0; font-size: 13px; white-space: pre; line-height: 1.6; }
+  .cardtree span { color: var(--muted); }
+  .changes { display: grid; gap: 10px; }
+  .changes > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 14px; }
+  .changes dt { font-family: var(--mono); font-weight: 700; font-size: 14px; }
+  .changes dd { margin: 0; color: var(--muted); font-size: 15px; }
+  .changes dd b { color: var(--ink); }
+
+  @media (max-width: 1060px) {
+    .after { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .after > :first-child { grid-column: 1 / -1; }
   }
-  .variants { display: grid; gap: 8px; }
-  .variant {
-    display: flex; gap: 12px; align-items: flex-start;
-    border: 1px solid var(--line); border-radius: 10px;
-    padding: 12px 14px; cursor: pointer; background: var(--panel);
+  @media (max-width: 900px) {
+    .hero { padding: 32px 0 40px; }
+    .hero .copy { gap: 18px; }
+    .hero .lede { font-size: 18px; }
+    .hero .art { order: 2; padding-top: 24px; }
+    .hero .sticky { width: 230px !important; }
+    .hero .stars svg { width: 110px; height: auto; }
+    .cta { order: 3; flex-direction: column; }
+    .cta .actbtn { width: 100%; }
+    .installer, .twocol { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+    .need { grid-template-columns: minmax(0, 1fr); }
+    .need > div + div { border-left: 0; border-top: 2px dotted var(--ink); }
+    .after { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .feat .screen { width: 64px; }
+    .feat h3 { font-size: 19px; }
+    .grid.new-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   }
-  .variant:has(input:checked) { border-color: var(--fg); }
-  .variant input { margin-top: 6px; accent-color: var(--fg); }
-  .variant small { color: var(--muted); }
-  .install { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-  /* The changelog. A definition list because that is what it is: a version,
-     and what that version did. The version column is fixed so the entries line
-     up as a list rather than as five paragraphs each starting differently. */
-  .changes { margin-top: 32px; }
-  .changes h3 { margin-bottom: 12px; }
-  .changes dl { display: grid; gap: 10px; }
-  .changes dl > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 16px; }
-  .changes dt { font-weight: 650; font-variant-numeric: tabular-nums; }
-  .changes dd { margin: 0; color: var(--muted); max-width: 68ch; }
-  .changes dd a { color: var(--fg); }
-  .changes .whatsnew { margin: 6px 0 8px; padding-left: 1.2em; }
-  .changes .whatsnew li { margin: 2px 0; }
-  .changes .whatsnew b, .changes dd > b { color: var(--fg); }
+  /* A phone gets the kit's compact forms: what's inside as a 3 x 2 grid of
+     screens with their names, what's new as one list of named rows. The
+     sentences under them are what a phone visitor skips anyway. */
   @media (max-width: 560px) {
-    .changes dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  }
-
-  .hint { font-size: 15px; color: var(--muted); }
-  .hint b { color: var(--fg); }
-
-  .steps ol { padding-left: 22px; }
-  .steps li { margin: 10px 0; }
-
-  /* The panel is a tall 480x800, so at a third of a 1120 px page each plate
-     came out 566 px high and mostly white -- these are e-paper screens, and
-     they are meant to have air in them. Capped and centred instead: the
-     screen is still legible, and the page stops being a column of tall empty
-     rectangles. */
-  .shot .device { max-width: 250px; margin: 0 auto; }
-  .shot figcaption { max-width: 320px; margin-left: auto; margin-right: auto; }
-
-  @media (max-width: 860px) {
-    .hero { padding: 40px 0 8px; }
-    .hero .inner { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 0 18px; }
-    .hero .device { max-width: 280px; margin: 0 auto; }
-    .installer { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-    .explore { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
+    .install { grid-template-columns: minmax(0, 1fr); }
+    #inside .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .feat { flex-direction: column; gap: 10px; padding: 10px 8px 12px; }
+    .feat .screen { width: 100%; max-width: 84px; }
+    .feat h3 { font-size: 15px; gap: 6px; }
+    .feat h3 svg { width: 16px; height: 16px; }
+    .feat p { display: none; }
+    .grid.new-grid { grid-template-columns: minmax(0, 1fr); gap: 0; border: 2px solid var(--ink); box-shadow: var(--sh4); background: var(--card); }
+    .new { flex-direction: row; align-items: center; border: 0; box-shadow: none; }
+    .new + .new { border-top: 2px solid var(--ink); }
+    .new .screen { width: 112px; flex: none; border: 0; border-right: 2px solid var(--ink); }
+    .new .txt { padding: 10px 14px; }
+    .new h3 { font-size: 16px; }
+    .new p { display: none; }
+    .changes > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   }
 </style>
 </head>
 <body>
-
-<header class="site-header">
+<header class="site-header" id="top">
   <div class="inner">
-    <a class="mark" href="index.html" aria-label="Toybox">
-      <span>T</span><span>O</span><span>Y</span><span>B</span><span>O</span><span>X</span>
-    </a>
-    <nav class="site-nav">
-      <a href="index.html" aria-current="page">Install</a>
-      <a href="wallpaper.html">Wallpapers</a>
-      <a href="editor.html">Notes &amp; cards</a>
-      <a href="recipe.html">Recipes</a>
-      <a href="slicer.html">Slicer</a>
-      <a href="checklist.html">First-boot checklist</a>
-      <a href="https://github.com/z4b333/sticky-toybox">Source</a>
-    </nav>
+    <a class="logo" href="index.html"><span class="tile"><svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true" style="display:block;flex:none"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#111111"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#111111"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#111111"/><path d="M12 46H84L78 90H18Z" fill="#111111" stroke="#111111" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#111111" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)"><path d="M25 58H45M35 58V84" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linecap="square"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" fill="none" stroke="#FFD84D" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="square"/></g></svg></span><span class="word">TOYBOX</span><span class="sr"> home</span></a>
+    <a class="chip" id="hdr-ver" href="index.html#new" hidden></a>
+    <span class="spacer"></span>
+    <button class="menubtn" id="menubtn" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M4 7h18M4 13h18M4 19h18"/></svg></button>
+    <nav class="site-nav" id="site-nav" aria-label="Main"><a href="index.html" aria-current="page">Install</a><a href="wallpaper.html">Wallpapers</a><a href="editor.html">Notes &amp; cards</a><a href="recipe.html">Recipes</a><a href="slicer.html">Slicer</a><a href="checklist.html">Checklist</a></nav>
+    <a class="srcbtn" href="https://github.com/z4b333/sticky-toybox"><svg width="18" height="18" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M9 7l-6 6 6 6M17 7l6 6-6 6"/></svg>Source</a>
   </div>
 </header>
-
 <main>
 
-  <div class="hero">
-    <div class="inner">
-      <div>
-        <a class="verchip" id="verchip" href="#install">
-          <span>Latest firmware <b id="verchip-num">&mdash;</b></span>
-          <span class="when" id="verchip-when"></span>
-        </a>
-        <h1>Small screen.<br>Big playground.</h1>
-        <p class="lede">Games. Notes. Books. Tools.<br>
-        Little things, thoughtfully tucked away.</p>
-        <p class="triplet">No feeds.<br>No notifications.<br>No endless scrolling.</p>
-        <p class="justyou">Just <b>you and your Toybox</b>.</p>
-        <div class="cta">
-          <a class="actbtn" href="#install">Install it</a>
-          <a class="actbtn secondary" href="#what">See what's inside</a>
-        </div>
+<section class="hero">
+  <div class="wrap">
+    <div class="copy">
+      <p class="eyebrow">Firmware for the Seeed reTerminal Sticky</p>
+      <h1>Small screen.<br>Big playground.</h1>
+      <p class="lede">Free firmware that turns your reTerminal Sticky into games, notes, books and tools. Installs from your browser in two minutes.</p>
+      <p class="muted">No feeds. No notifications. No endless scrolling.</p>
+      <div class="cta">
+        <a class="actbtn big" href="#install"><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M13 3v13M9.5 6.5L13 3l3.5 3.5M7 12v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2"/><path d="M13 17v6"/></svg>Install it</a>
+        <a class="actbtn big secondary" href="#new">What&rsquo;s new in 2.0</a>
       </div>
-      <figure class="device">
-        <img src="shots/hub.png" width="480" height="800"
-             alt="The Toybox hub showing the Play drawer: Wordle, Nonogram, 2048, XO, Ships and Sudoku.">
-      </figure>
+      <p class="meta"><span id="hero-ver"></span>Free and open source &middot; Installs from Chrome or Edge</p>
+    </div>
+    <div class="art">
+      <span class="stars"><svg width="150" height="63" viewBox="10 3 80 40" aria-hidden="true" style="display: block; flex: none"><path d="M48 6Q48 20 62 20Q48 20 48 34Q48 20 34 20Q48 20 48 6Z" fill="#111111"></path><path d="M73 19.5Q73 30 83.5 30Q73 30 73 40.5Q73 30 62.5 30Q73 30 73 19.5Z" fill="#111111"></path><path d="M24 21.5Q24 30 32.5 30Q24 30 24 38.5Q24 30 15.5 30Q24 30 24 21.5Z" fill="#111111"></path></svg></span>
+      <div class="sticky " role="img" aria-label="Toybox Home on a reTerminal Sticky: the time, the Today tiles and the recent apps" style="width:300px"><i class="back"></i><i class="key k1"></i><i class="key k2"></i><i class="key k3"></i><i class="body"></i><span class="glass"><img src="art/home.png" alt="" width="480" height="800"></span><i class="home"></i></div>
     </div>
   </div>
+</section>
 
-  <section id="explore">
-    <div class="wrap">
-      <p class="eyebrow">Explore</p>
-      <h2>A little bit of everything.</h2>
-      <p class="lede prose">Everything you need, nothing you don't.</p>
-      <dl class="explore">
-        <div><dt>Games</dt><dd>Take a break.</dd></div>
-        <div><dt>Notes</dt><dd>Get it out of your head.</dd></div>
-        <div><dt>Books</dt><dd>Pick up where you left off.</dd></div>
-        <div><dt>Recipes</dt><dd>Keep your hands free.</dd></div>
-        <div><dt>Flashcards</dt><dd>Learn a little at a time.</dd></div>
-        <div><dt>Tools</dt><dd>Handy things, always nearby.</dd></div>
-      </dl>
+<div class="strip">
+  <div class="wrap">
+    <p class="eyebrow">Pick something</p>
+    <ul>
+      <li><span class="screen"><img src="art/wordle.png" width="480" height="800" alt="Wordle on the Sticky"></span><span class="lab"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="15.0" y="90.0" width="60.0" height="80.0" fill="none" stroke="currentColor" stroke-width="20"/><rect x="90" y="80" width="80" height="100" fill="currentColor"/><rect x="185.0" y="90.0" width="60.0" height="80.0" fill="none" stroke="currentColor" stroke-width="20"/></svg>Wordle</span></li>
+      <li><span class="screen"><img src="art/sudoku.png" width="480" height="800" alt="Sudoku on the Sticky"></span><span class="lab"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="40.0" y="40.0" width="180.0" height="180.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="100" y1="40" x2="100" y2="220" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="100" cy="40" r="10" fill="currentColor"/><circle cx="100" cy="220" r="10" fill="currentColor"/><line x1="160" y1="40" x2="160" y2="220" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="160" cy="40" r="10" fill="currentColor"/><circle cx="160" cy="220" r="10" fill="currentColor"/><line x1="40" y1="100" x2="220" y2="100" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="40" cy="100" r="10" fill="currentColor"/><circle cx="220" cy="100" r="10" fill="currentColor"/><line x1="40" y1="160" x2="220" y2="160" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="40" cy="160" r="10" fill="currentColor"/><circle cx="220" cy="160" r="10" fill="currentColor"/></svg>Sudoku</span></li>
+      <li><span class="screen"><img src="art/mines.png" width="480" height="800" alt="Mines on the Sticky"></span><span class="lab"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="40.0" y="40.0" width="180.0" height="180.0" fill="none" stroke="currentColor" stroke-width="20"/><circle cx="130" cy="130" r="36" fill="currentColor"/><line x1="130" y1="75" x2="130" y2="185" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="130" cy="75" r="10" fill="currentColor"/><circle cx="130" cy="185" r="10" fill="currentColor"/><line x1="75" y1="130" x2="185" y2="130" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="75" cy="130" r="10" fill="currentColor"/><circle cx="185" cy="130" r="10" fill="currentColor"/><line x1="93" y1="93" x2="167" y2="167" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="93" cy="93" r="10" fill="currentColor"/><circle cx="167" cy="167" r="10" fill="currentColor"/><line x1="167" y1="93" x2="93" y2="167" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="167" cy="93" r="10" fill="currentColor"/><circle cx="93" cy="167" r="10" fill="currentColor"/></svg>Mines</span></li>
+      <li><span class="screen"><img src="art/fourrow.png" width="480" height="800" alt="Four in a Row on the Sticky"></span><span class="lab"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><line x1="30" y1="80" x2="30" y2="230" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="30" cy="80" r="10" fill="currentColor"/><circle cx="30" cy="230" r="10" fill="currentColor"/><line x1="230" y1="80" x2="230" y2="230" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="230" cy="80" r="10" fill="currentColor"/><circle cx="230" cy="230" r="10" fill="currentColor"/><line x1="30" y1="230" x2="230" y2="230" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="30" cy="230" r="10" fill="currentColor"/><circle cx="230" cy="230" r="10" fill="currentColor"/><circle cx="80" cy="185" r="28" fill="currentColor"/><circle cx="130" cy="185" r="18.0" fill="none" stroke="currentColor" stroke-width="20"/><circle cx="180" cy="185" r="28" fill="currentColor"/><circle cx="80" cy="125" r="18.0" fill="none" stroke="currentColor" stroke-width="20"/><circle cx="130" cy="125" r="28" fill="currentColor"/><circle cx="180" cy="40" r="28" fill="currentColor"/></svg>Four in a Row</span></li>
+      <li><span class="screen"><img src="art/memory.png" width="480" height="800" alt="Memory on the Sticky"></span><span class="lab"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="30.0" y="30.0" width="85.0" height="85.0" rx="15.0" fill="none" stroke="currentColor" stroke-width="20"/><rect x="145.0" y="30.0" width="85.0" height="85.0" rx="15.0" fill="none" stroke="currentColor" stroke-width="20"/><rect x="30.0" y="145.0" width="85.0" height="85.0" rx="15.0" fill="none" stroke="currentColor" stroke-width="20"/><rect x="145.0" y="145.0" width="85.0" height="85.0" rx="15.0" fill="none" stroke="currentColor" stroke-width="20"/><circle cx="72" cy="72" r="20" fill="currentColor"/><circle cx="188" cy="188" r="20" fill="currentColor"/></svg>Memory</span></li>
+      <li><span class="screen"><img src="art/blackjack.png" width="480" height="800" alt="Blackjack on the Sticky"></span><span class="lab"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="30.0" y="60.0" width="110.0" height="160.0" rx="15.0" fill="none" stroke="currentColor" stroke-width="20"/><rect x="100" y="30" width="140" height="180" fill="#FFFFFF"/><rect x="110.0" y="40.0" width="120.0" height="160.0" rx="15.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="170" y1="80" x2="200" y2="120" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="170" cy="80" r="10" fill="currentColor"/><circle cx="200" cy="120" r="10" fill="currentColor"/><line x1="200" y1="120" x2="170" y2="160" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="200" cy="120" r="10" fill="currentColor"/><circle cx="170" cy="160" r="10" fill="currentColor"/><line x1="170" y1="160" x2="140" y2="120" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="170" cy="160" r="10" fill="currentColor"/><circle cx="140" cy="120" r="10" fill="currentColor"/><line x1="140" y1="120" x2="170" y2="80" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="140" cy="120" r="10" fill="currentColor"/><circle cx="170" cy="80" r="10" fill="currentColor"/></svg>Blackjack</span></li>
+      <li><span class="screen"><img src="art/worldclock.png" width="480" height="800" alt="World clock on the Sticky"></span><span class="lab"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><circle cx="130" cy="130" r="100.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="30" y1="130" x2="230" y2="130" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="30" cy="130" r="10" fill="currentColor"/><circle cx="230" cy="130" r="10" fill="currentColor"/><line x1="153" y1="229" x2="141" y2="221" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="153" cy="229" r="10" fill="currentColor"/><circle cx="141" cy="221" r="10" fill="currentColor"/><line x1="141" y1="221" x2="131" y2="210" stroke="currentColor" stroke-width="20.7" stroke-linecap="round"/><circle cx="141" cy="221" r="10" fill="currentColor"/><circle cx="131" cy="210" r="10" fill="currentColor"/><line x1="131" y1="210" x2="122" y2="199" stroke="currentColor" stroke-width="20.1" stroke-linecap="round"/><circle cx="131" cy="210" r="10" fill="currentColor"/><circle cx="122" cy="199" r="10" fill="currentColor"/><line x1="122" y1="199" x2="114" y2="186" stroke="currentColor" stroke-width="19.6" stroke-linecap="round"/><circle cx="122" cy="199" r="10" fill="currentColor"/><circle cx="114" cy="186" r="10" fill="currentColor"/><line x1="114" y1="186" x2="108" y2="173" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="114" cy="186" r="10" fill="currentColor"/><circle cx="108" cy="173" r="10" fill="currentColor"/><line x1="108" y1="173" x2="104" y2="159" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="108" cy="173" r="10" fill="currentColor"/><circle cx="104" cy="159" r="10" fill="currentColor"/><line x1="104" y1="159" x2="101" y2="145" stroke="currentColor" stroke-width="19.6" stroke-linecap="round"/><circle cx="104" cy="159" r="10" fill="currentColor"/><circle cx="101" cy="145" r="10" fill="currentColor"/><line x1="101" y1="145" x2="100" y2="130" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="101" cy="145" r="10" fill="currentColor"/><circle cx="100" cy="130" r="10" fill="currentColor"/><line x1="100" y1="130" x2="101" y2="115" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="100" cy="130" r="10" fill="currentColor"/><circle cx="101" cy="115" r="10" fill="currentColor"/><line x1="101" y1="115" x2="104" y2="101" stroke="currentColor" stroke-width="19.6" stroke-linecap="round"/><circle cx="101" cy="115" r="10" fill="currentColor"/><circle cx="104" cy="101" r="10" fill="currentColor"/><line x1="104" y1="101" x2="108" y2="87" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="104" cy="101" r="10" fill="currentColor"/><circle cx="108" cy="87" r="10" fill="currentColor"/><line x1="108" y1="87" x2="114" y2="74" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="108" cy="87" r="10" fill="currentColor"/><circle cx="114" cy="74" r="10" fill="currentColor"/><line x1="114" y1="74" x2="122" y2="61" stroke="currentColor" stroke-width="19.6" stroke-linecap="round"/><circle cx="114" cy="74" r="10" fill="currentColor"/><circle cx="122" cy="61" r="10" fill="currentColor"/><line x1="122" y1="61" x2="131" y2="50" stroke="currentColor" stroke-width="20.1" stroke-linecap="round"/><circle cx="122" cy="61" r="10" fill="currentColor"/><circle cx="131" cy="50" r="10" fill="currentColor"/><line x1="131" y1="50" x2="141" y2="39" stroke="currentColor" stroke-width="20.7" stroke-linecap="round"/><circle cx="131" cy="50" r="10" fill="currentColor"/><circle cx="141" cy="39" r="10" fill="currentColor"/><line x1="141" y1="39" x2="153" y2="31" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="141" cy="39" r="10" fill="currentColor"/><circle cx="153" cy="31" r="10" fill="currentColor"/><line x1="107" y1="31" x2="119" y2="39" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="107" cy="31" r="10" fill="currentColor"/><circle cx="119" cy="39" r="10" fill="currentColor"/><line x1="119" y1="39" x2="129" y2="50" stroke="currentColor" stroke-width="20.7" stroke-linecap="round"/><circle cx="119" cy="39" r="10" fill="currentColor"/><circle cx="129" cy="50" r="10" fill="currentColor"/><line x1="129" y1="50" x2="138" y2="61" stroke="currentColor" stroke-width="20.1" stroke-linecap="round"/><circle cx="129" cy="50" r="10" fill="currentColor"/><circle cx="138" cy="61" r="10" fill="currentColor"/><line x1="138" y1="61" x2="146" y2="74" stroke="currentColor" stroke-width="19.6" stroke-linecap="round"/><circle cx="138" cy="61" r="10" fill="currentColor"/><circle cx="146" cy="74" r="10" fill="currentColor"/><line x1="146" y1="74" x2="152" y2="87" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="146" cy="74" r="10" fill="currentColor"/><circle cx="152" cy="87" r="10" fill="currentColor"/><line x1="152" y1="87" x2="156" y2="101" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="152" cy="87" r="10" fill="currentColor"/><circle cx="156" cy="101" r="10" fill="currentColor"/><line x1="156" y1="101" x2="159" y2="115" stroke="currentColor" stroke-width="19.6" stroke-linecap="round"/><circle cx="156" cy="101" r="10" fill="currentColor"/><circle cx="159" cy="115" r="10" fill="currentColor"/><line x1="159" y1="115" x2="160" y2="130" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="159" cy="115" r="10" fill="currentColor"/><circle cx="160" cy="130" r="10" fill="currentColor"/><line x1="160" y1="130" x2="159" y2="145" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="160" cy="130" r="10" fill="currentColor"/><circle cx="159" cy="145" r="10" fill="currentColor"/><line x1="159" y1="145" x2="156" y2="159" stroke="currentColor" stroke-width="19.6" stroke-linecap="round"/><circle cx="159" cy="145" r="10" fill="currentColor"/><circle cx="156" cy="159" r="10" fill="currentColor"/><line x1="156" y1="159" x2="152" y2="173" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="156" cy="159" r="10" fill="currentColor"/><circle cx="152" cy="173" r="10" fill="currentColor"/><line x1="152" y1="173" x2="146" y2="186" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="152" cy="173" r="10" fill="currentColor"/><circle cx="146" cy="186" r="10" fill="currentColor"/><line x1="146" y1="186" x2="138" y2="199" stroke="currentColor" stroke-width="19.6" stroke-linecap="round"/><circle cx="146" cy="186" r="10" fill="currentColor"/><circle cx="138" cy="199" r="10" fill="currentColor"/><line x1="138" y1="199" x2="129" y2="210" stroke="currentColor" stroke-width="20.1" stroke-linecap="round"/><circle cx="138" cy="199" r="10" fill="currentColor"/><circle cx="129" cy="210" r="10" fill="currentColor"/><line x1="129" y1="210" x2="119" y2="221" stroke="currentColor" stroke-width="20.7" stroke-linecap="round"/><circle cx="129" cy="210" r="10" fill="currentColor"/><circle cx="119" cy="221" r="10" fill="currentColor"/><line x1="119" y1="221" x2="107" y2="229" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="119" cy="221" r="10" fill="currentColor"/><circle cx="107" cy="229" r="10" fill="currentColor"/></svg>World clock</span></li>
+      <li><span class="screen"><img src="art/focus.png" width="480" height="800" alt="Focus on the Sticky"></span><span class="lab"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><line x1="130" y1="228" x2="130" y2="122" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="130" cy="228" r="8" fill="currentColor"/><circle cx="130" cy="122" r="8" fill="currentColor"/><line x1="130" y1="138" x2="123" y2="138" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="130" cy="138" r="8" fill="currentColor"/><circle cx="123" cy="138" r="8" fill="currentColor"/><line x1="123" y1="138" x2="116" y2="137" stroke="currentColor" stroke-width="15.8" stroke-linecap="round"/><circle cx="123" cy="138" r="8" fill="currentColor"/><circle cx="116" cy="137" r="8" fill="currentColor"/><line x1="116" y1="137" x2="109" y2="135" stroke="currentColor" stroke-width="16.3" stroke-linecap="round"/><circle cx="116" cy="137" r="8" fill="currentColor"/><circle cx="109" cy="135" r="8" fill="currentColor"/><line x1="109" y1="135" x2="103" y2="132" stroke="currentColor" stroke-width="15.2" stroke-linecap="round"/><circle cx="109" cy="135" r="8" fill="currentColor"/><circle cx="103" cy="132" r="8" fill="currentColor"/><line x1="103" y1="132" x2="97" y2="129" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="103" cy="132" r="8" fill="currentColor"/><circle cx="97" cy="129" r="8" fill="currentColor"/><line x1="97" y1="129" x2="92" y2="126" stroke="currentColor" stroke-width="16.3" stroke-linecap="round"/><circle cx="97" cy="129" r="8" fill="currentColor"/><circle cx="92" cy="126" r="8" fill="currentColor"/><line x1="92" y1="126" x2="87" y2="122" stroke="currentColor" stroke-width="16.4" stroke-linecap="round"/><circle cx="92" cy="126" r="8" fill="currentColor"/><circle cx="87" cy="122" r="8" fill="currentColor"/><line x1="87" y1="122" x2="82" y2="117" stroke="currentColor" stroke-width="15.6" stroke-linecap="round"/><circle cx="87" cy="122" r="8" fill="currentColor"/><circle cx="82" cy="117" r="8" fill="currentColor"/><line x1="82" y1="117" x2="78" y2="112" stroke="currentColor" stroke-width="15.6" stroke-linecap="round"/><circle cx="82" cy="117" r="8" fill="currentColor"/><circle cx="78" cy="112" r="8" fill="currentColor"/><line x1="78" y1="112" x2="75" y2="106" stroke="currentColor" stroke-width="17.0" stroke-linecap="round"/><circle cx="78" cy="112" r="8" fill="currentColor"/><circle cx="75" cy="106" r="8" fill="currentColor"/><line x1="75" y1="106" x2="72" y2="100" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="75" cy="106" r="8" fill="currentColor"/><circle cx="72" cy="100" r="8" fill="currentColor"/><line x1="72" y1="100" x2="69" y2="94" stroke="currentColor" stroke-width="15.2" stroke-linecap="round"/><circle cx="72" cy="100" r="8" fill="currentColor"/><circle cx="69" cy="94" r="8" fill="currentColor"/><line x1="69" y1="94" x2="68" y2="87" stroke="currentColor" stroke-width="16.8" stroke-linecap="round"/><circle cx="69" cy="94" r="8" fill="currentColor"/><circle cx="68" cy="87" r="8" fill="currentColor"/><line x1="68" y1="87" x2="66" y2="80" stroke="currentColor" stroke-width="15.4" stroke-linecap="round"/><circle cx="68" cy="87" r="8" fill="currentColor"/><circle cx="66" cy="80" r="8" fill="currentColor"/><line x1="66" y1="80" x2="65" y2="73" stroke="currentColor" stroke-width="15.8" stroke-linecap="round"/><circle cx="66" cy="80" r="8" fill="currentColor"/><circle cx="65" cy="73" r="8" fill="currentColor"/><line x1="65" y1="73" x2="65" y2="65" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="65" cy="73" r="8" fill="currentColor"/><circle cx="65" cy="65" r="8" fill="currentColor"/><line x1="65" y1="65" x2="72" y2="65" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="65" cy="65" r="8" fill="currentColor"/><circle cx="72" cy="65" r="8" fill="currentColor"/><line x1="72" y1="65" x2="79" y2="66" stroke="currentColor" stroke-width="15.8" stroke-linecap="round"/><circle cx="72" cy="65" r="8" fill="currentColor"/><circle cx="79" cy="66" r="8" fill="currentColor"/><line x1="79" y1="66" x2="86" y2="68" stroke="currentColor" stroke-width="16.3" stroke-linecap="round"/><circle cx="79" cy="66" r="8" fill="currentColor"/><circle cx="86" cy="68" r="8" fill="currentColor"/><line x1="86" y1="68" x2="92" y2="71" stroke="currentColor" stroke-width="15.2" stroke-linecap="round"/><circle cx="86" cy="68" r="8" fill="currentColor"/><circle cx="92" cy="71" r="8" fill="currentColor"/><line x1="92" y1="71" x2="98" y2="74" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="92" cy="71" r="8" fill="currentColor"/><circle cx="98" cy="74" r="8" fill="currentColor"/><line x1="98" y1="74" x2="103" y2="77" stroke="currentColor" stroke-width="16.3" stroke-linecap="round"/><circle cx="98" cy="74" r="8" fill="currentColor"/><circle cx="103" cy="77" r="8" fill="currentColor"/><line x1="103" y1="77" x2="108" y2="82" stroke="currentColor" stroke-width="14.8" stroke-linecap="round"/><circle cx="103" cy="77" r="8" fill="currentColor"/><circle cx="108" cy="82" r="8" fill="currentColor"/><line x1="108" y1="82" x2="113" y2="86" stroke="currentColor" stroke-width="17.2" stroke-linecap="round"/><circle cx="108" cy="82" r="8" fill="currentColor"/><circle cx="113" cy="86" r="8" fill="currentColor"/><line x1="113" y1="86" x2="117" y2="92" stroke="currentColor" stroke-width="16.6" stroke-linecap="round"/><circle cx="113" cy="86" r="8" fill="currentColor"/><circle cx="117" cy="92" r="8" fill="currentColor"/><line x1="117" y1="92" x2="120" y2="97" stroke="currentColor" stroke-width="16.3" stroke-linecap="round"/><circle cx="117" cy="92" r="8" fill="currentColor"/><circle cx="120" cy="97" r="8" fill="currentColor"/><line x1="120" y1="97" x2="123" y2="103" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="120" cy="97" r="8" fill="currentColor"/><circle cx="123" cy="103" r="8" fill="currentColor"/><line x1="123" y1="103" x2="126" y2="110" stroke="currentColor" stroke-width="15.6" stroke-linecap="round"/><circle cx="123" cy="103" r="8" fill="currentColor"/><circle cx="126" cy="110" r="8" fill="currentColor"/><line x1="126" y1="110" x2="127" y2="116" stroke="currentColor" stroke-width="16.8" stroke-linecap="round"/><circle cx="126" cy="110" r="8" fill="currentColor"/><circle cx="127" cy="116" r="8" fill="currentColor"/><line x1="127" y1="116" x2="129" y2="123" stroke="currentColor" stroke-width="15.4" stroke-linecap="round"/><circle cx="127" cy="116" r="8" fill="currentColor"/><circle cx="129" cy="123" r="8" fill="currentColor"/><line x1="129" y1="123" x2="130" y2="131" stroke="currentColor" stroke-width="15.9" stroke-linecap="round"/><circle cx="129" cy="123" r="8" fill="currentColor"/><circle cx="130" cy="131" r="8" fill="currentColor"/><line x1="130" y1="131" x2="130" y2="138" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="130" cy="131" r="8" fill="currentColor"/><circle cx="130" cy="138" r="8" fill="currentColor"/><line x1="130" y1="122" x2="130" y2="114" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="130" cy="122" r="8" fill="currentColor"/><circle cx="130" cy="114" r="8" fill="currentColor"/><line x1="130" y1="114" x2="131" y2="107" stroke="currentColor" stroke-width="15.8" stroke-linecap="round"/><circle cx="130" cy="114" r="8" fill="currentColor"/><circle cx="131" cy="107" r="8" fill="currentColor"/><line x1="131" y1="107" x2="133" y2="100" stroke="currentColor" stroke-width="15.4" stroke-linecap="round"/><circle cx="131" cy="107" r="8" fill="currentColor"/><circle cx="133" cy="100" r="8" fill="currentColor"/><line x1="133" y1="100" x2="135" y2="94" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="133" cy="100" r="8" fill="currentColor"/><circle cx="135" cy="94" r="8" fill="currentColor"/><line x1="135" y1="94" x2="138" y2="88" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="135" cy="94" r="8" fill="currentColor"/><circle cx="138" cy="88" r="8" fill="currentColor"/><line x1="138" y1="88" x2="141" y2="82" stroke="currentColor" stroke-width="17.0" stroke-linecap="round"/><circle cx="138" cy="88" r="8" fill="currentColor"/><circle cx="141" cy="82" r="8" fill="currentColor"/><line x1="141" y1="82" x2="145" y2="77" stroke="currentColor" stroke-width="15.6" stroke-linecap="round"/><circle cx="141" cy="82" r="8" fill="currentColor"/><circle cx="145" cy="77" r="8" fill="currentColor"/><line x1="145" y1="77" x2="149" y2="72" stroke="currentColor" stroke-width="17.2" stroke-linecap="round"/><circle cx="145" cy="77" r="8" fill="currentColor"/><circle cx="149" cy="72" r="8" fill="currentColor"/><line x1="149" y1="72" x2="154" y2="68" stroke="currentColor" stroke-width="17.2" stroke-linecap="round"/><circle cx="149" cy="72" r="8" fill="currentColor"/><circle cx="154" cy="68" r="8" fill="currentColor"/><line x1="154" y1="68" x2="159" y2="64" stroke="currentColor" stroke-width="15.6" stroke-linecap="round"/><circle cx="154" cy="68" r="8" fill="currentColor"/><circle cx="159" cy="64" r="8" fill="currentColor"/><line x1="159" y1="64" x2="165" y2="61" stroke="currentColor" stroke-width="17.0" stroke-linecap="round"/><circle cx="159" cy="64" r="8" fill="currentColor"/><circle cx="165" cy="61" r="8" fill="currentColor"/><line x1="165" y1="61" x2="171" y2="58" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="165" cy="61" r="8" fill="currentColor"/><circle cx="171" cy="58" r="8" fill="currentColor"/><line x1="171" y1="58" x2="178" y2="56" stroke="currentColor" stroke-width="16.3" stroke-linecap="round"/><circle cx="171" cy="58" r="8" fill="currentColor"/><circle cx="178" cy="56" r="8" fill="currentColor"/><line x1="178" y1="56" x2="184" y2="54" stroke="currentColor" stroke-width="15.2" stroke-linecap="round"/><circle cx="178" cy="56" r="8" fill="currentColor"/><circle cx="184" cy="54" r="8" fill="currentColor"/><line x1="184" y1="54" x2="192" y2="53" stroke="currentColor" stroke-width="15.9" stroke-linecap="round"/><circle cx="184" cy="54" r="8" fill="currentColor"/><circle cx="192" cy="53" r="8" fill="currentColor"/><line x1="192" y1="53" x2="199" y2="53" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="192" cy="53" r="8" fill="currentColor"/><circle cx="199" cy="53" r="8" fill="currentColor"/><line x1="199" y1="53" x2="199" y2="60" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="199" cy="53" r="8" fill="currentColor"/><circle cx="199" cy="60" r="8" fill="currentColor"/><line x1="199" y1="60" x2="198" y2="67" stroke="currentColor" stroke-width="15.8" stroke-linecap="round"/><circle cx="199" cy="60" r="8" fill="currentColor"/><circle cx="198" cy="67" r="8" fill="currentColor"/><line x1="198" y1="67" x2="196" y2="74" stroke="currentColor" stroke-width="15.4" stroke-linecap="round"/><circle cx="198" cy="67" r="8" fill="currentColor"/><circle cx="196" cy="74" r="8" fill="currentColor"/><line x1="196" y1="74" x2="194" y2="81" stroke="currentColor" stroke-width="16.3" stroke-linecap="round"/><circle cx="196" cy="74" r="8" fill="currentColor"/><circle cx="194" cy="81" r="8" fill="currentColor"/><line x1="194" y1="81" x2="191" y2="87" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="194" cy="81" r="8" fill="currentColor"/><circle cx="191" cy="87" r="8" fill="currentColor"/><line x1="191" y1="87" x2="188" y2="93" stroke="currentColor" stroke-width="17.0" stroke-linecap="round"/><circle cx="191" cy="87" r="8" fill="currentColor"/><circle cx="188" cy="93" r="8" fill="currentColor"/><line x1="188" y1="93" x2="184" y2="98" stroke="currentColor" stroke-width="15.6" stroke-linecap="round"/><circle cx="188" cy="93" r="8" fill="currentColor"/><circle cx="184" cy="98" r="8" fill="currentColor"/><line x1="184" y1="98" x2="180" y2="103" stroke="currentColor" stroke-width="17.2" stroke-linecap="round"/><circle cx="184" cy="98" r="8" fill="currentColor"/><circle cx="180" cy="103" r="8" fill="currentColor"/><line x1="180" y1="103" x2="175" y2="107" stroke="currentColor" stroke-width="17.2" stroke-linecap="round"/><circle cx="180" cy="103" r="8" fill="currentColor"/><circle cx="175" cy="107" r="8" fill="currentColor"/><line x1="175" y1="107" x2="170" y2="111" stroke="currentColor" stroke-width="15.6" stroke-linecap="round"/><circle cx="175" cy="107" r="8" fill="currentColor"/><circle cx="170" cy="111" r="8" fill="currentColor"/><line x1="170" y1="111" x2="164" y2="114" stroke="currentColor" stroke-width="17.0" stroke-linecap="round"/><circle cx="170" cy="111" r="8" fill="currentColor"/><circle cx="164" cy="114" r="8" fill="currentColor"/><line x1="164" y1="114" x2="158" y2="117" stroke="currentColor" stroke-width="16.1" stroke-linecap="round"/><circle cx="164" cy="114" r="8" fill="currentColor"/><circle cx="158" cy="117" r="8" fill="currentColor"/><line x1="158" y1="117" x2="151" y2="119" stroke="currentColor" stroke-width="16.3" stroke-linecap="round"/><circle cx="158" cy="117" r="8" fill="currentColor"/><circle cx="151" cy="119" r="8" fill="currentColor"/><line x1="151" y1="119" x2="145" y2="121" stroke="currentColor" stroke-width="15.2" stroke-linecap="round"/><circle cx="151" cy="119" r="8" fill="currentColor"/><circle cx="145" cy="121" r="8" fill="currentColor"/><line x1="145" y1="121" x2="137" y2="122" stroke="currentColor" stroke-width="15.9" stroke-linecap="round"/><circle cx="145" cy="121" r="8" fill="currentColor"/><circle cx="137" cy="122" r="8" fill="currentColor"/><line x1="137" y1="122" x2="130" y2="122" stroke="currentColor" stroke-width="16.0" stroke-linecap="round"/><circle cx="137" cy="122" r="8" fill="currentColor"/><circle cx="130" cy="122" r="8" fill="currentColor"/></svg>Focus</span></li>
+    </ul>
+  </div>
+</div>
+
+<section id="inside" style="padding-top:24px">
+  <div class="wrap">
+    <p class="eyebrow"><span class="n">01</span>What&rsquo;s inside</p>
+    <div class="sechead"><h2>A little bit of everything.</h2></div>
+    <div class="grid cols-3">
+      <div class="card feat"><span class="screen"><img src="art/play.png" width="480" height="800" alt=""></span><div><h3><svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 44 44"><circle cx="22" cy="11" r="7" fill="currentColor"/><line x1="22" y1="17" x2="22" y2="33" stroke="currentColor" stroke-width="3.0" stroke-linecap="round"/><line x1="9" y1="34" x2="35" y2="34" stroke="currentColor" stroke-width="3.0" stroke-linecap="round"/></svg>Games</h3><p>Wordle, Sudoku, 2048, Mines, Four in a Row, Blackjack, Memory and more.</p></div></div>
+      <div class="card feat"><span class="screen"><img src="art/note.png" width="480" height="800" alt=""></span><div><h3><svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="60.0" y="38.0" width="140.0" height="184.0" rx="16.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="92" y1="92" x2="168" y2="92" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="92" r="10" fill="currentColor"/><circle cx="168" cy="92" r="10" fill="currentColor"/><line x1="92" y1="130" x2="168" y2="130" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="130" r="10" fill="currentColor"/><circle cx="168" cy="130" r="10" fill="currentColor"/><line x1="92" y1="168" x2="135" y2="168" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="168" r="10" fill="currentColor"/><circle cx="135" cy="168" r="10" fill="currentColor"/></svg>Notes</h3><p>Type or dictate on your phone. Pin one to the lock screen.</p></div></div>
+      <div class="card feat"><span class="screen"><img src="art/lock.png" width="480" height="800" alt=""></span><div><h3><svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><line x1="130" y1="70" x2="124" y2="66" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="130" cy="70" r="10" fill="currentColor"/><circle cx="124" cy="66" r="10" fill="currentColor"/><line x1="124" y1="66" x2="118" y2="62" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="124" cy="66" r="10" fill="currentColor"/><circle cx="118" cy="62" r="10" fill="currentColor"/><line x1="118" y1="62" x2="112" y2="58" stroke="currentColor" stroke-width="18.3" stroke-linecap="round"/><circle cx="118" cy="62" r="10" fill="currentColor"/><circle cx="112" cy="58" r="10" fill="currentColor"/><line x1="112" y1="58" x2="105" y2="56" stroke="currentColor" stroke-width="21.2" stroke-linecap="round"/><circle cx="112" cy="58" r="10" fill="currentColor"/><circle cx="105" cy="56" r="10" fill="currentColor"/><line x1="105" y1="56" x2="98" y2="53" stroke="currentColor" stroke-width="19.3" stroke-linecap="round"/><circle cx="105" cy="56" r="10" fill="currentColor"/><circle cx="98" cy="53" r="10" fill="currentColor"/><line x1="98" y1="53" x2="91" y2="52" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="98" cy="53" r="10" fill="currentColor"/><circle cx="91" cy="52" r="10" fill="currentColor"/><line x1="91" y1="52" x2="84" y2="50" stroke="currentColor" stroke-width="19.2" stroke-linecap="round"/><circle cx="91" cy="52" r="10" fill="currentColor"/><circle cx="84" cy="50" r="10" fill="currentColor"/><line x1="84" y1="50" x2="77" y2="49" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="84" cy="50" r="10" fill="currentColor"/><circle cx="77" cy="49" r="10" fill="currentColor"/><line x1="77" y1="49" x2="70" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="77" cy="49" r="10" fill="currentColor"/><circle cx="70" cy="49" r="10" fill="currentColor"/><line x1="70" y1="49" x2="62" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="70" cy="49" r="10" fill="currentColor"/><circle cx="62" cy="49" r="10" fill="currentColor"/><line x1="62" y1="49" x2="55" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="62" cy="49" r="10" fill="currentColor"/><circle cx="55" cy="49" r="10" fill="currentColor"/><line x1="55" y1="49" x2="48" y2="50" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="55" cy="49" r="10" fill="currentColor"/><circle cx="48" cy="50" r="10" fill="currentColor"/><line x1="48" y1="50" x2="41" y2="51" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="48" cy="50" r="10" fill="currentColor"/><circle cx="41" cy="51" r="10" fill="currentColor"/><line x1="41" y1="51" x2="34" y2="52" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="41" cy="51" r="10" fill="currentColor"/><circle cx="34" cy="52" r="10" fill="currentColor"/><line x1="34" y1="52" x2="27" y2="53" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="34" cy="52" r="10" fill="currentColor"/><circle cx="27" cy="53" r="10" fill="currentColor"/><line x1="27" y1="53" x2="20" y2="55" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="27" cy="53" r="10" fill="currentColor"/><circle cx="20" cy="55" r="10" fill="currentColor"/><line x1="20" y1="55" x2="20" y2="200" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="20" cy="55" r="10" fill="currentColor"/><circle cx="20" cy="200" r="10" fill="currentColor"/><line x1="20" y1="200" x2="27" y2="198" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="20" cy="200" r="10" fill="currentColor"/><circle cx="27" cy="198" r="10" fill="currentColor"/><line x1="27" y1="198" x2="34" y2="197" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="27" cy="198" r="10" fill="currentColor"/><circle cx="34" cy="197" r="10" fill="currentColor"/><line x1="34" y1="197" x2="41" y2="196" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="34" cy="197" r="10" fill="currentColor"/><circle cx="41" cy="196" r="10" fill="currentColor"/><line x1="41" y1="196" x2="48" y2="195" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="41" cy="196" r="10" fill="currentColor"/><circle cx="48" cy="195" r="10" fill="currentColor"/><line x1="48" y1="195" x2="55" y2="194" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="48" cy="195" r="10" fill="currentColor"/><circle cx="55" cy="194" r="10" fill="currentColor"/><line x1="55" y1="194" x2="62" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="55" cy="194" r="10" fill="currentColor"/><circle cx="62" cy="194" r="10" fill="currentColor"/><line x1="62" y1="194" x2="70" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="62" cy="194" r="10" fill="currentColor"/><circle cx="70" cy="194" r="10" fill="currentColor"/><line x1="70" y1="194" x2="77" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="70" cy="194" r="10" fill="currentColor"/><circle cx="77" cy="194" r="10" fill="currentColor"/><line x1="77" y1="194" x2="84" y2="195" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="77" cy="194" r="10" fill="currentColor"/><circle cx="84" cy="195" r="10" fill="currentColor"/><line x1="84" y1="195" x2="91" y2="197" stroke="currentColor" stroke-width="19.2" stroke-linecap="round"/><circle cx="84" cy="195" r="10" fill="currentColor"/><circle cx="91" cy="197" r="10" fill="currentColor"/><line x1="91" y1="197" x2="98" y2="198" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="91" cy="197" r="10" fill="currentColor"/><circle cx="98" cy="198" r="10" fill="currentColor"/><line x1="98" y1="198" x2="105" y2="201" stroke="currentColor" stroke-width="19.3" stroke-linecap="round"/><circle cx="98" cy="198" r="10" fill="currentColor"/><circle cx="105" cy="201" r="10" fill="currentColor"/><line x1="105" y1="201" x2="112" y2="203" stroke="currentColor" stroke-width="21.2" stroke-linecap="round"/><circle cx="105" cy="201" r="10" fill="currentColor"/><circle cx="112" cy="203" r="10" fill="currentColor"/><line x1="112" y1="203" x2="118" y2="207" stroke="currentColor" stroke-width="18.3" stroke-linecap="round"/><circle cx="112" cy="203" r="10" fill="currentColor"/><circle cx="118" cy="207" r="10" fill="currentColor"/><line x1="118" y1="207" x2="124" y2="211" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="118" cy="207" r="10" fill="currentColor"/><circle cx="124" cy="211" r="10" fill="currentColor"/><line x1="124" y1="211" x2="130" y2="215" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="124" cy="211" r="10" fill="currentColor"/><circle cx="130" cy="215" r="10" fill="currentColor"/><line x1="130" y1="70" x2="136" y2="66" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="130" cy="70" r="10" fill="currentColor"/><circle cx="136" cy="66" r="10" fill="currentColor"/><line x1="136" y1="66" x2="142" y2="62" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="136" cy="66" r="10" fill="currentColor"/><circle cx="142" cy="62" r="10" fill="currentColor"/><line x1="142" y1="62" x2="148" y2="58" stroke="currentColor" stroke-width="18.3" stroke-linecap="round"/><circle cx="142" cy="62" r="10" fill="currentColor"/><circle cx="148" cy="58" r="10" fill="currentColor"/><line x1="148" y1="58" x2="155" y2="56" stroke="currentColor" stroke-width="21.2" stroke-linecap="round"/><circle cx="148" cy="58" r="10" fill="currentColor"/><circle cx="155" cy="56" r="10" fill="currentColor"/><line x1="155" y1="56" x2="162" y2="53" stroke="currentColor" stroke-width="19.3" stroke-linecap="round"/><circle cx="155" cy="56" r="10" fill="currentColor"/><circle cx="162" cy="53" r="10" fill="currentColor"/><line x1="162" y1="53" x2="169" y2="52" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="162" cy="53" r="10" fill="currentColor"/><circle cx="169" cy="52" r="10" fill="currentColor"/><line x1="169" y1="52" x2="176" y2="50" stroke="currentColor" stroke-width="19.2" stroke-linecap="round"/><circle cx="169" cy="52" r="10" fill="currentColor"/><circle cx="176" cy="50" r="10" fill="currentColor"/><line x1="176" y1="50" x2="183" y2="49" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="176" cy="50" r="10" fill="currentColor"/><circle cx="183" cy="49" r="10" fill="currentColor"/><line x1="183" y1="49" x2="190" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="183" cy="49" r="10" fill="currentColor"/><circle cx="190" cy="49" r="10" fill="currentColor"/><line x1="190" y1="49" x2="198" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="190" cy="49" r="10" fill="currentColor"/><circle cx="198" cy="49" r="10" fill="currentColor"/><line x1="198" y1="49" x2="205" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="198" cy="49" r="10" fill="currentColor"/><circle cx="205" cy="49" r="10" fill="currentColor"/><line x1="205" y1="49" x2="212" y2="50" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="205" cy="49" r="10" fill="currentColor"/><circle cx="212" cy="50" r="10" fill="currentColor"/><line x1="212" y1="50" x2="219" y2="51" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="212" cy="50" r="10" fill="currentColor"/><circle cx="219" cy="51" r="10" fill="currentColor"/><line x1="219" y1="51" x2="226" y2="52" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="219" cy="51" r="10" fill="currentColor"/><circle cx="226" cy="52" r="10" fill="currentColor"/><line x1="226" y1="52" x2="233" y2="53" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="226" cy="52" r="10" fill="currentColor"/><circle cx="233" cy="53" r="10" fill="currentColor"/><line x1="233" y1="53" x2="240" y2="55" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="233" cy="53" r="10" fill="currentColor"/><circle cx="240" cy="55" r="10" fill="currentColor"/><line x1="240" y1="55" x2="240" y2="200" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="240" cy="55" r="10" fill="currentColor"/><circle cx="240" cy="200" r="10" fill="currentColor"/><line x1="240" y1="200" x2="233" y2="198" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="240" cy="200" r="10" fill="currentColor"/><circle cx="233" cy="198" r="10" fill="currentColor"/><line x1="233" y1="198" x2="226" y2="197" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="233" cy="198" r="10" fill="currentColor"/><circle cx="226" cy="197" r="10" fill="currentColor"/><line x1="226" y1="197" x2="219" y2="196" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="226" cy="197" r="10" fill="currentColor"/><circle cx="219" cy="196" r="10" fill="currentColor"/><line x1="219" y1="196" x2="212" y2="195" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="219" cy="196" r="10" fill="currentColor"/><circle cx="212" cy="195" r="10" fill="currentColor"/><line x1="212" y1="195" x2="205" y2="194" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="212" cy="195" r="10" fill="currentColor"/><circle cx="205" cy="194" r="10" fill="currentColor"/><line x1="205" y1="194" x2="198" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="205" cy="194" r="10" fill="currentColor"/><circle cx="198" cy="194" r="10" fill="currentColor"/><line x1="198" y1="194" x2="190" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="198" cy="194" r="10" fill="currentColor"/><circle cx="190" cy="194" r="10" fill="currentColor"/><line x1="190" y1="194" x2="183" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="190" cy="194" r="10" fill="currentColor"/><circle cx="183" cy="194" r="10" fill="currentColor"/><line x1="183" y1="194" x2="176" y2="195" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="183" cy="194" r="10" fill="currentColor"/><circle cx="176" cy="195" r="10" fill="currentColor"/><line x1="176" y1="195" x2="169" y2="197" stroke="currentColor" stroke-width="19.2" stroke-linecap="round"/><circle cx="176" cy="195" r="10" fill="currentColor"/><circle cx="169" cy="197" r="10" fill="currentColor"/><line x1="169" y1="197" x2="162" y2="198" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="169" cy="197" r="10" fill="currentColor"/><circle cx="162" cy="198" r="10" fill="currentColor"/><line x1="162" y1="198" x2="155" y2="201" stroke="currentColor" stroke-width="19.3" stroke-linecap="round"/><circle cx="162" cy="198" r="10" fill="currentColor"/><circle cx="155" cy="201" r="10" fill="currentColor"/><line x1="155" y1="201" x2="148" y2="203" stroke="currentColor" stroke-width="21.2" stroke-linecap="round"/><circle cx="155" cy="201" r="10" fill="currentColor"/><circle cx="148" cy="203" r="10" fill="currentColor"/><line x1="148" y1="203" x2="142" y2="207" stroke="currentColor" stroke-width="18.3" stroke-linecap="round"/><circle cx="148" cy="203" r="10" fill="currentColor"/><circle cx="142" cy="207" r="10" fill="currentColor"/><line x1="142" y1="207" x2="136" y2="211" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="142" cy="207" r="10" fill="currentColor"/><circle cx="136" cy="211" r="10" fill="currentColor"/><line x1="136" y1="211" x2="130" y2="215" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="136" cy="211" r="10" fill="currentColor"/><circle cx="130" cy="215" r="10" fill="currentColor"/><line x1="130" y1="70" x2="130" y2="215" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="130" cy="70" r="10" fill="currentColor"/><circle cx="130" cy="215" r="10" fill="currentColor"/></svg>Books</h3><p>EPUBs and comics. Progress and highlights sync with Readest or KOReader.</p></div></div>
+      <div class="card feat"><span class="screen"><img src="art/recipe.png" width="480" height="800" alt=""></span><div><h3><svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><line x1="50" y1="120" x2="210" y2="120" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="50" cy="120" r="10" fill="currentColor"/><circle cx="210" cy="120" r="10" fill="currentColor"/><line x1="210" y1="120" x2="210" y2="150" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="210" cy="120" r="10" fill="currentColor"/><circle cx="210" cy="150" r="10" fill="currentColor"/><line x1="210" y1="150" x2="210" y2="156" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="210" cy="150" r="10" fill="currentColor"/><circle cx="210" cy="156" r="10" fill="currentColor"/><line x1="210" y1="156" x2="209" y2="162" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="210" cy="156" r="10" fill="currentColor"/><circle cx="209" cy="162" r="10" fill="currentColor"/><line x1="209" y1="162" x2="207" y2="167" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="209" cy="162" r="10" fill="currentColor"/><circle cx="207" cy="167" r="10" fill="currentColor"/><line x1="207" y1="167" x2="205" y2="173" stroke="currentColor" stroke-width="19.9" stroke-linecap="round"/><circle cx="207" cy="167" r="10" fill="currentColor"/><circle cx="205" cy="173" r="10" fill="currentColor"/><line x1="205" y1="173" x2="203" y2="178" stroke="currentColor" stroke-width="20.4" stroke-linecap="round"/><circle cx="205" cy="173" r="10" fill="currentColor"/><circle cx="203" cy="178" r="10" fill="currentColor"/><line x1="203" y1="178" x2="200" y2="183" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="203" cy="178" r="10" fill="currentColor"/><circle cx="200" cy="183" r="10" fill="currentColor"/><line x1="200" y1="183" x2="196" y2="188" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="200" cy="183" r="10" fill="currentColor"/><circle cx="196" cy="188" r="10" fill="currentColor"/><line x1="196" y1="188" x2="192" y2="192" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="196" cy="188" r="10" fill="currentColor"/><circle cx="192" cy="192" r="10" fill="currentColor"/><line x1="192" y1="192" x2="188" y2="196" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="192" cy="192" r="10" fill="currentColor"/><circle cx="188" cy="196" r="10" fill="currentColor"/><line x1="188" y1="196" x2="183" y2="200" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="188" cy="196" r="10" fill="currentColor"/><circle cx="183" cy="200" r="10" fill="currentColor"/><line x1="183" y1="200" x2="178" y2="203" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="183" cy="200" r="10" fill="currentColor"/><circle cx="178" cy="203" r="10" fill="currentColor"/><line x1="178" y1="203" x2="173" y2="205" stroke="currentColor" stroke-width="20.4" stroke-linecap="round"/><circle cx="178" cy="203" r="10" fill="currentColor"/><circle cx="173" cy="205" r="10" fill="currentColor"/><line x1="173" y1="205" x2="167" y2="207" stroke="currentColor" stroke-width="19.9" stroke-linecap="round"/><circle cx="173" cy="205" r="10" fill="currentColor"/><circle cx="167" cy="207" r="10" fill="currentColor"/><line x1="167" y1="207" x2="162" y2="209" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="167" cy="207" r="10" fill="currentColor"/><circle cx="162" cy="209" r="10" fill="currentColor"/><line x1="162" y1="209" x2="156" y2="210" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="162" cy="209" r="10" fill="currentColor"/><circle cx="156" cy="210" r="10" fill="currentColor"/><line x1="156" y1="210" x2="150" y2="210" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="156" cy="210" r="10" fill="currentColor"/><circle cx="150" cy="210" r="10" fill="currentColor"/><line x1="150" y1="210" x2="110" y2="210" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="150" cy="210" r="10" fill="currentColor"/><circle cx="110" cy="210" r="10" fill="currentColor"/><line x1="110" y1="210" x2="104" y2="210" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="110" cy="210" r="10" fill="currentColor"/><circle cx="104" cy="210" r="10" fill="currentColor"/><line x1="104" y1="210" x2="98" y2="209" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="104" cy="210" r="10" fill="currentColor"/><circle cx="98" cy="209" r="10" fill="currentColor"/><line x1="98" y1="209" x2="93" y2="207" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="98" cy="209" r="10" fill="currentColor"/><circle cx="93" cy="207" r="10" fill="currentColor"/><line x1="93" y1="207" x2="87" y2="205" stroke="currentColor" stroke-width="19.9" stroke-linecap="round"/><circle cx="93" cy="207" r="10" fill="currentColor"/><circle cx="87" cy="205" r="10" fill="currentColor"/><line x1="87" y1="205" x2="82" y2="203" stroke="currentColor" stroke-width="20.4" stroke-linecap="round"/><circle cx="87" cy="205" r="10" fill="currentColor"/><circle cx="82" cy="203" r="10" fill="currentColor"/><line x1="82" y1="203" x2="77" y2="200" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="82" cy="203" r="10" fill="currentColor"/><circle cx="77" cy="200" r="10" fill="currentColor"/><line x1="77" y1="200" x2="72" y2="196" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="77" cy="200" r="10" fill="currentColor"/><circle cx="72" cy="196" r="10" fill="currentColor"/><line x1="72" y1="196" x2="68" y2="192" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="72" cy="196" r="10" fill="currentColor"/><circle cx="68" cy="192" r="10" fill="currentColor"/><line x1="68" y1="192" x2="64" y2="188" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="68" cy="192" r="10" fill="currentColor"/><circle cx="64" cy="188" r="10" fill="currentColor"/><line x1="64" y1="188" x2="60" y2="183" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="64" cy="188" r="10" fill="currentColor"/><circle cx="60" cy="183" r="10" fill="currentColor"/><line x1="60" y1="183" x2="57" y2="178" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="60" cy="183" r="10" fill="currentColor"/><circle cx="57" cy="178" r="10" fill="currentColor"/><line x1="57" y1="178" x2="55" y2="173" stroke="currentColor" stroke-width="20.4" stroke-linecap="round"/><circle cx="57" cy="178" r="10" fill="currentColor"/><circle cx="55" cy="173" r="10" fill="currentColor"/><line x1="55" y1="173" x2="53" y2="167" stroke="currentColor" stroke-width="19.9" stroke-linecap="round"/><circle cx="55" cy="173" r="10" fill="currentColor"/><circle cx="53" cy="167" r="10" fill="currentColor"/><line x1="53" y1="167" x2="51" y2="162" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="53" cy="167" r="10" fill="currentColor"/><circle cx="51" cy="162" r="10" fill="currentColor"/><line x1="51" y1="162" x2="50" y2="156" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="51" cy="162" r="10" fill="currentColor"/><circle cx="50" cy="156" r="10" fill="currentColor"/><line x1="50" y1="156" x2="50" y2="150" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="50" cy="156" r="10" fill="currentColor"/><circle cx="50" cy="150" r="10" fill="currentColor"/><line x1="50" y1="150" x2="50" y2="120" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="50" cy="150" r="10" fill="currentColor"/><circle cx="50" cy="120" r="10" fill="currentColor"/><line x1="90" y1="40" x2="90" y2="80" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="90" cy="40" r="10" fill="currentColor"/><circle cx="90" cy="80" r="10" fill="currentColor"/><line x1="130" y1="30" x2="130" y2="80" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="130" cy="30" r="10" fill="currentColor"/><circle cx="130" cy="80" r="10" fill="currentColor"/><line x1="170" y1="40" x2="170" y2="80" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="170" cy="40" r="10" fill="currentColor"/><circle cx="170" cy="80" r="10" fill="currentColor"/></svg>Recipes</h3><p>Paste a link or the words. Steps one at a time, with timers.</p></div></div>
+      <div class="card feat"><span class="screen"><img src="art/flash.png" width="480" height="800" alt=""></span><div><h3><svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="25.0" y="90.0" width="160.0" height="130.0" rx="20.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="70" y1="45" x2="210" y2="45" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="70" cy="45" r="10" fill="currentColor"/><circle cx="210" cy="45" r="10" fill="currentColor"/><line x1="210" y1="45" x2="212" y2="45" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="210" cy="45" r="10" fill="currentColor"/><circle cx="212" cy="45" r="10" fill="currentColor"/><line x1="212" y1="45" x2="214" y2="45" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="212" cy="45" r="10" fill="currentColor"/><circle cx="214" cy="45" r="10" fill="currentColor"/><line x1="214" y1="45" x2="216" y2="46" stroke="currentColor" stroke-width="18.8" stroke-linecap="round"/><circle cx="214" cy="45" r="10" fill="currentColor"/><circle cx="216" cy="46" r="10" fill="currentColor"/><line x1="216" y1="46" x2="218" y2="47" stroke="currentColor" stroke-width="18.8" stroke-linecap="round"/><circle cx="216" cy="46" r="10" fill="currentColor"/><circle cx="218" cy="47" r="10" fill="currentColor"/><line x1="218" y1="47" x2="219" y2="47" stroke="currentColor" stroke-width="22.0" stroke-linecap="round"/><circle cx="218" cy="47" r="10" fill="currentColor"/><circle cx="219" cy="47" r="10" fill="currentColor"/><line x1="219" y1="47" x2="221" y2="48" stroke="currentColor" stroke-width="20.6" stroke-linecap="round"/><circle cx="219" cy="47" r="10" fill="currentColor"/><circle cx="221" cy="48" r="10" fill="currentColor"/><line x1="221" y1="48" x2="223" y2="50" stroke="currentColor" stroke-width="17.7" stroke-linecap="round"/><circle cx="221" cy="48" r="10" fill="currentColor"/><circle cx="223" cy="50" r="10" fill="currentColor"/><line x1="223" y1="50" x2="224" y2="51" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="223" cy="50" r="10" fill="currentColor"/><circle cx="224" cy="51" r="10" fill="currentColor"/><line x1="224" y1="51" x2="225" y2="52" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="224" cy="51" r="10" fill="currentColor"/><circle cx="225" cy="52" r="10" fill="currentColor"/><line x1="225" y1="52" x2="227" y2="54" stroke="currentColor" stroke-width="17.7" stroke-linecap="round"/><circle cx="225" cy="52" r="10" fill="currentColor"/><circle cx="227" cy="54" r="10" fill="currentColor"/><line x1="227" y1="54" x2="228" y2="56" stroke="currentColor" stroke-width="20.6" stroke-linecap="round"/><circle cx="227" cy="54" r="10" fill="currentColor"/><circle cx="228" cy="56" r="10" fill="currentColor"/><line x1="228" y1="56" x2="228" y2="57" stroke="currentColor" stroke-width="22.0" stroke-linecap="round"/><circle cx="228" cy="56" r="10" fill="currentColor"/><circle cx="228" cy="57" r="10" fill="currentColor"/><line x1="228" y1="57" x2="229" y2="59" stroke="currentColor" stroke-width="18.8" stroke-linecap="round"/><circle cx="228" cy="57" r="10" fill="currentColor"/><circle cx="229" cy="59" r="10" fill="currentColor"/><line x1="229" y1="59" x2="230" y2="61" stroke="currentColor" stroke-width="18.8" stroke-linecap="round"/><circle cx="229" cy="59" r="10" fill="currentColor"/><circle cx="230" cy="61" r="10" fill="currentColor"/><line x1="230" y1="61" x2="230" y2="63" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="230" cy="61" r="10" fill="currentColor"/><circle cx="230" cy="63" r="10" fill="currentColor"/><line x1="230" y1="63" x2="230" y2="65" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="230" cy="63" r="10" fill="currentColor"/><circle cx="230" cy="65" r="10" fill="currentColor"/><line x1="230" y1="65" x2="230" y2="175" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="230" cy="65" r="10" fill="currentColor"/><circle cx="230" cy="175" r="10" fill="currentColor"/></svg>Flashcards</h3><p>Put back, flip, next. Decks from a spreadsheet.</p></div></div>
+      <div class="card feat"><span class="screen"><img src="art/cal.png" width="480" height="800" alt=""></span><div><h3><svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 44 44"><rect x="5.0" y="20.0" width="34.0" height="15.0" rx="2.0" fill="none" stroke="currentColor" stroke-width="2"/><line x1="6" y1="24" x2="38" y2="24" stroke="currentColor" stroke-width="2.0" stroke-linecap="round"/><line x1="16" y1="19" x2="16" y2="13" stroke="currentColor" stroke-width="3.0" stroke-linecap="round"/><line x1="28" y1="19" x2="28" y2="13" stroke="currentColor" stroke-width="3.0" stroke-linecap="round"/><line x1="16" y1="13" x2="28" y2="13" stroke="currentColor" stroke-width="3.0" stroke-linecap="round"/></svg>Tools</h3><p>Calendar, timer, focus, world clock, climate, level, dice and a picker.</p></div></div>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section id="what">
-    <div class="wrap">
-      <p class="eyebrow">Inside</p>
-      <h2>Pick something.</h2>
-      <p class="lede prose">Every screen here is drawn by the device itself.
-      <a href="#what" id="reshuffle" hidden>Show me six others.</a></p>
-
-      <div class="grid cols-3" id="gallery" style="margin-top:40px">
-        <figure class="shot">
-          <div class="device"><img src="shots/shelf.png" width="480" height="800"
-            alt="The EPUB shelf listing a series folder and two books."></div>
-          <figcaption><h3>Read anywhere.</h3>
-          <p>Bring your EPUBs and comics. Pick a book, pick a page, keep reading &mdash; and your place is kept on the card, not in an account.</p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/contents.png" width="480" height="800"
-            alt="A book's contents list, each chapter with how long it takes to read."></div>
-          <figcaption><h3>The book&rsquo;s own contents.</h3>
-          <p>Chapters as the publisher named them, each with how long it runs. Time for another, or time for bed.</p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/notes.png" width="480" height="800"
-            alt="A pinned shopping list with two items ticked off."></div>
-          <figcaption><h3>Get it out of your head.</h3>
-          <p>Write something down. Pin it. Come back when you need it. <b>Nothing gets lost in a feed.</b></p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/noteslist.png" width="480" height="800"
-            alt="The notes list beside the panel explaining how to write from a phone."></div>
-          <figcaption><h3>Type on your phone.</h3>
-          <p>Your phone is the keyboard, Toybox is the display. Scan the code, type or dictate, and it lands on the glass.</p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/wordle.png" width="480" height="800"
-            alt="A game of Wordle in progress on the e-paper panel."></div>
-          <figcaption><h3>Guess the word.</h3>
-          <p>Six tries. One word. Can you crack it? <b>A new one whenever you want one.</b></p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/nonogram.png" width="480" height="800"
-            alt="A ten by ten nonogram part-solved."></div>
-          <figcaption><h3>Pixel by pixel.</h3>
-          <p>Follow the numbers, reveal the picture. <b>Take your time.</b></p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/g2048.png" width="480" height="800"
-            alt="A game of 2048 resumed mid-board."></div>
-          <figcaption><h3>Keep merging.</h3>
-          <p>Combine matching tiles, chase the 2048. <b>One more move.</b></p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/ships.png" width="480" height="800"
-            alt="A game of battleships against the device."></div>
-          <figcaption><h3>Find their fleet.</h3>
-          <p>Place your ships, take your shots, sink them all. <b>Fire when ready.</b></p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/sudoku.png" width="480" height="800"
-            alt="A Sudoku grid mid-solve with a number pad below it."></div>
-          <figcaption><h3>Clear your head.</h3>
-          <p>Fill the grid. Find the pattern. Don&rsquo;t repeat a number. <b>Easy to learn, hard to put down.</b></p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/flashcards.png" width="480" height="800"
-            alt="A flashcard showing the word molarity."></div>
-          <figcaption><h3>Learn one card at a time.</h3>
-          <p>Make decks, review cards, watch them stick. <b>A few minutes goes a long way.</b></p></figcaption>
-        </figure>
-
-        <figure class="shot">
-          <div class="device"><img src="shots/tools.png" width="480" height="800"
-            alt="The Utility drawer: coin, dice, random number, name picker, timer and recipes."></div>
-          <figcaption><h3>Small tools. Handy moments.</h3>
-          <p>Coin flip. Dice. Cards. Random numbers. Timer. Stopwatch. And a list you can&rsquo;t decide from &mdash; give it the options, let it pick. <b>No searching required.</b></p></figcaption>
-        </figure>
-      </div>
+<section id="new" style="padding-top:24px">
+  <div class="wrap">
+    <p class="eyebrow"><span class="n">02</span>New in 2.0</p>
+    <div class="sechead">
+      <div><h2>Toybox 2.</h2><p class="lede" style="margin-top:10px">Your books, notes and settings are kept when you update.</p></div>
+      <div class="side"><span class="chip">v2.0.0 &middot; 30 NOV 2026</span><a href="#history">Full history</a></div>
     </div>
-  </section>
+    <div class="grid cols-3 new-grid">
+      <div class="card new"><span class="screen wide"><img src="art/c_update.png" width="480" height="360" alt="The Update page offering a new version"></span><div class="txt"><h3><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><line x1="20" y1="6" x2="20" y2="24" stroke="currentColor" stroke-width="2.0" stroke-linecap="round"/><line x1="13" y1="17" x2="20" y2="24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><line x1="27" y1="17" x2="20" y2="24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><line x1="7" y1="24" x2="7" y2="32" stroke="currentColor" stroke-width="2.0" stroke-linecap="round"/><line x1="7" y1="32" x2="33" y2="32" stroke="currentColor" stroke-width="2.0" stroke-linecap="round"/><line x1="33" y1="32" x2="33" y2="24" stroke="currentColor" stroke-width="2.0" stroke-linecap="round"/></svg>Updates over Wi-Fi</h3><p>From this site, a computer or the SD card. No cable after this one.</p></div></div>
+      <div class="card new"><span class="screen wide"><img src="art/c_sync.png" width="480" height="360" alt="Reading sync set to Readest"></span><div class="txt"><h3><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><circle cx="20" cy="20" r="10.0" fill="none" stroke="currentColor" stroke-width="2"/><rect x="6" y="18" width="6" height="4" fill="#FFFFFF"/><rect x="28" y="18" width="6" height="4" fill="#FFFFFF"/><line x1="31" y1="19" x2="27" y2="14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="31" y1="19" x2="35" y2="14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="9" y1="21" x2="13" y2="26" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="9" y1="21" x2="5" y2="26" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Readest and KOReader sync</h3><p>Progress and highlights follow you to your other readers.</p></div></div>
+      <div class="card new"><span class="screen wide"><img src="art/c_setup.png" width="480" height="360" alt="The first-boot setup asking how to set up"></span><div class="txt"><h3><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><line x1="8" y1="32" x2="24" y2="16" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><polygon points="28,4 30,10 36,12 30,14 28,20 26,14 20,12 26,10 " fill="currentColor"/></svg>Set up with your phone</h3><p>Look, home Wi-Fi, weather and sync in one first-boot walk.</p></div></div>
+      <div class="card new"><span class="screen wide"><img src="art/c_today.png" width="480" height="360" alt="Home with the time and the Today tiles"></span><div class="txt"><h3><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><line x1="7" y1="19" x2="20" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="20" y1="7" x2="33" y2="19" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="11.0" y="19.0" width="18.0" height="13.0" fill="none" stroke="currentColor" stroke-width="2"/><rect x="17" y="25" width="6" height="8" fill="currentColor"/></svg>New Today tiles</h3><p>Room reading, books, streak and events on Home.</p></div></div>
+      <div class="card new"><span class="screen wide"><img src="art/c_timer.png" width="480" height="360" alt="A recipe step with its timer running"></span><div class="txt"><h3><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><circle cx="130" cy="140" r="90.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="130" y1="90" x2="130" y2="140" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="130" cy="90" r="10" fill="currentColor"/><circle cx="130" cy="140" r="10" fill="currentColor"/><line x1="130" y1="140" x2="160" y2="160" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="130" cy="140" r="10" fill="currentColor"/><circle cx="160" cy="160" r="10" fill="currentColor"/><line x1="100" y1="30" x2="160" y2="30" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="100" cy="30" r="10" fill="currentColor"/><circle cx="160" cy="30" r="10" fill="currentColor"/></svg>Recipe step timers</h3><p>Start one from the step that needs it.</p></div></div>
+      <div class="card new"><span class="screen wide"><img src="art/c_airplane.png" width="480" height="360" alt="Settings with Airplane mode on"></span><div class="txt"><h3><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><line x1="20" y1="5" x2="20" y2="33" stroke="currentColor" stroke-width="4.0" stroke-linecap="round"/><line x1="20" y1="18" x2="6" y2="26" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><line x1="20" y1="18" x2="34" y2="26" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><line x1="20" y1="31" x2="14" y2="35" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><line x1="20" y1="31" x2="26" y2="35" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>Airplane mode</h3><p>Keeps the Sticky off the home Wi-Fi.</p></div></div>
+    </div>
+  </div>
+</section>
 
-  <section id="stays">
-    <div class="wrap grid cols-2">
+<section id="install" style="padding-top:24px">
+  <div class="wrap">
+    <p class="eyebrow"><span class="n">03</span>Install</p>
+    <div class="sechead">
+      <h2>Get Toybox running.</h2>
+      <div class="side"><span class="chip" id="inst-ver" hidden></span><a href="#new">What&rsquo;s new</a></div>
+    </div>
+
+    <div class="need">
+      <div><span class="eyebrow">You need</span><b>USB-C cable that carries data</b><p>A charge-only cable is the usual reason nothing shows up.</p></div>
+      <div><span class="eyebrow">You need</span><b>Chrome or Edge on a computer</b><p>Installing needs Web Serial. Safari and Firefox don&rsquo;t have it.</p></div>
+      <div><span class="eyebrow">You need</span><b>Windows: the CH343 driver</b><p><a href="https://www.wch-ic.com/downloads/CH343SER_ZIP.html">Download it</a> if no port appears. Mac and Linux need nothing.</p></div>
+    </div>
+
+    <div class="installer">
       <div>
-        <p class="eyebrow">E-paper</p>
-        <h2>Made for things that stay.</h2>
-        <p class="lede prose">Toybox keeps your last screen visible while the
-        device sleeps. Useful information doesn&rsquo;t need to disappear just
-        because the battery does.</p>
-        <p class="triplet" style="font-size:17px">See it. Leave it. Come back later.</p>
+      <ol class="steps-num">
+        <li><span class="tag">01</span><div><b>Plug the Sticky in</b><p>USB-C to your computer. Wake it with the power button.</p></div></li>
+        <li><span class="tag">02</span><div><b>Tick a language pack, if you need one</b><p>Only for Chinese, Korean or Japanese books. The common characters are already built in.</p></div></li>
+        <li id="step-flash"><span class="tag">03</span><div><b>Press UPDATE or FIRST INSTALL</b><p>Pick the Sticky&rsquo;s port in the list the browser shows.</p></div></li>
+        <li><span class="tag">04</span><div><b>Leave &ldquo;Erase device&rdquo; unticked</b><p>Then wait about a minute. The Sticky restarts by itself.</p></div></li>
+      </ol>
+      <p id="ver">Reading which build is here&hellip;</p>
       </div>
-      <div class="prose">
-        <p><b>Put it where you can see it.</b> Pin a note, a list, a reminder,
-        a recipe &mdash; anything you want close by. Tick a line as you go and
-        the tick is still there when you come back.</p>
-        <p><b>Make it yours.</b> Custom wallpapers, custom lock screens, your
-        own books and decks and recipes. Any app you never use can be hidden.</p>
-        <p><b>In your language.</b> English &middot; ไทย &middot; 中文 &middot;
-        日本語 &middot; 한국어 &middot; Tiếng Việt</p>
+
+      <div class="card doit">
+        <div class="top"><h3>Install from this page</h3></div>
+        <div class="in">
+          <!-- log-console opens the serial console as part of installing: the
+               first boot log names the version that just landed. -->
+          <div class="install">
+            <esp-web-install-button id="btn-update" manifest="manifest.json" log-console>
+              <button slot="activate" class="bigbtn y"><b>UPDATE</b>Keeps your books, notes and settings. Use this every time after the first.</button>
+            </esp-web-install-button>
+            <esp-web-install-button id="btn-install" manifest="manifest.json" log-console>
+              <button slot="activate" class="bigbtn"><b>FIRST INSTALL</b>Writes everything: boot, partitions, app. For a new or wiped Sticky.</button>
+            </esp-web-install-button>
+          </div>
+          <fieldset class="packs">
+            <legend>Language packs <span>&middot; only if you read Chinese, Korean or Japanese books</span></legend>
+            <label><input type="checkbox" name="pack" value="zh">中文 Chinese<span class="sz">2.8 MB</span></label>
+            <label><input type="checkbox" name="pack" value="ko">한국어 Korean<span class="sz">0.85 MB</span></label>
+            <label><input type="checkbox" name="pack" value="ja">日本語 Japanese<span class="sz">0.48 MB</span></label>
+          </fieldset>
+          <div class="hazard"><div><svg width="22" height="22" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M13 3L2 23h22z"/><path d="M13 10v6M13 19.5v.5"/></svg><p><b>The browser will offer &ldquo;Erase device&rdquo;. Leave it unticked.</b> Ticking it deletes your books, notes and settings too.</p></div></div>
+          <div class="note-y"><b>Moving from Toybox 1.x?</b>Use UPDATE once, from this page, with the cable. Everything stays. Tick your language packs again.</div>
+        </div>
       </div>
     </div>
-  </section>
 
-  <section id="fill">
-    <div class="wrap grid cols-2">
-      <div>
-        <p class="eyebrow">Filling it</p>
-        <h2>Bring your own.</h2>
-        <p class="lede prose">EPUBs go straight on the card and open as they
-        are. Comics are the harder case &mdash; a webtoon is one strip a mile
-        long, a manga page is wider than the panel &mdash; so there is a
-        desktop tool for those.</p>
-      </div>
-      <div class="prose">
-        <p><a href="https://github.com/z4b333/Toybox-slicer"><b>Toybox
-        Slicer</b></a> takes <code>.cbz</code> chapters, loose images or an
-        EPUB and writes pages at the panel&rsquo;s own 480&times;800. For a
-        webtoon it stitches the slices back into one strip and re-cuts it,
-        snapping every cut to a blank gutter &mdash; so a page never lands
-        through a face or a speech bubble.</p>
-        <p>It does sleep art and wallpapers in batches too. For one picture,
-        the <a href="wallpaper.html">wallpaper maker</a> here is quicker.</p>
-        <p>Notes and flashcard decks travel on the card as well. The
-        <a href="editor.html">note and flashcard editor</a> writes both on a
-        keyboard and downloads the file; drop it in <code>/notes</code> or
-        <code>/decks</code> and press CARD on the device.</p>
-      </div>
+    <!-- Updates over Wi-Fi. An https page may not fetch from
+         http://toybox.local, so this only explains, and links. -->
+    <div class="after" id="ota">
+      <h3>After that, no cable.</h3>
+      <div><b>From this site</b><p>On the Sticky: Settings &rsaquo; DEVICE &rsaquo; Update &amp; about &rsaquo; CHECK FOR UPDATE. Needs a home Wi-Fi saved once.</p></div>
+      <div><b>From a computer</b><p>Press FROM A COMPUTER, open <a href="http://toybox.local">toybox.local</a> on the same Wi-Fi and send it <a href="firmware/toybox-app.bin" download>toybox-app.bin</a>.</p></div>
+      <div><b>From the SD card</b><p>Copy <a href="firmware/toybox-app.bin" download>toybox-app.bin</a> into <code>toybox/update/</code> and press FROM SD CARD.</p></div>
     </div>
-  </section>
+    <p class="hint" style="margin-top:14px">Every way keeps your notes, books and settings. A version that can&rsquo;t start goes back to the old one by itself. Keep the battery above 20&nbsp;% or the Sticky plugged in.</p>
+  </div>
+</section>
 
-  <!-- The card, for a first fill. Every folder is one the firmware already
-       reads (src/sdcard.cpp, card_text.h, ota_core.h CARD_DIR); keep this
-       list in step with them. -->
-  <section id="card">
-    <div class="wrap grid cols-2">
-      <div>
-        <p class="eyebrow">The SD card</p>
-        <h2>What goes where.</h2>
-        <p class="lede prose">A FAT32 card with these folders. Every one of
-        them is optional &mdash; make only the ones you use.</p>
-      </div>
-      <div class="prose">
-<div class="cardtree" role="list">
+<section id="help" style="padding-top:24px">
+  <div class="wrap twocol">
+    <div>
+      <p class="eyebrow"><span class="n">04</span>Help</p>
+      <div class="sechead"><h2>Help.</h2></div>
+      <details>
+        <summary>No serial port shows up</summary>
+        <ul>
+          <li>Use a USB-C cable that carries data, not a charging cable.</li>
+          <li>On Windows, install the <a href="https://www.wch-ic.com/downloads/CH343SER_ZIP.html">CH343 driver</a>. The Sticky uses a CH34x serial chip.</li>
+          <li>Unplug the Sticky, hold the power button while plugging it back in, then press UPDATE again.</li>
+        </ul>
+      </details>
+      <details>
+        <summary>Will an update wipe my books and notes?</summary>
+        <p>No. UPDATE and updates over Wi-Fi keep them: settings and reading places live in NVS, notes, decks and pictures in the filesystem, and neither is written. Only ticking <b>Erase device</b> in the browser&rsquo;s dialog wipes them.</p>
+      </details>
+      <details>
+        <summary>Prefer the command line?</summary>
+        <p>Update, keeping everything:</p>
+        <pre><code>esptool --chip esp32s3 write_flash 0x8000 toybox-parts.bin 0xe000 toybox-ota0.bin 0x10000 toybox-app.bin 0x5f0000 base_font.tfp</code></pre>
+        <p>First install (also writes the bootloader; this one resets the settings):</p>
+        <pre><code>esptool --chip esp32s3 write_flash 0x0 toybox-full.bin</code></pre>
+        <p>Download <a href="firmware/toybox-app.bin">toybox-app.bin</a>, <a href="firmware/toybox-parts.bin">toybox-parts.bin</a>,
+        <a href="firmware/toybox-ota0.bin">toybox-ota0.bin</a> and <a href="firmware/base_font.tfp">base_font.tfp</a>,
+        or <a href="firmware/toybox-full.bin">toybox-full.bin</a>.</p>
+      </details>
+      <details>
+        <summary>Which Sticky do I have? (SSD1677 or SSD2677)</summary>
+        <p>Both work with the same firmware. The service screen (hold a side button while it powers on) says which panel answered.</p>
+      </details>
+      <details>
+        <summary>An update over Wi-Fi didn&rsquo;t start</summary>
+        <p>Save the home Wi-Fi first (Settings &rsaquo; Home Wi-Fi) and keep the battery above 20&nbsp;% or plug it in. Airplane mode must be off.</p>
+      </details>
+      <details>
+        <summary>What goes where on the SD card?</summary>
+        <p>A FAT32 card with these folders. Every one is optional: make only the ones you use.</p>
+        <div class="cardtree" role="list">
           <div role="listitem"><code>SD card</code><span></span></div>
           <div role="listitem"><code>├── books/</code><span>EPUBs, and .tbk from Toybox Slicer</span></div>
           <div role="listitem"><code>│   └── Manga/</code><span>a folder inside is a shelf of its own</span></div>
           <div role="listitem"><code>├── wallpapers/</code><span>.bmp pictures, for Home and the lock screen</span></div>
-          <div role="listitem"><code>├── sleep.bmp</code><span>the sleeping panel’s picture</span></div>
-          <div role="listitem"><code>├── sleep/</code><span>…or a folder of them, one at random</span></div>
+          <div role="listitem"><code>├── sleep.bmp</code><span>the sleeping panel&rsquo;s picture</span></div>
+          <div role="listitem"><code>├── sleep/</code><span>&hellip;or a folder of them, one at random</span></div>
           <div role="listitem"><code>├── notes/</code><span>.md or .txt notes</span></div>
           <div role="listitem"><code>├── decks/</code><span>flashcards: .tsv, .csv or .txt</span></div>
           <div role="listitem"><code>├── recipes/</code><span>.json recipes</span></div>
@@ -358,140 +349,10 @@
           <div role="listitem"><code>└── toybox/</code><span></span></div>
           <div role="listitem"><code>    └── update/</code><span>toybox-app.bin and .tfp packs, for FROM SD CARD</span></div>
         </div>
-        <p class="hint">Make wallpapers and sleep art with the
-        <a href="wallpaper.html">wallpaper maker</a>, notes and decks with the
-        <a href="editor.html">editor</a>. The card is only read when you open
-        something on it, so it can come out between uses.</p>
-      </div>
-    </div>
-  </section>
-
-  <section id="install">
-    <div class="wrap">
-      <p class="eyebrow">Install</p>
-      <h2>Get Toybox running.</h2>
-      <p class="lede prose">No complicated setup. No app on your computer.</p>
-
-      <div class="card installer" style="margin-top:36px">
-        <ol class="steps-num">
-          <li><b>Connect your Sticky.</b> Use a USB-C cable that carries data
-            &mdash; a charging cable will not do, and that is the commonest
-            reason nothing appears. <a href="#help">Nothing showing up?</a></li>
-          <li><b>Add a language pack if you need one.</b> The common characters
-            are already in the firmware; these add the rest.
-            <div class="variants">
-              <label class="variant">
-                <input type="checkbox" name="pack" value="zh">
-                <span><strong>Chinese</strong><br>
-                <small>+4.2 MB. The rare characters.</small></span>
-              </label>
-              <label class="variant">
-                <input type="checkbox" name="pack" value="ko">
-                <span><strong>Korean</strong><br>
-                <small>+2.3 MB. Every possible syllable.</small></span>
-              </label>
-              <label class="variant">
-                <input type="checkbox" name="pack" value="ja">
-                <span><strong>Japanese</strong><br>
-                <small>+0.7 MB. The full kanji set.</small></span>
-              </label>
-            </div>
-          </li>
-          <li id="step-flash"><b>Let it install.</b> <span id="ver">Reading
-            which build is here&hellip;</span></li>
-        </ol>
-
-        <div class="doit">
-          <!-- The warning sits here, between the last decision and the button
-               that acts on it, because that is the last moment somebody can
-               change their mind. -->
-          <p class="warn">When the browser asks about <b>erasing the
-          device</b>, leave the box unchecked. Unchecked, an install writes the
-          firmware and nothing else &mdash; notes, settings, saved pages, decks
-          and font packs all survive. Ticked, they do not.</p>
-
-          <div class="install">
-            <!-- log-console opens the serial console as part of installing, rather than
-                 leaving it behind a menu afterwards. The chip is in download mode while
-                 it is being written and says nothing at all, so there is nothing to see
-                 until it resets -- but that is exactly the moment worth catching: the
-                 first boot log opens with the version that just landed, and the panel
-                 line arrives a fifth of a second later. Opened by hand afterwards, the
-                 first report back had already missed both. -->
-            <esp-web-install-button id="btn-update" manifest="manifest.json" log-console>
-              <button slot="activate" class="actbtn">UPDATE &mdash; keep everything</button>
-            </esp-web-install-button>
-            <esp-web-install-button id="btn-install" manifest="manifest.json" log-console>
-              <button slot="activate" class="actbtn secondary">FIRST INSTALL</button>
-            </esp-web-install-button>
-          </div>
-          <p class="hint"><b>UPDATE</b> is the one to use for every build after
-          your first. <b>FIRST&nbsp;INSTALL</b> also writes the bootloader
-          &mdash; needed once on a new device, or to rescue one that will not
-          boot.</p>
-          <p class="warn"><b>Moving from Toybox 1.x?</b> Use UPDATE once from
-          this page with your Sticky plugged in. Your notes, decks and settings
-          stay. Leave &ldquo;Erase device&rdquo; unticked, and tick your
-          language packs again. After this, updates come over Wi-Fi.</p>
-        </div>
-      </div>
-
-      <!-- Updates over Wi-Fi (v2). The browser page cannot talk to the Sticky
-           on the home network itself -- an https page is not allowed to fetch
-           from http://toybox.local -- so this only explains, and links. The
-           Sticky fetches from this site; the computer route is a page the
-           Sticky serves. Plain navigation to http:// is allowed. -->
-      <div class="ota" id="ota">
-        <h3>After that: updates without the cable</h3>
-        <p>Once Toybox 2 is on your Sticky, you don't need the cable again.
-        The first two ways need a home Wi-Fi saved once (<b>Settings &rsaquo;
-        Home Wi-Fi</b>, or during setup); the card needs nothing.</p>
-        <ol class="steps">
-          <li><b>From this site.</b> On the Sticky: <b>Settings &rsaquo;
-          DEVICE &rsaquo; Update &amp; about &rsaquo; CHECK FOR UPDATE</b>. It downloads the
-          new version, checks it, and restarts into it.</li>
-          <li><b>From a computer.</b> Press <b>FROM A COMPUTER</b> on the
-          Sticky, open <a href="http://toybox.local">toybox.local</a> (or the
-          address the screen shows) on the same Wi-Fi, type the six-digit code
-          from the screen, and send it
-          <a href="firmware/toybox-app.bin" download>toybox-app.bin</a>.</li>
-          <li><b>From the SD card.</b> No Wi-Fi needed. Copy
-          <a href="firmware/toybox-app.bin" download>toybox-app.bin</a>, and
-          any font packs you want, into <code>toybox/update/</code> on the
-          card, then press <b>FROM SD CARD</b>. After installing, the files are
-          renamed to <code>.done</code> so they install only once.</li>
-        </ol>
-        <p class="hint">Any way your notes, books and settings stay. A new
-        version that can't start goes back to the old one by itself, and says
-        so under <b>Update &amp; about</b>. Keep the battery above 20&nbsp;% or
-        the Sticky plugged in.</p>
-      </div>
-
-      <!-- What each build changed. Short entries, newest first, five deep:
-           enough to answer "is it worth reflashing" without turning the
-           install page into a release-notes page. The full history is the
-           commit log, and it is linked rather than copied. -->
-      <div class="changes">
-        <h3>What changed</h3>
-        <dl>
-          <div><dt>2.0.0</dt><dd><b>What&rsquo;s new in 2.0.</b>
-            <ul class="whatsnew">
-              <li><b>Updates over Wi-Fi</b> &mdash; from this site, from a
-              computer on the same Wi-Fi, or from the SD card. No cable after
-              this one.</li>
-              <li><b>Readest and KOReader sync</b> &mdash; reading progress
-              and highlights follow you between the Sticky and your other
-              readers.</li>
-              <li><b>Set up with your phone</b> &mdash; a first-boot walk
-              through language, look, home Wi-Fi, weather location and reading
-              sync.</li>
-              <li><b>New Today tiles</b> on the home screen.</li>
-              <li><b>Recipe step timers</b> &mdash; start one from the step
-              that needs it.</li>
-              <li><b>Airplane mode</b> to keep the radio off.</li>
-            </ul>
-            <b>Moving from 1.x?</b> Use UPDATE once, from this page, with the
-            cable. Everything stays.</dd></div>
+      </details>
+      <details id="history">
+        <summary>Earlier versions</summary>
+        <dl class="changes">
           <div><dt>1.4.3</dt><dd><b>BLANK</b> is gone from the lock screen
             &mdash; a panel showing nothing is what a flat battery looks like,
             and GOODBYE says it better. A device set to it now shows
@@ -621,140 +482,51 @@
             fractions draw properly instead of as boxes.</dd></div>
           <div><dt>beta.55</dt><dd>The smallest interface text went from 16 to
             18 px.</dd></div>
+        
         </dl>
-        <p class="sub" style="font-size:15px">Every build keeps your notes,
-        decks, settings, saved games and reading positions when it is installed
-        with UPDATE. The
-        <a href="https://github.com/z4b333/sticky-toybox/commits/master">full
-        history</a> is the commit log.</p>
-      </div>
+        <p class="hint">The <a href="https://github.com/z4b333/sticky-toybox/commits/master">full history</a> is the commit log.</p>
+      </details>
     </div>
-  </section>
-
-  <section id="after">
-    <div class="wrap grid cols-2">
-      <div>
-        <p class="eyebrow">Getting started</p>
-        <h2>Your first five minutes.</h2>
-        <p class="lede prose">Step two is the one worth doing before anything
-        else &mdash; it takes a minute and it saves the awkward ones.</p>
-      </div>
-      <div class="steps prose">
-        <ol>
-          <li><b>Answer the setup.</b> The first boot walks through language,
-            look, home Wi-Fi, weather location and reading sync. Any step can
-            be skipped and changed later in Settings.</li>
-          <li><b>Hold either side button while it powers on.</b> That reaches
-            the service screen, which says what the board answered on each bus
-            and can straighten the screen or the touch if your unit disagrees
-            with mine. There is a <a href="checklist.html">tickable
-            checklist</a> for a phone held next to the device.</li>
-          <li><b>Pick a game.</b> Start with something familiar.</li>
-          <li><b>Pin a note.</b> Open Notes &rarr; Write, scan the code with
-            your phone, and type. Then pin it and pull the power.</li>
-          <li><b>Make it yours.</b> Change the wallpaper and settle in.</li>
-        </ol>
-      </div>
+    <div>
+      <p class="eyebrow"><span class="n">05</span>More tools</p>
+      <div class="sechead"><h2>Bring your own.</h2></div>
+      <a class="card tool" href="wallpaper.html"><span class="ib"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><rect x="6.0" y="9.0" width="28.0" height="22.0" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="27" cy="15" r="3" fill="currentColor"/><line x1="9" y1="28" x2="17" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="17" y1="18" x2="25" y2="28" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><span><b>Wallpaper maker</b><span class="s">Any picture to a 480 &times; 800 .bmp</span></span><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M10 6l7 7-7 7"/></svg></a>
+      <a class="card tool" href="editor.html"><span class="ib"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><rect x="60.0" y="38.0" width="140.0" height="184.0" rx="16.0" fill="none" stroke="currentColor" stroke-width="20"/><line x1="92" y1="92" x2="168" y2="92" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="92" r="10" fill="currentColor"/><circle cx="168" cy="92" r="10" fill="currentColor"/><line x1="92" y1="130" x2="168" y2="130" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="130" r="10" fill="currentColor"/><circle cx="168" cy="130" r="10" fill="currentColor"/><line x1="92" y1="168" x2="135" y2="168" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="92" cy="168" r="10" fill="currentColor"/><circle cx="135" cy="168" r="10" fill="currentColor"/></svg></span><span><b>Notes &amp; flashcards</b><span class="s">Write here, put it on the card</span></span><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M10 6l7 7-7 7"/></svg></a>
+      <a class="card tool" href="recipe.html"><span class="ib"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><line x1="50" y1="120" x2="210" y2="120" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="50" cy="120" r="10" fill="currentColor"/><circle cx="210" cy="120" r="10" fill="currentColor"/><line x1="210" y1="120" x2="210" y2="150" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="210" cy="120" r="10" fill="currentColor"/><circle cx="210" cy="150" r="10" fill="currentColor"/><line x1="210" y1="150" x2="210" y2="156" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="210" cy="150" r="10" fill="currentColor"/><circle cx="210" cy="156" r="10" fill="currentColor"/><line x1="210" y1="156" x2="209" y2="162" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="210" cy="156" r="10" fill="currentColor"/><circle cx="209" cy="162" r="10" fill="currentColor"/><line x1="209" y1="162" x2="207" y2="167" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="209" cy="162" r="10" fill="currentColor"/><circle cx="207" cy="167" r="10" fill="currentColor"/><line x1="207" y1="167" x2="205" y2="173" stroke="currentColor" stroke-width="19.9" stroke-linecap="round"/><circle cx="207" cy="167" r="10" fill="currentColor"/><circle cx="205" cy="173" r="10" fill="currentColor"/><line x1="205" y1="173" x2="203" y2="178" stroke="currentColor" stroke-width="20.4" stroke-linecap="round"/><circle cx="205" cy="173" r="10" fill="currentColor"/><circle cx="203" cy="178" r="10" fill="currentColor"/><line x1="203" y1="178" x2="200" y2="183" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="203" cy="178" r="10" fill="currentColor"/><circle cx="200" cy="183" r="10" fill="currentColor"/><line x1="200" y1="183" x2="196" y2="188" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="200" cy="183" r="10" fill="currentColor"/><circle cx="196" cy="188" r="10" fill="currentColor"/><line x1="196" y1="188" x2="192" y2="192" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="196" cy="188" r="10" fill="currentColor"/><circle cx="192" cy="192" r="10" fill="currentColor"/><line x1="192" y1="192" x2="188" y2="196" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="192" cy="192" r="10" fill="currentColor"/><circle cx="188" cy="196" r="10" fill="currentColor"/><line x1="188" y1="196" x2="183" y2="200" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="188" cy="196" r="10" fill="currentColor"/><circle cx="183" cy="200" r="10" fill="currentColor"/><line x1="183" y1="200" x2="178" y2="203" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="183" cy="200" r="10" fill="currentColor"/><circle cx="178" cy="203" r="10" fill="currentColor"/><line x1="178" y1="203" x2="173" y2="205" stroke="currentColor" stroke-width="20.4" stroke-linecap="round"/><circle cx="178" cy="203" r="10" fill="currentColor"/><circle cx="173" cy="205" r="10" fill="currentColor"/><line x1="173" y1="205" x2="167" y2="207" stroke="currentColor" stroke-width="19.9" stroke-linecap="round"/><circle cx="173" cy="205" r="10" fill="currentColor"/><circle cx="167" cy="207" r="10" fill="currentColor"/><line x1="167" y1="207" x2="162" y2="209" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="167" cy="207" r="10" fill="currentColor"/><circle cx="162" cy="209" r="10" fill="currentColor"/><line x1="162" y1="209" x2="156" y2="210" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="162" cy="209" r="10" fill="currentColor"/><circle cx="156" cy="210" r="10" fill="currentColor"/><line x1="156" y1="210" x2="150" y2="210" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="156" cy="210" r="10" fill="currentColor"/><circle cx="150" cy="210" r="10" fill="currentColor"/><line x1="150" y1="210" x2="110" y2="210" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="150" cy="210" r="10" fill="currentColor"/><circle cx="110" cy="210" r="10" fill="currentColor"/><line x1="110" y1="210" x2="104" y2="210" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="110" cy="210" r="10" fill="currentColor"/><circle cx="104" cy="210" r="10" fill="currentColor"/><line x1="104" y1="210" x2="98" y2="209" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="104" cy="210" r="10" fill="currentColor"/><circle cx="98" cy="209" r="10" fill="currentColor"/><line x1="98" y1="209" x2="93" y2="207" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="98" cy="209" r="10" fill="currentColor"/><circle cx="93" cy="207" r="10" fill="currentColor"/><line x1="93" y1="207" x2="87" y2="205" stroke="currentColor" stroke-width="19.9" stroke-linecap="round"/><circle cx="93" cy="207" r="10" fill="currentColor"/><circle cx="87" cy="205" r="10" fill="currentColor"/><line x1="87" y1="205" x2="82" y2="203" stroke="currentColor" stroke-width="20.4" stroke-linecap="round"/><circle cx="87" cy="205" r="10" fill="currentColor"/><circle cx="82" cy="203" r="10" fill="currentColor"/><line x1="82" y1="203" x2="77" y2="200" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="82" cy="203" r="10" fill="currentColor"/><circle cx="77" cy="200" r="10" fill="currentColor"/><line x1="77" y1="200" x2="72" y2="196" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="77" cy="200" r="10" fill="currentColor"/><circle cx="72" cy="196" r="10" fill="currentColor"/><line x1="72" y1="196" x2="68" y2="192" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="72" cy="196" r="10" fill="currentColor"/><circle cx="68" cy="192" r="10" fill="currentColor"/><line x1="68" y1="192" x2="64" y2="188" stroke="currentColor" stroke-width="19.1" stroke-linecap="round"/><circle cx="68" cy="192" r="10" fill="currentColor"/><circle cx="64" cy="188" r="10" fill="currentColor"/><line x1="64" y1="188" x2="60" y2="183" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="64" cy="188" r="10" fill="currentColor"/><circle cx="60" cy="183" r="10" fill="currentColor"/><line x1="60" y1="183" x2="57" y2="178" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="60" cy="183" r="10" fill="currentColor"/><circle cx="57" cy="178" r="10" fill="currentColor"/><line x1="57" y1="178" x2="55" y2="173" stroke="currentColor" stroke-width="20.4" stroke-linecap="round"/><circle cx="57" cy="178" r="10" fill="currentColor"/><circle cx="55" cy="173" r="10" fill="currentColor"/><line x1="55" y1="173" x2="53" y2="167" stroke="currentColor" stroke-width="19.9" stroke-linecap="round"/><circle cx="55" cy="173" r="10" fill="currentColor"/><circle cx="53" cy="167" r="10" fill="currentColor"/><line x1="53" y1="167" x2="51" y2="162" stroke="currentColor" stroke-width="19.5" stroke-linecap="round"/><circle cx="53" cy="167" r="10" fill="currentColor"/><circle cx="51" cy="162" r="10" fill="currentColor"/><line x1="51" y1="162" x2="50" y2="156" stroke="currentColor" stroke-width="19.7" stroke-linecap="round"/><circle cx="51" cy="162" r="10" fill="currentColor"/><circle cx="50" cy="156" r="10" fill="currentColor"/><line x1="50" y1="156" x2="50" y2="150" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="50" cy="156" r="10" fill="currentColor"/><circle cx="50" cy="150" r="10" fill="currentColor"/><line x1="50" y1="150" x2="50" y2="120" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="50" cy="150" r="10" fill="currentColor"/><circle cx="50" cy="120" r="10" fill="currentColor"/><line x1="90" y1="40" x2="90" y2="80" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="90" cy="40" r="10" fill="currentColor"/><circle cx="90" cy="80" r="10" fill="currentColor"/><line x1="130" y1="30" x2="130" y2="80" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="130" cy="30" r="10" fill="currentColor"/><circle cx="130" cy="80" r="10" fill="currentColor"/><line x1="170" y1="40" x2="170" y2="80" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="170" cy="40" r="10" fill="currentColor"/><circle cx="170" cy="80" r="10" fill="currentColor"/></svg></span><span><b>Recipe grabber</b><span class="s">A link in, a recipe card out</span></span><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M10 6l7 7-7 7"/></svg></a>
+      <a class="card tool" href="slicer.html"><span class="ib"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 260 260"><line x1="130" y1="70" x2="124" y2="66" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="130" cy="70" r="10" fill="currentColor"/><circle cx="124" cy="66" r="10" fill="currentColor"/><line x1="124" y1="66" x2="118" y2="62" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="124" cy="66" r="10" fill="currentColor"/><circle cx="118" cy="62" r="10" fill="currentColor"/><line x1="118" y1="62" x2="112" y2="58" stroke="currentColor" stroke-width="18.3" stroke-linecap="round"/><circle cx="118" cy="62" r="10" fill="currentColor"/><circle cx="112" cy="58" r="10" fill="currentColor"/><line x1="112" y1="58" x2="105" y2="56" stroke="currentColor" stroke-width="21.2" stroke-linecap="round"/><circle cx="112" cy="58" r="10" fill="currentColor"/><circle cx="105" cy="56" r="10" fill="currentColor"/><line x1="105" y1="56" x2="98" y2="53" stroke="currentColor" stroke-width="19.3" stroke-linecap="round"/><circle cx="105" cy="56" r="10" fill="currentColor"/><circle cx="98" cy="53" r="10" fill="currentColor"/><line x1="98" y1="53" x2="91" y2="52" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="98" cy="53" r="10" fill="currentColor"/><circle cx="91" cy="52" r="10" fill="currentColor"/><line x1="91" y1="52" x2="84" y2="50" stroke="currentColor" stroke-width="19.2" stroke-linecap="round"/><circle cx="91" cy="52" r="10" fill="currentColor"/><circle cx="84" cy="50" r="10" fill="currentColor"/><line x1="84" y1="50" x2="77" y2="49" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="84" cy="50" r="10" fill="currentColor"/><circle cx="77" cy="49" r="10" fill="currentColor"/><line x1="77" y1="49" x2="70" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="77" cy="49" r="10" fill="currentColor"/><circle cx="70" cy="49" r="10" fill="currentColor"/><line x1="70" y1="49" x2="62" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="70" cy="49" r="10" fill="currentColor"/><circle cx="62" cy="49" r="10" fill="currentColor"/><line x1="62" y1="49" x2="55" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="62" cy="49" r="10" fill="currentColor"/><circle cx="55" cy="49" r="10" fill="currentColor"/><line x1="55" y1="49" x2="48" y2="50" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="55" cy="49" r="10" fill="currentColor"/><circle cx="48" cy="50" r="10" fill="currentColor"/><line x1="48" y1="50" x2="41" y2="51" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="48" cy="50" r="10" fill="currentColor"/><circle cx="41" cy="51" r="10" fill="currentColor"/><line x1="41" y1="51" x2="34" y2="52" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="41" cy="51" r="10" fill="currentColor"/><circle cx="34" cy="52" r="10" fill="currentColor"/><line x1="34" y1="52" x2="27" y2="53" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="34" cy="52" r="10" fill="currentColor"/><circle cx="27" cy="53" r="10" fill="currentColor"/><line x1="27" y1="53" x2="20" y2="55" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="27" cy="53" r="10" fill="currentColor"/><circle cx="20" cy="55" r="10" fill="currentColor"/><line x1="20" y1="55" x2="20" y2="200" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="20" cy="55" r="10" fill="currentColor"/><circle cx="20" cy="200" r="10" fill="currentColor"/><line x1="20" y1="200" x2="27" y2="198" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="20" cy="200" r="10" fill="currentColor"/><circle cx="27" cy="198" r="10" fill="currentColor"/><line x1="27" y1="198" x2="34" y2="197" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="27" cy="198" r="10" fill="currentColor"/><circle cx="34" cy="197" r="10" fill="currentColor"/><line x1="34" y1="197" x2="41" y2="196" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="34" cy="197" r="10" fill="currentColor"/><circle cx="41" cy="196" r="10" fill="currentColor"/><line x1="41" y1="196" x2="48" y2="195" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="41" cy="196" r="10" fill="currentColor"/><circle cx="48" cy="195" r="10" fill="currentColor"/><line x1="48" y1="195" x2="55" y2="194" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="48" cy="195" r="10" fill="currentColor"/><circle cx="55" cy="194" r="10" fill="currentColor"/><line x1="55" y1="194" x2="62" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="55" cy="194" r="10" fill="currentColor"/><circle cx="62" cy="194" r="10" fill="currentColor"/><line x1="62" y1="194" x2="70" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="62" cy="194" r="10" fill="currentColor"/><circle cx="70" cy="194" r="10" fill="currentColor"/><line x1="70" y1="194" x2="77" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="70" cy="194" r="10" fill="currentColor"/><circle cx="77" cy="194" r="10" fill="currentColor"/><line x1="77" y1="194" x2="84" y2="195" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="77" cy="194" r="10" fill="currentColor"/><circle cx="84" cy="195" r="10" fill="currentColor"/><line x1="84" y1="195" x2="91" y2="197" stroke="currentColor" stroke-width="19.2" stroke-linecap="round"/><circle cx="84" cy="195" r="10" fill="currentColor"/><circle cx="91" cy="197" r="10" fill="currentColor"/><line x1="91" y1="197" x2="98" y2="198" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="91" cy="197" r="10" fill="currentColor"/><circle cx="98" cy="198" r="10" fill="currentColor"/><line x1="98" y1="198" x2="105" y2="201" stroke="currentColor" stroke-width="19.3" stroke-linecap="round"/><circle cx="98" cy="198" r="10" fill="currentColor"/><circle cx="105" cy="201" r="10" fill="currentColor"/><line x1="105" y1="201" x2="112" y2="203" stroke="currentColor" stroke-width="21.2" stroke-linecap="round"/><circle cx="105" cy="201" r="10" fill="currentColor"/><circle cx="112" cy="203" r="10" fill="currentColor"/><line x1="112" y1="203" x2="118" y2="207" stroke="currentColor" stroke-width="18.3" stroke-linecap="round"/><circle cx="112" cy="203" r="10" fill="currentColor"/><circle cx="118" cy="207" r="10" fill="currentColor"/><line x1="118" y1="207" x2="124" y2="211" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="118" cy="207" r="10" fill="currentColor"/><circle cx="124" cy="211" r="10" fill="currentColor"/><line x1="124" y1="211" x2="130" y2="215" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="124" cy="211" r="10" fill="currentColor"/><circle cx="130" cy="215" r="10" fill="currentColor"/><line x1="130" y1="70" x2="136" y2="66" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="130" cy="70" r="10" fill="currentColor"/><circle cx="136" cy="66" r="10" fill="currentColor"/><line x1="136" y1="66" x2="142" y2="62" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="136" cy="66" r="10" fill="currentColor"/><circle cx="142" cy="62" r="10" fill="currentColor"/><line x1="142" y1="62" x2="148" y2="58" stroke="currentColor" stroke-width="18.3" stroke-linecap="round"/><circle cx="142" cy="62" r="10" fill="currentColor"/><circle cx="148" cy="58" r="10" fill="currentColor"/><line x1="148" y1="58" x2="155" y2="56" stroke="currentColor" stroke-width="21.2" stroke-linecap="round"/><circle cx="148" cy="58" r="10" fill="currentColor"/><circle cx="155" cy="56" r="10" fill="currentColor"/><line x1="155" y1="56" x2="162" y2="53" stroke="currentColor" stroke-width="19.3" stroke-linecap="round"/><circle cx="155" cy="56" r="10" fill="currentColor"/><circle cx="162" cy="53" r="10" fill="currentColor"/><line x1="162" y1="53" x2="169" y2="52" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="162" cy="53" r="10" fill="currentColor"/><circle cx="169" cy="52" r="10" fill="currentColor"/><line x1="169" y1="52" x2="176" y2="50" stroke="currentColor" stroke-width="19.2" stroke-linecap="round"/><circle cx="169" cy="52" r="10" fill="currentColor"/><circle cx="176" cy="50" r="10" fill="currentColor"/><line x1="176" y1="50" x2="183" y2="49" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="176" cy="50" r="10" fill="currentColor"/><circle cx="183" cy="49" r="10" fill="currentColor"/><line x1="183" y1="49" x2="190" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="183" cy="49" r="10" fill="currentColor"/><circle cx="190" cy="49" r="10" fill="currentColor"/><line x1="190" y1="49" x2="198" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="190" cy="49" r="10" fill="currentColor"/><circle cx="198" cy="49" r="10" fill="currentColor"/><line x1="198" y1="49" x2="205" y2="49" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="198" cy="49" r="10" fill="currentColor"/><circle cx="205" cy="49" r="10" fill="currentColor"/><line x1="205" y1="49" x2="212" y2="50" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="205" cy="49" r="10" fill="currentColor"/><circle cx="212" cy="50" r="10" fill="currentColor"/><line x1="212" y1="50" x2="219" y2="51" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="212" cy="50" r="10" fill="currentColor"/><circle cx="219" cy="51" r="10" fill="currentColor"/><line x1="219" y1="51" x2="226" y2="52" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="219" cy="51" r="10" fill="currentColor"/><circle cx="226" cy="52" r="10" fill="currentColor"/><line x1="226" y1="52" x2="233" y2="53" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="226" cy="52" r="10" fill="currentColor"/><circle cx="233" cy="53" r="10" fill="currentColor"/><line x1="233" y1="53" x2="240" y2="55" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="233" cy="53" r="10" fill="currentColor"/><circle cx="240" cy="55" r="10" fill="currentColor"/><line x1="240" y1="55" x2="240" y2="200" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="240" cy="55" r="10" fill="currentColor"/><circle cx="240" cy="200" r="10" fill="currentColor"/><line x1="240" y1="200" x2="233" y2="198" stroke="currentColor" stroke-width="20.2" stroke-linecap="round"/><circle cx="240" cy="200" r="10" fill="currentColor"/><circle cx="233" cy="198" r="10" fill="currentColor"/><line x1="233" y1="198" x2="226" y2="197" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="233" cy="198" r="10" fill="currentColor"/><circle cx="226" cy="197" r="10" fill="currentColor"/><line x1="226" y1="197" x2="219" y2="196" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="226" cy="197" r="10" fill="currentColor"/><circle cx="219" cy="196" r="10" fill="currentColor"/><line x1="219" y1="196" x2="212" y2="195" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="219" cy="196" r="10" fill="currentColor"/><circle cx="212" cy="195" r="10" fill="currentColor"/><line x1="212" y1="195" x2="205" y2="194" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="212" cy="195" r="10" fill="currentColor"/><circle cx="205" cy="194" r="10" fill="currentColor"/><line x1="205" y1="194" x2="198" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="205" cy="194" r="10" fill="currentColor"/><circle cx="198" cy="194" r="10" fill="currentColor"/><line x1="198" y1="194" x2="190" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="198" cy="194" r="10" fill="currentColor"/><circle cx="190" cy="194" r="10" fill="currentColor"/><line x1="190" y1="194" x2="183" y2="194" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="190" cy="194" r="10" fill="currentColor"/><circle cx="183" cy="194" r="10" fill="currentColor"/><line x1="183" y1="194" x2="176" y2="195" stroke="currentColor" stroke-width="19.8" stroke-linecap="round"/><circle cx="183" cy="194" r="10" fill="currentColor"/><circle cx="176" cy="195" r="10" fill="currentColor"/><line x1="176" y1="195" x2="169" y2="197" stroke="currentColor" stroke-width="19.2" stroke-linecap="round"/><circle cx="176" cy="195" r="10" fill="currentColor"/><circle cx="169" cy="197" r="10" fill="currentColor"/><line x1="169" y1="197" x2="162" y2="198" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="169" cy="197" r="10" fill="currentColor"/><circle cx="162" cy="198" r="10" fill="currentColor"/><line x1="162" y1="198" x2="155" y2="201" stroke="currentColor" stroke-width="19.3" stroke-linecap="round"/><circle cx="162" cy="198" r="10" fill="currentColor"/><circle cx="155" cy="201" r="10" fill="currentColor"/><line x1="155" y1="201" x2="148" y2="203" stroke="currentColor" stroke-width="21.2" stroke-linecap="round"/><circle cx="155" cy="201" r="10" fill="currentColor"/><circle cx="148" cy="203" r="10" fill="currentColor"/><line x1="148" y1="203" x2="142" y2="207" stroke="currentColor" stroke-width="18.3" stroke-linecap="round"/><circle cx="148" cy="203" r="10" fill="currentColor"/><circle cx="142" cy="207" r="10" fill="currentColor"/><line x1="142" y1="207" x2="136" y2="211" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="142" cy="207" r="10" fill="currentColor"/><circle cx="136" cy="211" r="10" fill="currentColor"/><line x1="136" y1="211" x2="130" y2="215" stroke="currentColor" stroke-width="20.8" stroke-linecap="round"/><circle cx="136" cy="211" r="10" fill="currentColor"/><circle cx="130" cy="215" r="10" fill="currentColor"/><line x1="130" y1="70" x2="130" y2="215" stroke="currentColor" stroke-width="20.0" stroke-linecap="round"/><circle cx="130" cy="70" r="10" fill="currentColor"/><circle cx="130" cy="215" r="10" fill="currentColor"/></svg></span><span><b>EPUB slicer</b><span class="s">A book&rsquo;s pictures, cut to fit</span></span><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M10 6l7 7-7 7"/></svg></a>
+      <a class="card tool" href="checklist.html"><span class="ib"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" aria-hidden="true" style="display:block;flex:none" viewBox="0 0 40 40"><line x1="8" y1="32" x2="24" y2="16" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><polygon points="28,4 30,10 36,12 30,14 28,20 26,14 20,12 26,10 " fill="currentColor"/></svg></span><span><b>First-boot checklist</b><span class="s">Tick it off with the Sticky beside you</span></span><svg width="20" height="20" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M10 6l7 7-7 7"/></svg></a>
     </div>
-  </section>
-
-  <section id="help">
-    <div class="wrap">
-      <p class="eyebrow">If something goes wrong</p>
-      <h2>Help.</h2>
-      <div style="margin-top:28px">
-        <details>
-          <summary>No serial port showing up?</summary>
-          <ul>
-            <li>Use a data-capable USB-C cable, not a charging cable.</li>
-            <li>On Windows, install the
-              <a href="https://www.wch-ic.com/downloads/CH343SER_ZIP.html">CH343
-              driver</a>. The Sticky uses a CH34x serial chip.</li>
-            <li>Still nothing? Hold the power button while plugging in, then try
-              Install again.</li>
-          </ul>
-        </details>
-
-        <details>
-          <summary>Prefer the command line?</summary>
-          <p>Update, keeping everything:</p>
-          <p><code>esptool --chip esp32s3 write_flash 0x8000 toybox-parts.bin 0xe000 toybox-ota0.bin 0x10000 toybox-app.bin 0x5f0000 base_font.tfp</code></p>
-          <p>First install (also writes bootloader and partition table; note this
-          one resets the device's settings):</p>
-          <p><code>esptool --chip esp32s3 write_flash 0x0 toybox-full.bin</code></p>
-          <p>Download <a href="firmware/toybox-app.bin">toybox-app.bin</a>,
-          <a href="firmware/toybox-parts.bin">toybox-parts.bin</a>,
-          <a href="firmware/toybox-ota0.bin">toybox-ota0.bin</a> and
-          <a href="firmware/base_font.tfp">base_font.tfp</a>, or
-          <a href="firmware/toybox-full.bin">toybox-full.bin</a>.</p>
-        </details>
-
-        <details>
-          <summary>Will an update wipe my notes?</summary>
-          <p>No. Every part is written at its own offset and the gaps between
-          them are never touched: settings and saved reading pages live in NVS,
-          notes and decks and pictures in the filesystem, and neither is in the
-          firmware's way. The one thing that does wipe them is ticking the
-          <b>erase device</b> box in the browser's dialog, which is why it is
-          worth reading that dialog rather than clicking through it.</p>
-        </details>
-      </div>
-    </div>
-  </section>
-
-  <section id="closing">
-    <div class="wrap closing">
-      <h2>There&rsquo;s always room for one more thing.</h2>
-      <p class="triplet" style="font-size:19px">A game.<br>A book.<br>A recipe.<br>A thought.</p>
-      <p class="lede" style="margin-top:20px">Put it in the Toybox. We&rsquo;ll keep it here.</p>
-      <p class="closing-mark">Small screen. Big playground.</p>
-      <a class="actbtn" href="#install">Install it</a>
-    </div>
-  </section>
+  </div>
+</section>
 
 </main>
-
 <footer class="site-footer">
   <div class="inner">
-    <span>Toybox for the Seeed reTerminal Sticky</span>
-    <a href="wallpaper.html">Wallpaper maker</a>
-    <a href="editor.html">Notes &amp; flashcards</a>
-    <a href="recipe.html">Recipe grabber</a>
-    <a href="slicer.html">EPUB slicer</a>
-    <a href="checklist.html">First-boot checklist</a>
-    <a href="https://github.com/z4b333/sticky-toybox">Source on GitHub</a>
-    <a href="https://github.com/z4b333/sticky-toybox/blob/master/docs/BRINGUP.md">Bring-up guide</a>
+    <div class="about">
+      <a class="logo" href="index.html"><svg width="46" height="46" viewBox="0 0 100 100" aria-hidden="true" style="display:block;flex:none"><path d="M48 4Q48 19 63 19Q48 19 48 34Q48 19 33 19Q48 19 48 4Z" fill="#FFFFFF"/><path d="M76 19Q76 30 87 30Q76 30 76 41Q76 30 65 30Q76 30 76 19Z" fill="#FFFFFF"/><path d="M20 22Q20 31 29 31Q20 31 20 40Q20 31 11 31Q20 31 20 22Z" fill="#FFFFFF"/><path d="M12 46H84L78 90H18Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round"/><path d="M12 46L3 32M84 46L93 32" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/><g transform="translate(47 69) scale(0.85) translate(-48 -71)"><path d="M25 58H45M35 58V84" fill="none" stroke="#111111" stroke-width="6.5" stroke-linecap="square"/><path d="M53 58V84M53 58H62.5a6 6 0 0 1 0 12H53M53 70H64a7 7 0 0 1 0 14H53" fill="none" stroke="#111111" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="square"/></g></svg><span class="word">TOYBOX</span></a>
+      <p>A second screen for the Seeed reTerminal Sticky. Games, notes, books and tools on e-paper.</p>
+    </div>
+    <div class="cols">
+      <div><h4>TOOLS</h4><ul>
+        <li><a href="wallpaper.html">Wallpaper maker</a></li>
+        <li><a href="editor.html">Notes &amp; flashcards</a></li>
+        <li><a href="recipe.html">Recipe grabber</a></li>
+        <li><a href="slicer.html">EPUB slicer</a></li>
+        <li><a href="checklist.html">First-boot checklist</a></li></ul></div>
+      <div><h4>FIRMWARE</h4><ul>
+        <li><a href="index.html#install">Install</a></li>
+        <li><a href="index.html#new">What&rsquo;s new</a></li>
+        <li><a href="index.html#help">Help</a></li>
+        <li><a href="https://github.com/z4b333/sticky-toybox/blob/master/docs/BRINGUP.md">Bring-up guide</a></li></ul></div>
+      <div><h4>ELSEWHERE</h4><ul>
+        <li><a href="https://github.com/z4b333/sticky-toybox">Source on GitHub</a></li>
+        <li><a href="https://github.com/z4b333/Toybox-slicer">Toybox Slicer for PC</a></li></ul></div>
+    </div>
   </div>
+  <div class="base"><span>MADE FOR THINGS THAT STAY</span><span>MIT LICENCE &middot; 2026</span></div>
 </footer>
-
+<script src="site.js" defer></script>
 <script>
-  // The gallery holds every screen worth showing and puts six of them out,
-  // shuffled, so a second visit is not the same page. Written into the HTML
-  // rather than built here: with no JavaScript you get all eleven, which is a
-  // longer page and not a broken one.
-  (function () {
-    var g = document.getElementById('gallery');
-    if (!g) return;
-    var all = [].slice.call(g.children);
-    var SHOW = 6;
-    if (all.length <= SHOW) return;
-    function deal() {
-      for (var i = all.length - 1; i > 0; i--) {
-        var j = Math.floor(Math.random() * (i + 1));
-        var t = all[i]; all[i] = all[j]; all[j] = t;
-      }
-      all.forEach(function (el, k) {
-        el.hidden = k >= SHOW;
-        g.appendChild(el);  // appending a node already in the DOM moves it
-      });
-    }
-    deal();
-    var btn = document.getElementById('reshuffle');
-    if (btn) {
-      btn.hidden = false;
-      btn.addEventListener('click', function (e) { e.preventDefault(); deal(); });
-    }
-  })();
 
   // Two buttons, two manifests, one rule: every part is written at its own
   // offset and the gaps between them are never touched. NVS (0x9000) keeps
@@ -844,17 +616,29 @@
     // button was, rather than twice in two registers.
     var step = document.getElementById('step-flash');
     if (step) step.remove();
+    var vr = document.getElementById('ver');
+    if (vr) vr.remove();  // no build will be written here, so no line about one
     var doit = document.querySelector('.doit');
-    if (doit) doit.innerHTML = '<p class="nosupport">' + msg + '</p>';
+    if (doit) {
+      doit.querySelector('.in').innerHTML = '<div class="nosupport"><p class="msg"><svg width="22" height="22" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><rect x="3" y="5" width="20" height="14"/><path d="M3 9h20"/></svg><span>' + msg + '</span></p>' +
+        '<button class="actbtn secondary" id="sendlink" type="button"><svg width="18" height="18" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;flex:none"><path d="M11 15l4-4M9 13l-3 3a3.5 3.5 0 0 0 5 5l3-3M17 13l3-3a3.5 3.5 0 0 0-5-5l-3 3"/></svg>Send this link to my computer</button></div>';
+      var sl = document.getElementById('sendlink');
+      sl.addEventListener('click', function () {
+        var url = location.href.split('#')[0] + '#install';
+        if (navigator.share) { navigator.share({ title: 'Install Toybox', url: url }).catch(function () {}); return; }
+        (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () {
+          sl.lastChild.textContent = 'Link copied. Paste it on your computer';
+        }).catch(function () { prompt('Open this on your computer:', url); });
+      });
+    }
   }
   // Shown only to a browser that cannot flash, and shown INSTEAD of the
   // buttons rather than above them: what is missing, what to use, what will
   // not work. A visitor on Chrome should never read a word about Web Serial.
   if (!('serial' in navigator)) {
-    disableButtons('This browser cannot flash a device. Open this page in ' +
-                   'Chrome or Edge on a desktop computer - Safari and Firefox ' +
-                   'do not support the serial connection this needs, and no ' +
-                   'browser on iOS does.');
+    disableButtons('<b>Installing works from a computer.</b> Open this page in ' +
+                   'Chrome or Edge on a PC or Mac, with the Sticky plugged in by ' +
+                   'USB-C. Safari, Firefox and phones can\'t talk to it.');
   }
   if (location.protocol === 'file:') {
     disableButtons('This page cannot flash when opened from disk - the browser ' +
@@ -900,12 +684,10 @@
       // nobody reads a metadata card.
       // The same number at the top of the page, where somebody who already has
       // Toybox looks once and leaves. Shown only once it is known.
-      var chip = document.getElementById('verchip');
-      if (chip) {
-        document.getElementById('verchip-num').textContent = v.version;
-        document.getElementById('verchip-when').textContent = 'built ' + v.date;
-        chip.className = 'verchip on';
-      }
+      var hv = document.getElementById('hero-ver');
+      if (hv) hv.textContent = v.version + ' \u00b7 ';
+      var iv = document.getElementById('inst-ver');
+      if (iv) { iv.textContent = v.version + ' \u00b7 LATEST'; iv.hidden = false; }
       document.getElementById('ver').innerHTML =
         'We will write <b>' + v.version + '</b> to it &mdash; built ' + v.date +
         ', ' + mb + ' MB, sha256 <code>' + v.sha256 + '&hellip;</code>. ' +
