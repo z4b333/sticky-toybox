@@ -7,10 +7,11 @@ entry becomes a card on Seeed's site with a browser flashing page beside it,
 which is the same job docs/index.html does here, done by them.
 
 There are two ways in. The SOURCE path hands over a buildable tree and lets
-their GitHub Actions compile it, and it builds with ESP-IDF and CMake only:
-"Projects that need another build system should open an issue first so the
-maintainers can add a reproducible CI build adapter." Toybox is PlatformIO and
-Arduino, so that path needs their agreement before any pull request.
+their GitHub Actions compile it; it takes PlatformIO projects now, but it
+packages the build's own flash map, and Toybox v2 also writes a base-font
+partition (0x5F0000) that make_image.sh produces outside the PlatformIO build.
+A source entry would ship without it and draw boxes for Chinese, Japanese and
+Korean, so Toybox stays on the other path.
 
 The FIRMWARE-ONLY path takes the tested binaries with a manifest that records
 every offset, byte size and SHA-256, plus an upstream source URL and licence.
@@ -71,6 +72,8 @@ def main():
     # so a real photo has to be passed in, and the script says so loudly when
     # one is not.
     ap.add_argument('--preview', help='a photograph of the firmware running on a Sticky')
+    ap.add_argument('--preview-alt', default='Toybox running on a reTerminal Sticky',
+                    help='what the photograph shows, for the card (180 characters at most)')
     args = ap.parse_args()
 
     # The extension follows the source. A photograph is a JPEG and weighs a
@@ -144,17 +147,21 @@ def main():
         # take Toybox out of the ereader filter on the next update PR.
         'category': 'productivity',
         'mode': 'flash',
-        'status': 'beta',
-        'summary': 'An EPUB reader, notes you pin to the e-paper, six games and everyday tools.',
+        # v2.0.0 (owner, 1 Dec 2026): stable, and the v2 wording below.
+        'status': 'stable',
+        'summary': ('Read, play, plan and pin notes on e-paper. EPUBs with Readest and '
+                    'KOReader sync, games, everyday tools, and updates over Wi-Fi.'),
         'description': (
-            'Toybox turns the reTerminal Sticky into a small e-paper playground: an EPUB '
-            'reader that keeps your place on the card, notes you write from your phone and '
-            'pin to the screen so they survive the power going off, six games chosen '
-            'because they suit a display that redraws in a fifth of a second, and the '
-            'everyday tools -- coin, dice, timer, picker, flashcards, recipes. It reads '
-            'fonts and reading positions in CrossInk and CrossPoint’s own formats, so a '
-            'card carries its books, its places and its typefaces between firmwares, and '
-            'illustrations draw straight out of an optimised EPUB. '
+            'Toybox is free firmware that makes the reTerminal Sticky a calm e-paper '
+            'companion: no feeds, no endless scrolling. Read EPUBs, with every picture '
+            'prepared on the Sticky itself and your progress '
+            'and highlights kept in step with Readest or KOReader. Write a note on your '
+            'phone and pin it, so it stays on the screen with the power off. Pick a game: '
+            'Wordle, Sudoku, Mines, Four in a Row, Blackjack, Memory and more. Keep a '
+            'calendar, cook a recipe step by step with timers, study flashcards, or check '
+            "the room's climate and another city's clock. Home shows the time, today's "
+            'events and your reading streak. Setup takes a minute on first boot, and new '
+            'versions arrive over Wi-Fi with your books, notes and settings kept. In '
             'English, Thai, Chinese, Japanese, Korean and Vietnamese.'
         ),
         'author': {'name': 'z4b333', 'url': 'https://github.com/z4b333'},
@@ -164,20 +171,20 @@ def main():
         'documentationUrl': 'https://z4b333.github.io/sticky-toybox/',
         'compatibility': {
             'devices': ['reterminal-sticky'],
-            'notes': ('Tested on reTerminal Sticky production hardware. Needs a FAT32 '
-                      'microSD card for books, pictures and recipes; notes, settings and '
-                      'reading positions work without one.'),
+            'notes': ('Tested on reTerminal Sticky production hardware; drives both the '
+                      'SSD1677 and SSD2677 panels. Needs a FAT32 microSD card for books, '
+                      'pictures and recipes; notes, settings and reading positions work '
+                      'without one. Updates over Wi-Fi and reading sync need a home Wi-Fi.'),
         },
         'assets': {
             'preview': 'assets/preview' + ext,
-            'previewAlt': 'Toybox running on a reTerminal Sticky, showing the Utility '
-                          'drawer: coin, dice, random, picker, timer and recipes',
+            'previewAlt': args.preview_alt,
         },
-        'tags': ['ereader', 'notes', 'games', 'epaper', 'offline'],
+        'tags': ['ereader', 'notes', 'games', 'epaper', 'readest', 'koreader'],
         'flash': {
             'versions': [{
                 'version': version,
-                'channel': 'beta',
+                'channel': 'stable',
                 'manifestPath': 'firmware/%s/manifest.json' % version,
             }],
             'notes': [
@@ -186,13 +193,23 @@ def main():
                                 'desktop Chrome or Edge. A charging cable will not do.'},
                 {'title': 'Installation',
                  'description': 'The package writes the bootloader, partition table, OTA '
-                                'data block and application. Leave the erase-device box '
-                                'unchecked: unchecked, notes, settings and saved reading '
-                                'positions survive a reinstall.'},
+                                'data block, application and the built-in Chinese, Japanese '
+                                'and Korean font. Leave the erase-device box unchecked: '
+                                'unchecked, settings, notes and saves survive a reinstall, '
+                                'including one over Toybox 1.x. Erasing clears only the '
+                                "Sticky's own memory; the SD card, with its books and "
+                                'reading places, is never touched.'},
                 {'title': 'First boot',
-                 'description': 'Hold either side button while it powers on to reach the '
-                                'service screen, which reports the buses and can correct '
-                                'the screen or touch orientation.'},
+                 'description': 'A short setup walks through language, font, Home, home '
+                                'Wi-Fi and clock, weather location and reading sync; every '
+                                'step can be skipped and changed later in Settings. Hold '
+                                'either side button while it powers on to reach the '
+                                'service screen.'},
+                {'title': 'Later updates',
+                 'description': 'With a home Wi-Fi saved, new versions install from the '
+                                'Sticky itself: Settings > DEVICE > Update & about > CHECK '
+                                'FOR UPDATE. A version that cannot start goes back to the '
+                                'previous one by itself.'},
                 {'title': 'Storage',
                  'description': 'On a FAT32 card: books in /books, pictures in '
                                 '/wallpapers, recipes in /recipes, and notes and '
@@ -216,8 +233,13 @@ def main():
               '         Seeed asks a community entry for a real screenshot or photo.',
               file=sys.stderr)
 
-    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT,
+    # The release tag's commit, not HEAD: a site or docs commit on top of a
+    # release leaves the binaries alone, and the README should name the build.
+    commit = subprocess.run(['git', 'rev-list', '-n', '1', 'v' + version], cwd=ROOT,
                             capture_output=True, text=True).stdout.strip()
+    if not commit:
+        commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT,
+                                capture_output=True, text=True).stdout.strip()
     open(os.path.join(OUT, 'README.md'), 'w').write(README % {
         'version': version, 'date': info.get('date', ''), 'commit': commit,
         'app': parts[3]['size'], 'sha': parts[3]['sha256'], 'preview': note,
@@ -230,43 +252,44 @@ def main():
 
 README = """# Toybox
 
-An e-paper playground for the reTerminal Sticky: an EPUB reader, notes you write
-from your phone and pin to the screen, six games, and the everyday tools.
+Read, play, plan and pin notes on e-paper: an EPUB reader with Readest and
+KOReader sync, notes you write on your phone and pin to the screen, games, the
+everyday tools, and new versions over Wi-Fi.
 
 ## What it does
 
 - **Reader.** EPUBs off the card, with the book's own contents list, adjustable
-  type, three line spacings and three screen rotations. Illustrations draw
-  straight out of a book that has been through CrossInk's optimizer, with no
-  conversion step. Reading positions are written in CrossPoint's format as well
-  as its own, so a card carries its places between the two firmwares.
-- **Fonts.** Typefaces are read from the card in CrossInk's `.cpfont` format --
-  the device's own text and one face each for books, notes, flashcards and
-  recipes, so a novel can be set in a serif without the menus following it. A
-  book set in a card family is sized in that family's own cuts. Anything a font
-  does not carry falls back to the built-in face, so choosing one can never
-  empty a language.
-- **Comics.** A `.tbk` page format prepared on a PC by
-  [Toybox Slicer](https://github.com/z4b333/Toybox-slicer), which re-cuts a
-  webtoon strip at blank gutters so a page never breaks through a face.
-- **Notes.** The device serves a small editor to a phone over its own access
-  point, or reads a Markdown file off the card. A pinned note stays on the panel
-  with the power off -- as can a picture, a book's cover, or the page you were
-  reading with a picture laid over it.
-- **Games.** Wordle, Sudoku, Nonogram, 2048, Ships and XO. Boards and streaks
-  are saved as you play.
-- **Tools.** Coin, dice, timer and stopwatch, random number, card draw, a picker
-  that chooses from a list, flashcards, and recipes read from `/recipes`.
+  type and spacing, and screen rotation. Every JPEG and PNG in a book is
+  prepared on the Sticky the first time the book opens -- no optimizer or PC
+  tool -- and a wide picture becomes several pages. Progress and highlights
+  sync with Readest or KOReader, and a Readest library can be browsed and
+  downloaded on the device.
+- **Fonts.** Noto Sans or Prompt built in, or a family off the card in
+  CrossInk's `.cpfont` format: the device's own text and one face each for
+  books, notes, flashcards and recipes.
+- **Notes.** Written on a phone over the Sticky's own Wi-Fi or the home
+  network, or read from a Markdown file on the card. A pinned note stays on the
+  panel with the power off.
+- **Games.** Wordle, Sudoku, 2048, Mines, XO, Ships, Four in a Row, Blackjack,
+  Higher or lower, Memory, Codebreaker and Hanoi. Boards and streaks are saved
+  as you play.
+- **Tools.** Calendar with reminders, timer and stopwatch, focus timer, world
+  clock, room climate, level, coin, dice, random number, a picker, flashcards,
+  and recipes with step timers.
+- **Home.** The time, the room's temperature and humidity, pages read today,
+  the reading streak, today's events and the book being read.
+- **Updates.** Over Wi-Fi from the project's site, from a computer on the same
+  network, or from the SD card. A version that cannot start falls back to the
+  previous one.
 - **Languages.** English, Thai, Chinese, Japanese, Korean and Vietnamese, with
-  optional font packs for full CJK coverage installed separately from the
+  optional font packs for the rarer CJK characters installed from the
   project's own page.
 
 ## Controls
 
 Touch throughout. Two side buttons page lists, turn book pages and step through
-recipe steps; the OK button opens the options panel in the readers and the
-recipe screens. Holding either side button at power-on reaches the service
-screen.
+recipe steps; the power button opens the options in the reader. Holding either
+side button at power-on reaches the service screen.
 
 ## Package origin
 
@@ -279,8 +302,10 @@ write identical bytes.
 
 Application: %(app)d bytes, SHA-256 `%(sha)s`.
 
-Built with PlatformIO and the Arduino ESP32 framework rather than ESP-IDF, which
-is why this is a firmware-only contribution rather than a source build.
+Firmware-only rather than a source build: besides the PlatformIO application,
+v2 writes a base-font partition (`base_font.bin` at `0x5F0000`, the common
+Chinese, Japanese and Korean characters) that is produced outside the
+PlatformIO build.
 
 ## Storage
 
@@ -293,15 +318,14 @@ games and reading positions live in the device's own flash and need no card.
 
 Preview image: %(preview)s.
 
-Tested on reTerminal Sticky production hardware:
+Tested on reTerminal Sticky production hardware with this package:
 
-- [ ] Power-on and first boot
-- [ ] Service screen: buses reported, orientation correct
-- [ ] Hub, drawers and every app opens
+- [ ] Power-on and first boot, through the setup
+- [ ] Main workflow: a book opened, read and synced; a note written and pinned
 - [ ] Touch and both side buttons
-- [ ] Reader: opens a book, turns pages, keeps its place across a reboot
-- [ ] Notes: written from a phone, pinned, still on the panel with power off
-- [ ] Reboot with saved state intact
+- [ ] Reboot with saved state intact (notes, settings, reading position)
+- [ ] USB reconnection and one repeated install, erase box unticked
+- [ ] Update over Wi-Fi offered and refused cleanly when already current
 """
 
 
