@@ -31,6 +31,63 @@ bool probe(uint8_t addr) {
   return Wire1.endTransmission() == 0;
 }
 
+// d78: three tries, 20 ms apart. One missed answer at boot used to mean a
+// sensor was absent until the next power-on.
+bool probeRetry(uint8_t addr) {
+  for (int i = 0; i < 3; i++) {
+    if (probe(addr)) return true;
+    delay(20);
+  }
+  return false;
+}
+
+// d78 (owner, 1 Dec 2026): after an install over USB the Sticky came up with
+// "The clock is not set yet" until it was switched off and on. The flasher
+// resets the ESP32 by its EN line while the firmware may be half way through
+// a read on this bus; the chip that was answering keeps SDA held low, waiting
+// for clocks that never come, and every probe after the restart fails. A
+// power-on resets the chips too, which is why switching off and on cured it.
+// The standard way out: clock SCL by hand until the stuck chip lets go of
+// SDA (nine clocks covers a whole byte and its ACK), then a STOP.
+bool busClear() {
+  pinMode(PIN_SENS_SDA, INPUT_PULLUP);
+  pinMode(PIN_SENS_SCL, INPUT_PULLUP);
+  delayMicroseconds(10);
+  if (digitalRead(PIN_SENS_SDA) == HIGH && digitalRead(PIN_SENS_SCL) == HIGH) return false;
+  pinMode(PIN_SENS_SCL, OUTPUT_OPEN_DRAIN);
+  for (int i = 0; i < 9 && digitalRead(PIN_SENS_SDA) == LOW; i++) {
+    digitalWrite(PIN_SENS_SCL, LOW);
+    delayMicroseconds(5);
+    digitalWrite(PIN_SENS_SCL, HIGH);
+    delayMicroseconds(5);
+  }
+  // STOP: SDA low to high while SCL is high.
+  pinMode(PIN_SENS_SDA, OUTPUT_OPEN_DRAIN);
+  digitalWrite(PIN_SENS_SDA, LOW);
+  delayMicroseconds(5);
+  digitalWrite(PIN_SENS_SCL, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(PIN_SENS_SDA, HIGH);
+  delayMicroseconds(5);
+  pinMode(PIN_SENS_SDA, INPUT_PULLUP);
+  pinMode(PIN_SENS_SCL, INPUT_PULLUP);
+  return true;
+}
+
+// d78: a sensor that did not answer at boot is asked again, at most once a
+// minute, by the call that wants it -- so the clock appears on its own
+// instead of needing a restart.
+bool recheck(bool& present, uint8_t addr, uint32_t& lastTry) {
+  if (present) return true;
+  const uint32_t now = millis();
+  if (lastTry != 0 && now - lastTry < 60000) return false;
+  lastTry = now ? now : 1;
+  present = probe(addr);
+  if (present) Serial.printf("sensors: 0x%02x answered late\n", addr);
+  return present;
+}
+uint32_t g_rtcTry = 0, g_shtTry = 0, g_gaugeTry = 0;
+
 bool readRegs(uint8_t addr, uint8_t reg, uint8_t* buf, int n) {
   Wire1.beginTransmission(addr);
   Wire1.write(reg);
@@ -73,7 +130,9 @@ uint8_t shtCrc(const uint8_t* d) {
 
 void begin() {
 #ifndef TOYBOX_HOST
+  const bool cleared = busClear();
   Wire1.begin(PIN_SENS_SDA, PIN_SENS_SCL, 400000);
+  if (cleared) Serial.println("sensors: the bus was held; clocked it free");
   g_gauge = probe(ADDR_GAUGE);
   // Seen absent on two real boots and present after a restart both times: the
   // BQ27220 is still waking when the bus first asks. One retry after its
@@ -81,11 +140,11 @@ void begin() {
   // and nothing when it is not.
   if (!g_gauge) {
     delay(60);
-    g_gauge = probe(ADDR_GAUGE);
+    g_gauge = probeRetry(ADDR_GAUGE);
   }
-  g_rtc = probe(ADDR_RTC);
-  g_sht = probe(ADDR_SHT);
-  g_imu = probe(ADDR_IMU);
+  g_rtc = probeRetry(ADDR_RTC);
+  g_sht = probeRetry(ADDR_SHT);
+  g_imu = probeRetry(ADDR_IMU);
   pinMode(PIN_CHARGE_STATE, INPUT);
   if (g_imu) {
     // CTRL1_XL (0x10): 26 Hz, +/-2 g. Low rate is plenty for orientation and
@@ -180,7 +239,7 @@ void hostSetImu(bool on) { g_imu = on; }
 #else
 
 int batteryPercent() {
-  if (!g_gauge) return -1;
+  if (!recheck(g_gauge, ADDR_GAUGE, g_gaugeTry)) return -1;
   const int soc = gauge16(0x2C);  // StateOfCharge, percent
   return (soc >= 0 && soc <= 100) ? soc : -1;
 }
@@ -198,14 +257,14 @@ bool charging() {
 }
 
 bool clockValid() {
-  if (!g_rtc) return false;
+  if (!recheck(g_rtc, ADDR_RTC, g_rtcTry)) return false;
   uint8_t sec;
   if (!readRegs(ADDR_RTC, 0x02, &sec, 1)) return false;
   return (sec & 0x80) == 0;  // VL flag: set = oscillator stopped, time is junk
 }
 
 bool readClock(Clock& out) {
-  if (!g_rtc) return false;
+  if (!recheck(g_rtc, ADDR_RTC, g_rtcTry)) return false;
   uint8_t b[7];
   if (!readRegs(ADDR_RTC, 0x02, b, 7)) return false;
   if (b[0] & 0x80) return false;  // VL: never been set (or battery blipped)
@@ -219,7 +278,10 @@ bool readClock(Clock& out) {
 }
 
 bool setClock(const Clock& c) {
-  if (!g_rtc) return false;
+  if (!g_rtc) {  // a clock being set is worth asking for straight away
+    g_rtcTry = 0;
+    if (!recheck(g_rtc, ADDR_RTC, g_rtcTry)) return false;
+  }
   Wire1.beginTransmission(ADDR_RTC);
   Wire1.write(0x02);
   Wire1.write(bcd(c.second));  // writing seconds also clears the VL flag
@@ -259,7 +321,7 @@ bool setClockFromEpochMs(int64_t localEpochMs) {
 }
 
 bool readClimate(int& tempDeciC, int& rhPercent) {
-  if (!g_sht) return false;
+  if (!recheck(g_sht, ADDR_SHT, g_shtTry)) return false;
   Wire1.beginTransmission(ADDR_SHT);
   Wire1.write(0xFD);  // high-precision single shot
   if (Wire1.endTransmission() != 0) return false;
